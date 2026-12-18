@@ -1,7 +1,7 @@
 # AI 生态观察与 Lumina 演进方向研究
 
-> **研究日期**：2026-11-20
-> **基线版本**：v3.14.0
+> **研究日期**：2026-11-20（首版）；2026-12-18（增量——证据集中在第九节，受影响的既有结论处带"12-18 增量"标注）
+> **基线版本**：v3.14.0（两次研究之间仓库无代码提交，代码结论仍成立）
 > **方法**：五路并行研究——① `lumina-agent-core`（143 文件）设计缝隙深度分析；② 业务面（26 Controller + 前端 38 视图 + 网关/部署）产品盘点；③ dsh / OpenClaw 架构机制级拆解；④ AG-UI / MCP / A2A 协议与评测工具链技术细节；⑤ 企业 Agent 落地商业案例（2025 底–2026 数据）。代码结论附文件路径，外部结论附来源 URL，查不到的数据明确标注。
 > **性质**：研究沉淀文档，非执行计划。第五、七节的所有建议**均未开工**，待逐项拍板后另立设计文档。
 > **关联文档**：`docs/zh/strategy/市场定位分析.md`（2026-07-17）、`docs/zh/roadmap/技术演进路线图.md`（2026-07-23，v3.6.0 基线）
@@ -35,9 +35,14 @@
 
 | 协议 | 连接对象 | 状态（2026-11） | Java 生态支持 |
 |---|---|---|---|
-| **MCP** | agent ↔ 工具 | 事实标准：月 SDK 下载 9700 万、5800+ server、财富 500 强 28% 落地；规范已演进到 2026-07-28 版（OAuth 2.1、Streamable HTTP、SSE transport 废弃） | **Java SDK 已到 2.2.0**（2026-11-16）⚠️ 本项目用的 0.11.3 是 2025-08 的古董 |
+| **MCP** | agent ↔ 工具 | 事实标准：月 SDK 下载 9700 万、5800+ server、财富 500 强 28% 落地；规范已演进到 2026-07-28 版（OAuth 2.1、Streamable HTTP、SSE transport 废弃） | **Java SDK 已到 2.2.0**（2026-11-16；12-18 增量：2.2.1，2026-12-10）⚠️ 本项目用的 0.11.3 是 2025-08 的古董 |
 | **A2A** | agent ↔ agent | Linux Foundation 托管，150+ 组织，v1.0 稳定（新增 JWS 签名 AgentCard、`tenant` 字段、`AUTH_REQUIRED` 状态、ListTasks） | **一等公民**：官方 a2a-java SDK 1.4.0.Final + Spring AI 官方集成 + AgentScope 自带 starter |
 | **AG-UI** | agent ↔ 前端 | 1.0（2026-09-30），31 种事件定案，SSE 默认绑定，Google/Microsoft/Amazon/Oracle 采用 | 官方社区 Java SDK（`com.ag-ui.community`，含 Spring Boot starter，最小实现 = 1 接口 + 5 事件） |
+
+**12-18 增量（协议之上的两层开始定型）**：
+- **Agent 身份与授权**：Anthropic 2026-12-08 宣布支持 WAG（Workload Authorization Grant）——基于 OAuth 的开放标准，IETF 个人草案，由 Anthropic、OpenAI、Okta、Ping Identity 等共同署名；机制是 agent 平台签发短期 JWT，换取受限 token，无需逐 agent 注册。微软 Copilot Studio 2026-12-09 跟进 MCP Apps（预览）。详见 9.2 第 1 条。
+- **MCP 节奏**：现行规范 2026-07-28，下一版计划 2027-03-30；MCP Apps（首个官方扩展，让 MCP server 在对话里渲染沙箱 iframe 界面）已被 ChatGPT、Claude、VS Code、Cursor、365 Copilot 支持（均为二手来源）。
+- **跨 agent 可移植性**：2026-12-07 OpenAI、微软、NVIDIA、Notion 承诺支持开放标准，使知识库、技能、指令、产物可在 agent 间迁移——点名 MCP、AGENTS.md、Agent Skills、Agent Plugins；无时间表与治理结构，Anthropic 与 Google 未参与。**Lumina 的技能系统已是 SKILL.md 同构，这等于为"把技能与知识供给给别人的 agent"修了路。**
 
 ### 1.4 商业格局：应用赚真钱、公有云平台订阅被证伪
 
@@ -47,6 +52,8 @@
 - **市场规模对照**：IDC 中国企业级智能体市场 2025 年 212 亿 → **2026 年预计 449 亿（+110%）** → 2029 年 3320 亿（CAGR 107%）；2026-27 是活跃智能体数量增长最快两年（单年 +200%+）。**钱在私有化交付和行业方案里，不在公有云订阅里。**
 - **Gartner 关键预测**：到 2027 底 >40% agentic 项目将被取消；**到 2028 年 70% 企业将放弃厂商 FDE 代建的 agent**（转向自建）——后者是"让客户自己能建、能演进"平台定位的最佳背书。
 - **买家决策实证**：CSA 2026-04 调查 82% 企业存在影子 agent；Okta 买家调查第一关注数据外泄、第二过度授权。**采购五件套：SSO/SAML、AI 级审计日志、数据驻留、token 级 FinOps、评测证据**。
+- **12-18 增量（搭建器退潮再添样本）**：百度文心智能体平台 2026-12-16 公告 12-31 停止运营（能力并入数字人平台"百度一镜"），今年大厂已关停整合十余款智能体产品；Flowise 于 2026-08-31 终止（据报道原因是 coding agent 兴起超过低代码可视化搭建）；OpenAI Agent Builder 自 2026-11-30 起下线。**中间层搭建器不是安全的立足点，与"私有化交付 + 客户自建"的定位方向一致。**
+- **12-18 增量（支出有两个口径）**：Menlo Ventures 称企业 AI 支出年化 1768 亿美元、约为计划的 2.5 倍，原因是 agent 的多轮调用（Menlo 是 Anthropic 投资方，口径为美国企业）；Citadel 与 Ramp 的数据则是单价下降抵消了用量增长、美元支出持平。两者均为二手来源。可取的只有一条：**token 量暴涨、单价暴跌，花多少钱取决于用哪家模型——这正是"算得清账"要回答的问题。**
 
 ---
 
@@ -59,6 +66,8 @@
 - Spring AI 2.x 已发布（要求 Boot 4.x，多数生产仍在 Boot 3.x——真实摩擦点）；LangChain4j 1.17.2 新增 agent orchestration 模块；Google ADK / Genkit Java / Semantic Kernel 均有一等 Java 支持；Spring 之父 Rod Johnson 亲自下场做 Embabel，主张"Java 写 agent 更干净、更可扩展、代码更少"。
 - RedMonk 判断：生产运行时（并发、稳定性、可观测）领域 JVM 领先 Python 且将持续领先。
 - **信创结构性优势**：毕昇 JDK（鲲鹏 ARM 深度优化，openEuler 官方项目）、麒麟/统信对 OpenJDK 支持成熟、达梦 DM8 官方 JDBC、东方通中间件本身即 Java 系——Java 应用平迁信创栈的成本显著低于其他技术栈。国资委 79 号文要求央国企 **2027 底前完成信息化系统 100% 信创替代**，这是投标门槛而非加分项。
+
+- **12-18 增量**：Java 侧 AI 基础设施在同步加速——Spring AI 2.1.0 GA（2026-11-20：决策模型 API、工具调用人工审批、每轮工具调用上限）、MCP Java SDK 2.2.1（2026-12-10）、LangChain4j 1.25.0（2026-12-10）、AgentScope Java 2.1.0-beta2（2026-12-07：断点续跑、A2A 1.0）。断点续跑、工具审批、决策调用这些 2026 年的平台刚需，Java 生态都已有对应物。版本明细见 9.5。
 
 **结论**：AI 应用价值正从"研究侧"（Python）迁移到"生产侧"（治理、事务、集成、合规），后者存量资产压在 Java 上。Python 负责 demo 惊艳，Java 负责周末不出事故。
 
@@ -82,6 +91,8 @@
 | 10 | 文件即上下文（AGENTS.md/MEMORY.md，个人侧共识） | DB 存储（企业侧合理，不必改） | n/a |
 | 11 | 供应链审查标配（ClawHub verify 信封 / dsh 插件索引兼容检查） | `SkillSecurityScanner` 导入 fail-closed + `PromptInjectionFilter`——**超前于多数开源平台** | ✓ |
 | 12 | Loop 卫生组件化（dsh guard：重复工具提醒、超时策略） | 无 | ✗ |
+
+**12-18 增量**：对照表之外出现第 13 条共识——**agent 是有独立身份的一等公民**（证据见 9.2 第 1 条）。按 11 月盘点，Lumina 对外访问凭据是用户 JWT 或 sk- API Token，未见 agent 级身份、注册表与独立凭据，判定 ✗；落点为线 D 第 5 项。
 
 **结论**：治理类共识（4/6/11）Lumina 站在行业前列——这部分**不需要再加码，需要的是包装成可交付物**（见线 D）；协议类（2/7/9）与插件类（1）是结构性欠账（见线 A/C）。
 
@@ -138,6 +149,10 @@
 6. `toolkitCache`（按 agentId、30 分钟）无"工具集全局变更 → 全部 agent 失效"机制，与运行期可增删工具的 `EnhancedToolManager` 矛盾。
 7. ThreadLocal/Reactor 边界：`BaseContext`（租户/会话）跨 `boundedElastic`/守护线程池不传播，靠巧合而非显式上下文传递。
 
+**12-18 增量（补一条此前未入榜、重要性上升的技术债）**：
+
+8. **长任务无断点续跑**：`AgentTaskStartupReconciler` 把死实例的孤儿 RUNNING 任务标 FAILED，重启即丢进度，只能任务级重跑；自研工作流引擎的 `WorkflowContext` 暂停态也只在内存。此前不紧迫，因为模型只能跑几分钟的任务；GPT-6.3 Astra（2026-12-11）已可在单任务上连续工作超过一天，Google Gemini agent 支持云端常驻执行——**长时任务正在成为常态，这条从"技术债"升级为"能力缺口"**（落点见线 C 第 5 项）。
+
 **既有资产确认**（修正早期讨论的两处误判）：
 - **A2A 服务端其实已存在**：`A2aController`（`GET /v1/a2a/agents`、`/agents/{id}/card`、`POST /agents/{id}` JSON-RPC message/send、message/stream SSE、tasks/get、tasks/cancel），`A2aServiceImpl` 已映射 Task 状态机。真实缺口是：无 `pushNotificationConfig`、无 securitySchemes/signatures、输入仅提取 text parts、artifacts 无流式 delta、与 MultiAgent 未打通。
 - **PII/内容安全已有设计好的挂载点**：`AgentLifecycleHook` 接口注释明确"企业合规门（脱敏、外发审计、输入风控、完成标准校验）实现本接口"，`security/` 包有 `ContentModerationService`/`OutputGuardrail`/`PromptInjectionFilter` 骨架——距采购清单级交付（可演示、可配置、可报告）差的是产品化包装而非架构。
@@ -165,6 +180,8 @@
 - `AUTH_REQUIRED` 状态正好映射工具审批（审批等待 = A2A 中断态，语义天衣无缝）。
 - 把 `SubAgentSpec` 从持有 `Model/Toolkit` 具体类型重构为"执行器"接口——远端 A2A agent 即可进 `MultiAgentSupervisor` 编排，多智能体从"进程内"升级为"联邦"。
 
+**12-18 增量（A2 与 A3 合并为一个"依赖升级窗口"）**：AgentScope Java 2.1.0-beta2（2026-12-07）同时牵动三件事——A2A 升到协议 1.0（agent card、JSON-RPC 方法、SDK 类型都变，对端需同步升级）、直接使用 MCP SDK 类的代码需按 2.0 重编译、MCP Java SDK 已到 2.2.1（2026-12-10）。三者分开做会互相返工，建议合并成一次升级并配回归测试。**触发条件**：AgentScope 2.1 转稳定版，或 A2A/MCP 对接出现实际兼容问题；beta 期间只做评估 spike，不进主线。
+
 ### 线 B：业务闭环线（价值最直接，多数小改动大收益）
 
 1. **审批 UI**（前端一页 + SSE/轮询，后端全套现成）；同时把同步阻塞审批改异步挂起（工具调用挂起 → 恢复），解决线程池饿死。
@@ -175,6 +192,8 @@
 6. **Agent 版本/发布/灰度**：复用 Prompt/Workflow 已有版本机制给 Agent 本体加发布/回滚。
 7. 身份深化：LDAP/AD、部门树（企业组织架构映射）、审计 CSV 导出。
 
+**12-18 增量（B3、B5 优先级上调）**：国内三强争的是"企业上下文控制权"，入口都在办公套件手里（阿里千问办公提出"竞品也是我的入口"，2026-12-14 上线生态开放平台 `open.qwenwork.cn`）；同时 2026-12-07 的可移植标准承诺覆盖了 Agent Skills。对 Lumina 的含义是两面的：技能与知识要供给出去，走标准即可；用户触达却只能靠 B3（分享页/embed）与 B5（IM 通道）这两条自己修的路。
+
 ### 线 C：架构演进线（dsh 启发，控制节奏，不追新）
 
 1. **Cordis-like 插件注册表**（自研几百行，不引 OSGi/PF4J）：
@@ -182,8 +201,10 @@
    - 落点顺序：事件总线 → 工具注册表（顺带解决 toolkitCache 全局失效）→ agentType 分发注册表 → ChatModelFactory switch→registry。每一步消掉第三节"差"级接缝一处。社区已有 cordis4j 验证语义可移植。
 2. **轨迹优先（SessionEvent 事件溯源）**：append-only 事件表（MySQL + Jackson，与 dsh JSONL 同构），铁律"模型可见即落日志"；Trace/审计/记忆/bad case 回流全部变投影。**一次解决评测、重放、合规审计四件事的地基**。不引 Axon 重框架，自建 "append + deriveMessages() 投影" 即可。
 3. **收编 5 处影子直连**：全部改走引擎或抽 `InternalLlmClient`（带预算/熔断/Trace 的薄通道）。工作量小、消灭治理盲区，优先做。
+   - 12-18 增量：接口形状对齐 Spring AI 2.1（2026-11-20 GA）的决策模型 API——类型化的 yes/no、choice、score 三类调用。路由器、摘要、反思记忆、记忆整理、LLM 评委五处本质都是决策调用，按这个形状收编，将来换实现或对齐生态都不必重写。
 4. Loop 卫生 guard 起步：重复工具调用提醒、工具超时策略（dsh guard 家族的 Java 版，可作 Hook 机制的首批生产实现——顺手把"零实现"的 Hook 缝隙激活）。
-5. **明确不做**：自研 agent loop 替换 AgentScope（改动面约 28 文件 vs 收益不成比；正确姿势是立自有 `ChatMessage`/`AgentEvent` 模型把 SDK 封闭在适配器里，保留更换自由）；OSGi/PF4J 全家桶；双工作流引擎合并（Flowable 定为生产路径，自研降级 fallback 并文档化语义差异）；JVM 语言级沙箱（SecurityManager 已被 JEP 411 弃用，无主流替代，不碰）；GraphRAG / 多 agent handoff（维持既定冻结决策）。
+5. **长时任务与断点续跑**（12-18 增量新增）：对应第 4.3 节第 8 条——任务重启后从最近检查点续跑，而不是任务级重跑。**优先借上游而非自研**：AgentScope Java 2.1.0-beta2 已提供 DurableRuntime（保存会话状态、模型回复与工具结果，另一实例可从最近检查点续跑同一轮次，客户端从已提交的事件游标重连）；Spring AI Alibaba 2.1 也提到"approval and checkpoint resume"。它仍是 beta，先做评估 spike；若采用，检查点事件流可直接作为 C2（SessionEvent 轨迹）的落地载体，两项合并设计。同版本的 Super Agent 模式（Router 把任务委派给各自拥有线程、工具、权限的 Worker，后台任务完成后唤醒空闲 Router）可对照 `MultiAgentSupervisor` 现状，评估是否替换。
+6. **明确不做**：自研 agent loop 替换 AgentScope（改动面约 28 文件 vs 收益不成比；正确姿势是立自有 `ChatMessage`/`AgentEvent` 模型把 SDK 封闭在适配器里，保留更换自由）；OSGi/PF4J 全家桶；双工作流引擎合并（Flowable 定为生产路径，自研降级 fallback 并文档化语义差异）；JVM 语言级沙箱（SecurityManager 已被 JEP 411 弃用，无主流替代，不碰）；GraphRAG / 多 agent handoff（维持既定冻结决策）。
 
 ### 线 D：治理与合规范程（把强项变成可交付物）
 
@@ -193,6 +214,11 @@
 2. **PII 脱敏产品化**：合规门挂载点已设计好（Hook 接口 + security 包骨架），补可配置规则 + 可演示报告。
 3. **评测门禁化 + 数据飞轮**：评测/AB 已有，补"回归门禁"（参考 promptfoo CI 模式；Java 侧可参考 Dokimos 的 JUnit5 门禁思路）+ 轨迹级 LLM-as-judge + 生产 trace 抽样评分 → bad case 转数据集 → 离线回归 → CI 门禁的闭环（Langfuse 飞轮模式）。注意 OpenAI Evals 已于 2026-11-30 关停，勿依赖。
 4. **信创交付包**：毕昇 JDK + 麒麟/统信 + 达梦 JDBC + 东方通中间件认证矩阵与适配文档；叠加备案支持材料（全国已备案 1112 款生成式 AI 服务；接已备案模型目录可大幅降低客户合规负担；内部使用通常豁免备案，对外服务需安全评估）。
+5. **Agent 身份与注册表**（12-18 增量新增，建议作为线 D 的首要增量）：把 agent 当作有负责人、有权限范围、有生命周期的"数字员工"来管理，而不是借用某个用户的身份或一个长期 sk- token。依据：Gartner 2027 十大趋势把"AI agent identity"列为其中之一（预测 2028 年 25% 的企业入侵事件可追溯到 agent 滥用）；2026-12-08 至 12-10 三天内 Anthropic（WAG）、Google（minis 团队版）、微软（Copilot Studio Agent Accounts，Frontier 预览）各自落地；国内字节"AI同事"自称"国内首个有独立身份和权限的团队智能体"，阿里千问办公 2.0 的数字员工"纳入人事与 IT 双轨管理"。**Lumina 的底座是现成的**：五表 RBAC、租户隔离、API Token、@Audit——要做的是在之上补 agent 注册表（负责人、用途、权限范围、生命周期状态）、按 agent 归因的审计、短期且可撤销的凭据，以及 WAG 形状的对外授权（标准仍在草案期，只跟随不绑定）。
+6. **输出侧策略效果**（12-18 增量新增）：AWS AgentCore Policy 2026-12-15 在 permit/forbid 之外新增四种效果——`redactInput`、`redactOutput`、`suppressOutput`（扣留完整响应待检查）、`interruptOutput`（中断进行中的输出流），策略可用自然语言书写并编译为确定性检查。对照 Lumina：`onPreToolUse` 目前只支持 DENY，`onPostToolUse` 仅观测，`OutputGuardrail` 还是骨架——把这条管线的动作词汇扩到"脱敏、扣留、中断"，可与 D2（PII 脱敏产品化）合并设计。
+7. **成本归因细化到 span 级**（12-18 增量新增）：AWS AgentCore Observability（预览）按 session、trace、span 给出估算成本，并按模型推理、计算、内存、网关、工具拆分。Lumina 已有 token 级预算与计价，下一步是同一口径的归因（每个 agent、每次会话、每个工具与子 agent 各花了多少）。依据是 OpenRouter 的数据：agent 已占近 80% 的 token，agent 单次请求 token 是人类的 24 倍。
+
+**12-18 增量新增检查项**：记忆读取是否按用户权限过滤。微软在 Agent Accounts 预览中自己标注了共享记忆风险——共享给 agent 的文件与聊天内容可能出现在无权限用户的回复里，且预览期无法关闭。Lumina 的长期记忆与反思记忆在多用户、多会话场景下是否有同类越权面，需要专项核对（本轮未查代码）。
 
 ---
 
@@ -211,20 +237,29 @@
 
 **12 个月场景趋势判断**（研究⑤）：① 数字员工已刚需化；② browser/computer use 作为无 API 老系统的集成兜底，12 个月内进采购清单（Anthropic 2026-08 已 GA；以受治理形态接入即可，等 MCP server 生态成熟直接挂）；③ A2A 跨企业交易 12-24 个月；④ 全自主通用数字员工最远（Gartner：多数场景未就绪）。
 
+**12-18 增量（国内格局与政策）**：
+- **三强数据**：千问办公月活 4670.9 万（多端口径，QuestMobile），企业标准版 198 元/席位/月；豆包工作日活 1200 万（上线 4 个月，2026-12-16 火山引擎 FORCE 大会），与飞书企业客户 ARR 合计超 65 亿元；腾讯 WorkBuddy 日活超 1000 万、日均 token 超 100 万亿、ARR 超 5 亿美元，企业版覆盖中国 500 强的 50%。三家 2027 上半年广告预算合计超 10 亿元。阿里 2026-12-09 成立企业 AI 事业部（千问办公、钉钉、Qoder、瓴羊并入同一汇报线），字节 2026-12-08 做五年来最大组织调整。
+- **百度转向**：2026-12-10 发布"企业智能体落地五级能力模型"（L1 个人辅助到 L5 持续进化），文心智能体平台 12-31 停服，重心转向云底座、驻场交付与央国企项目。
+- **行业现实**：IDC 口径超 60% 中国企业仍在评估试点，仅 18% 把智能体纳入核心业务；腾讯侧引述"80% 员工认为 AI 提升个人效率，仅 6% 组织获得显著回报"。
+- **收费**：席位制被普遍视为过渡形态（agent 承接的工作越多，员工席位可能越少），方向是按结果付费。
+- **政策**：中央经济工作会议提出"建立完善人工智能治理和风险防范处置体系"，AI 就业影响首次单列进就业政策部署；九部门印发"人工智能+城市治理"行动。
+- **对本项目的含义**：三家的短板都在"深入核心系统"这一段——腾讯路径偏"轻"，深入 ERP、财务等核心系统集成能力较弱；阿里越深入核心定制交付成本越重；字节在传统行业与政企覆盖有限；百度则明确避开 IM 入口之争。**私有化、带人工审批工作流、能接存量系统的交付底座仍有空位**；但 2027 年央国企采购大概率会要求 agent 有身份、有审计（见线 D 第 5 项）。
+- **computer use 提前兑现**：上面第②条判断（12 个月内进采购清单）正在提前发生——GPT-6.3 Astra、DeepSeek-V4.1-Flash-1214（桌面测试 24 项过 20 项）、dsh 0.3.0、微软 Copilot harness（预览）在同一个月出货，且全部带强约束（微软版仅公网 HTTPS、不能登录、截图留存 28 天；Apple 在 macOS 27.3 beta 为第三方 agent 拆分设备控制权限）。"以受治理形态接入"的判断不变。
+
 ---
 
 ## 七、12 个月节奏建议（供讨论，未立项）
 
 | 阶段 | 主题 | 内容 |
 |---|---|---|
-| Q1 | 协议主权 + 补最后一公里 | A1 事件信封/AG-UI；B1 审批 UI；B2 EMAIL；B3 分享页 |
-| Q2 | 供给方定位 | A2 MCP 服务端化 + SDK 升级迁移；B4 入站 Webhook；B5 通道抽象 |
-| Q3 | 数据飞轮 | C2 SessionEvent 轨迹；D3 评测门禁；D1 审计导出 |
-| Q4 | 交付物成型 | D4 信创包；数字员工行业包 1-2 个；C1 插件注册表起步 |
+| Q1 | 协议主权 + 补最后一公里 | A1 事件信封/AG-UI；B1 审批 UI；B2 EMAIL；B3 分享页；D5 agent 身份与注册表（12-18 增量） |
+| Q2 | 供给方定位 | A2 MCP 服务端化 + 依赖升级窗口（AgentScope 2.1 / MCP SDK 2.x / A2A 1.0，视 beta 转稳定情况）；B4 入站 Webhook；B5 通道抽象（12-18 增量：优先级上调） |
+| Q3 | 数据飞轮 | C2 SessionEvent 轨迹 + C5 断点续跑（合并设计，12-18 增量）；D3 评测门禁；D1 审计导出；D6 输出侧策略效果（12-18 增量） |
+| Q4 | 交付物成型 | D4 信创包；数字员工行业包 1-2 个；C1 插件注册表起步；D7 span 级成本归因（12-18 增量） |
 
 **版本原则**：每个版本必须有最终用户可感知的交付物；引擎类重构（线 C）搭车进版本，不单列版本主题。
 
-**优先做的三件小事**（无论其余怎么排）：收编 5 处影子直连（治理盲区）；审批异步化（线程池饿死）；MCP SDK 升级评估（安全债）。
+**优先做的四件小事**（无论其余怎么排）：收编 5 处影子直连（治理盲区）；审批异步化（线程池饿死）；MCP SDK 升级评估（安全债）；记忆权限越权面核对（12-18 增量，微软共享记忆风险的同类问题）。
 
 ---
 
@@ -237,10 +272,128 @@
 | MCP 0.11.3 → 2.x transport 断代 | 客户端注册/传输层重写 | 单独迁移版本 + 回归测试；`McpToolRegistrar` 的 ToolDefinition 抽象不受影响 |
 | dsh 尚处 developer preview（官方明示破坏性变更） | 参照系漂移 | 借鉴其机制（effect/轨迹/渐进披露）而非对齐其 API |
 | Coze 类市场证伪外溢 | 平台叙事受质疑 | 商业叙事锚定"私有化交付 + 客户自建"，用 IDC 449 亿与 Gartner 70% 数据对冲 |
+| AgentScope 2.1 的断点续跑仍是 beta（12-18 增量） | 贸然升级引入不稳定；不升级则长任务能力缺口持续 | beta 期间只做评估 spike；自有 `AgentEvent` 模型先行，检查点事件不直接依赖 SDK 类型 |
+| Agent 身份标准仍在草案期（WAG 为 IETF 个人草案，未定义撤销；12-18 增量） | 过早绑定导致返工 | 注册表与按 agent 归因审计是自有能力、先行；对外授权只跟随标准，不绑定单一草案 |
 
 ---
 
-## 九、关键来源
+## 九、增量观察（2026-11-20 至 12-18）
+
+> 本节是第二轮研究的证据主体；前八节带"12-18 增量"标注的结论，依据都在这里。方法：约 60 次检索，并对 Google Cloud 博客、微软 Copilot Studio 更新、WAG 解读、OpenRouter 报道、36氪与网易两篇国内报道、三个 Java 依赖的 GitHub releases、智能体评测周报做了原文阅读。未打开官方页的条目在 9.7 标明。
+
+### 9.1 时间线
+
+| 日期 | 事件 | 要点 |
+|---|---|---|
+| 11-20 | Spring AI 2.1.0 GA | 决策模型 API、工具调用人工审批、每轮工具调用上限 |
+| 11-30 / 12-02 | OpenAI Agent Builder 下线；常驻 agent Dots 扩到 Plus | Dots 在 ChatGPT 企业版默认开启（二手） |
+| 12-04 | Qwen4-35B-A3B 开源 | Apache 2.0，35B MoE，100 万上下文，原生图/视频输入 |
+| 12-07 | OpenAI、微软、NVIDIA、Notion 承诺支持 agent 间可移植标准 | 覆盖 MCP、AGENTS.md、Agent Skills、Agent Plugins |
+| 12-08 | Anthropic 宣布支持 WAG | 基于 OAuth 的 agent 身份标准，IETF 草案 |
+| 12-08 | 字节五年来最大组织调整；OpenRouter 发布《State of AI 2026》 | CEO 兼管大模型；agent 占 token 近 80% |
+| 12-09 | 阿里成立企业 AI 事业部 | 千问办公、钉钉、Qoder、瓴羊并入同一汇报线 |
+| 12-09 / 12-10 | Google Gemini agent 全球放开并推出 minis；微软 Copilot Studio 推出 Agent Accounts | 两家都给 agent 发独立账号与身份 |
+| 12-10 | 百度智能云发布"企业智能体落地五级能力模型" | L1 个人辅助到 L5 持续进化 |
+| 12-11 | GPT-6.3 Astra | 原生音视频输入、约 105 万上下文、单任务可连续工作超过一天 |
+| 12-12 | 昇腾开源软件大会 | 华为称将支撑下一代 10T 级模型预训练 |
+| 12-14 | DeepSeek-V4.1-Flash-1214；千问办公生态开放平台上线 | computer use 与并行工具调用；价格不变 |
+| 12-15 | AWS AgentCore Policy 新增四种效果 | 脱敏输入、脱敏输出、扣留响应、中断输出流 |
+| 12-16 | 豆包工作披露数据；文心智能体平台公告停服 | 日活 1200 万；12-31 停止运营 |
+
+### 9.2 七个方向
+
+**1. Agent 身份成为一等公民**
+- Gartner 2027 十大趋势（2026-10-20 发布）三大主题之一是"治理自主智能体"，含 AI 上下文平台、AI coding harness、AI agent identity、自主暴露面修复四条。AI agent identity 的定义是"把每个 agent 当作动态、策略控制的身份，而不是静态密码与密钥"；预测 2028 年 25% 的企业入侵事件可追溯到 agent 滥用。
+- Google（2026-12-09 放开，12-10 博客）：minis 分个人版与团队版。团队版拥有独立 Workspace 账号（`name@agents.yourcompany.com`）、Google Cloud Identity 中密码学验证的企业身份（Microsoft Entra ID 支持即将推出）、零默认数据访问、指定的人类负责人、agent 注册表、最小权限范围、敏感操作前的确定性审批点。每个任务在临时、无特权的 micro-VM 沙箱里运行。同一个 agent 内管理员可选用 Claude Opus 5.5 与 Sonnet 5.5，OpenAI 模型随后一周进入预览。
+- 微软（2026-12-09）：Copilot Studio 的 Agent Accounts（Frontier 预览）给 agent 发 M365 身份——Entra ID、邮箱、Teams 在线状态，由 Agent 365 治理。Agent 365 于 2026-05-01 GA，独立售价约 15 美元/用户/月，按用户而非按 agent 计费（据授权分析机构）。同批还有 MCP Apps（预览）、msagent CLI（预览，含 `eval` 命令，官方说明需团队自备发布门禁、审批人与执行预算）、computer use（预览）。
+- Anthropic（2026-12-08）：WAG 的完整机制——agent 平台运行一个工作负载身份提供方，签发短期 JWT（`typ: oauth-wag+jwt`，含不可重新分配的 `sub`），经 RFC 7523 JWT bearer 与 RFC 8707 resource 参数向授权服务器换 token；授权服务器只需注册一次提供方。局限：早期个人草案、未定义撤销、无刷新 token、用户委托不在范围内。目前 Claude Tag 公测、Claude Managed Agents 私测，Datadog 与 PostHog 的 MCP server 已接受。
+- 国内：字节"AI同事"自称"国内首个有独立身份和权限的团队智能体"（7×24 在线，可接入 MES/CRM）；阿里千问办公 2.0 的数字员工"纳入人事与 IT 双轨管理"。
+
+**2. 上下文成为争夺焦点**
+- Gartner：AI 上下文平台是"把分散的企业知识汇聚起来、让 agent 理解其所处业务的一层"，缺了它会导致"越权 agent、合规失败、浪费成本"。
+- 阿里陈宇森（云栖大会）："Context is All You Need"——通用模型答不上"上个季度华东区毛利率"，因为它不知道企业内部的数据分布与财务口径。报道的判断是四家争的都是企业上下文控制权（数据、权限、系统、关系）。
+- 可移植承诺见 1.3 的 12-18 增量。
+
+**3. 长时任务与可恢复执行**
+- 模型侧：GPT-6.3 Astra 可在单任务上连续工作超过一天；Gemini agent 支持分配多步目标或定时任务，关闭电脑后从任意设备取回结果。
+- Java 侧：AgentScope Java 2.1.0-beta2（2026-12-07）的 DurableRuntime。同一版本还有 Super Agent 模式、按调用选模型（`RuntimeContext.modelId`）、结构化输出校验与重试、按需工具发现、长 ReAct 运行栈溢出修复（回归到 1,024 轮）。
+- 评测侧：Arena（原 LMArena）2026-11-18 发布基于真实用户会话的 Agent Arena Index；BenchFlow v0.9 让评测与 RL 训练共用同一运行时。
+
+**4. 成本治理精细化**
+- OpenRouter《State of AI 2026》（2026-12-08）：
+  - 全年约 3130 万亿 token（同比 25 倍）、2090 亿次请求，近一半 token 出现在最后八个完整周。
+  - agent 占 token 的比例从 2025-12 的不到 20% 升到 2026-11 的近 80%；agent 单次请求平均 86,200 token，人类 3,500 token；agent 平均 112 轮，人类 6 轮。agent 流量只占支出的约 54%。
+  - 开源权重模型占 token 从 31% 升到 73%–78%，但近 75% 的支出流向闭源模型。
+  - 每百万 token 均价一年降 84%（$0.88 到 $0.14）；用量 52 倍而总支出只增 8.4%。
+  - 缓存读占输入 token 从 55% 升到 91%；82% 的 token 流向三个月内的模型。
+- AWS（2026-12-15）：AgentCore Policy 的新效果与 Observability 的成本拆分（见线 D 第 6、7 项）。
+- 支出的两个口径见 1.4。GPT-6.3 Astra 单价不变（输入 8 美元、输出 40 美元/百万 token），但据 Orca Router 分析单任务成本约涨三倍（二手）。
+
+**5. Computer use 一个月内产品化**
+- 模型：GPT-6.3 Astra 在 computer use 上领先；DeepSeek-V4.1-Flash-1214（2026-12-14，权重当天开源）加入 computer use 与并行工具调用，桌面测试 24 项过 20 项，上一版 17 项。
+- harness 与操作系统：dsh 0.3.0 在 12 月中旬加入 Computer Use（二手）；Apple 在 macOS 27.3 beta 里为第三方 agent 拆分设备控制权限并设沙箱规则。
+- 约束：所有厂商都带着约束出货，微软版仅公网 HTTPS、不能登录、截图留存 28 天。
+
+**6. 可视化搭建器退潮，harness 与技能生态上**
+- 退出者：文心智能体平台与 Flowise（见 1.4）。
+- 洗牌者：n8n 3.0 稳定版自 3.4.1 起（官方文档记 2026-11-26，另有 12-02 一说），自托管必须 Docker，据报道移除 30 余个旧节点并内置迁移报告；Dify 企业版 v3.13.3，A2A 客户端为自托管可选 beta，Dify Cloud 沙盒工作区自 2026-12-14 起每月 500 次应用运行；LangChain 1.5.3（2026-12-09）加入消息 ID、MCP 调用停滞超时与 `IncompleteStreamError`。
+- 上来者：dsh 在 2026-11 中已有 154 万日活、约 3.5 万第三方插件；OpenClaw 12 月发布 ShellBench 更新（19 模型 × 5 harness，84,600 余次评测，二手）。
+- Gartner 的"disposable applications"：为特定目的构建、目的结束即退役的软件，由 AI 辅助开发促成，将改变应用的采购、设计与预算方式。
+
+**7. 安全成为头号落地障碍**
+- 调研：LangChain《State of Agent Engineering 2027》（1106 人，11–12 月）把安全列为 agent 进生产的头号障碍；Gravitee 调查称 88% 已在生产运行 agent 的组织发生过确认或疑似安全事件（二手）。
+- 策略：AWS 的四种新效果把管控从"允许或拒绝"扩展到输出侧。
+- 共享记忆风险：微软在 Agent Accounts 预览中标注，共享给 agent 的文件与聊天内容可能被摘要后出现在任何用户的回复里，不论对方有无权限、不论敏感度标签，预览期无法关闭。
+- 评测与治理合流：IBM watsonx.governance（2026-11-12）可直接接入 Langfuse 与 Arize AX 的运行时评测指标；Langfuse 2026-11-16 弃用 trace 级 LLM-as-judge 评测器（信号：评委的落点在从单条 trace 挪向数据集与实验层，Lumina 的 `LlmJudgeScorer` 值得对照）。
+
+### 9.3 平台格局
+
+| 类型 | 代表 | 近期动作 | 信号 |
+|---|---|---|---|
+| 办公套件 | Google Gemini agent + minis；微软 Copilot Studio + Agent 365；千问办公、豆包工作、WorkBuddy | agent 内置进现有套餐（Gemini agent 含在 Workspace Business 中）；Google 里可选用 Claude Opus 5.5 与 Sonnet 5.5 | 入口被套件收编；治理能力按用户收费 |
+| 云控制面 | AWS AgentCore；Agent 365；IBM watsonx.governance | 策略效果、span 级成本、接入运行时评测 | 治理与可观测成为独立收费能力 |
+| 开源 harness | dsh、OpenClaw | dsh 0.3.0 加 Computer Use；OpenClaw 发布 ShellBench 更新 | harness 层出现独立生态与基准 |
+| 低代码与开源平台 | n8n、Dify、Flowise、文心智能体平台 | n8n 破坏性升级；Flowise 与文心退出 | 中间层洗牌 |
+| RPA 与自动化 | UiPath Agent Gateway | 11 月 GA，可注册管理 MCP server 与 A2A agent | 存量系统接入统一走 MCP 和 A2A |
+| 身份与标准 | WAG、MCP Apps、AAIF | WAG 草案；MCP 现行规范为 2026-07-28，下一版 2027-03-30（二手） | 2027 是 agent 身份与授权的落地年 |
+
+### 9.4 国内补充数据
+
+- 办公套件月活（QuestMobile，2026-10）：钉钉 1.7 亿、企业微信 1.3 亿、飞书 3300 万，三者 App 端重合用户仅 249.9 万；AI 办公赛道月活 10 月升至 1.93 亿，较 7 月增长 84.4%。
+- 三强与百度的数据见第六节的 12-18 增量。
+- 2026-12-12 昇腾开源软件大会：华为称将支撑下一代 10T 级大模型预训练；据报道 DeepSeek V5 计划以昇腾 950 为核心训练算力、2027 年落地（产业链传闻，未证实）。与第二节"信创结构性优势"同向。
+
+### 9.5 Java 生态版本
+
+| 依赖 | Lumina 当前 | 最新 | 与本项目相关的变化 |
+|---|---|---|---|
+| AgentScope Java | 2.0.0 | 2.1.0-beta2（2026-12-07）；稳定版 2.0.5（2026-11-14） | 断点续跑；Super Agent 模式（Router + Worker）；A2A 升到 1.0；直接用 MCP SDK 类的代码需按 2.0 重编译 |
+| MCP Java SDK | 0.11.3 | 2.2.1（2026-12-10） | 2.2.0 起支持 2026-07-28 的无状态规范 |
+| Spring Boot / Spring AI | Boot 3.3.5，未用 Spring AI | Boot 4.x；Spring AI 2.1.0（2026-11-20 GA，另有 2.0.3 维护版） | 决策模型 API、工具调用人工审批、每轮工具调用上限 |
+| spring-ai-alibaba | 未用 | 2.1.0.0 | 工具确认、审批与检查点续跑（二手） |
+| LangChain4j | 未用 | 1.25.0（2026-12-10）；稳定线 1.24.1（2026-11-27） | 参考 |
+
+### 9.6 增量对路线图的影响汇总
+
+| 增量 | 依据 | 落点（已并入的小节） |
+|---|---|---|
+| 新增线 D 第 5 项：agent 身份与注册表 | Gartner 2027 趋势；Anthropic、Google、微软三天内落地；字节、阿里同向 | 第三节、第五节线 D、第七节 Q1、第八节 |
+| A2 与 A3 合并为一个依赖升级窗口 | AgentScope 2.1.0-beta2 同时牵动 A2A 1.0 与 MCP SDK 2.0 重编译 | 第五节线 A、第七节 Q2 |
+| 新增线 C 第 5 项：长时任务与断点续跑，优先借上游 | DurableRuntime；第 4.3 节第 8 条能力缺口 | 第四节 4.3、第五节线 C、第七节 Q3、第八节 |
+| 影子直连的收编形状对齐 Spring AI 2.1 决策模型 API | 五处影子直连本质都是决策调用 | 第五节线 C 第 3 项 |
+| 新增线 D 第 6 项（输出侧策略效果）与第 7 项（span 级成本归因） | AWS 的四种新效果与 Observability；agent 占近 80% token | 第五节线 D、第七节 Q3/Q4 |
+| "供给方"定位被验证，B3/B5 优先级上调 | 四家争企业上下文；可移植承诺覆盖 Agent Skills；搭建器退潮 | 第一节 1.3/1.4、第五节线 B、第六节 |
+| 新增检查项：记忆读取是否按用户权限过滤 | 微软标注的共享记忆风险 | 第五节线 D、第七节 |
+
+### 9.7 可信度说明
+
+- **已读原文核实**：Google Cloud 博客、微软 Copilot Studio 12-09 更新（经 Power Platform Engineer 转述）、WAG、OpenRouter 报告（ZDNet）、36氪与网易两篇国内报道、三个 Java 依赖的 GitHub releases、智能体评测周报。
+- **仅二手来源、未打开官方页**：GPT-6.3 Astra 细节（多家一致）；DeepSeek-V4.1-Flash-1214 跑分（DeepSeek 自述，Artificial Analysis 只测到 Terminal-Bench Science 约一半的提升，且发布未附跑分表）；Gartner 十大趋势原文（官方页返回 403，条目来自二手解读，与新闻稿标题一致）；Agent 365 定价；Flowise 终止；dsh 0.3.0 与日活/插件数；"Google Workspace 自 2027-02-01 起 agent 须走官方 MCP server"（未采信为结论）；DeepSeek V5 以昇腾预训练。
+- **未查到或口径相反**："OpenAI 新安全边界"只找到 ChatGPT 层面的暴力内容防护；"企业 AI 预算持平"只有 Citadel 与 Ramp 一个口径，与 Menlo 相反；"OpenAI 因自主性安全问题搁置下一代模型"只见于单一来源，未采信。
+
+---
+
+## 十、关键来源
 
 **dsh / OpenClaw**
 - dsh architecture：https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.md
@@ -268,5 +421,19 @@
 
 **DeepSeek**
 - V4.1-Flash：https://www.deepseek.com/zh/news/deepseek-v4-1-flash ｜ DeepInfer 开源报道：https://caifuhao.eastmoney.com/news/20261021140503265196550 ｜ 36kr 国产 AI 基建：https://m.36kr.com/p/4055459689567879
+
+**增量来源（2026-12-18）**
+- Gartner 2027 十大趋势新闻稿：https://www.gartner.com/en/newsroom/press-releases/2026-10-20-gartner-identifies-the-top-strategic-technology-trends-for-2027 ｜ 逐条解读（二手）：https://www.3ptechs.com/blog-gartner-top-technology-trends-2027
+- Google Cloud（Gemini agent 与 minis）：https://cloud.google.com/blog/products/ai-machine-learning/whats-new-gemini-agent ｜ CNBC：https://www.cnbc.com/2026/12/09/google-gemini-minis-ai-agents.html
+- 微软 Copilot Studio 12-09 更新：https://powerplatformengineer.com/copilot-studio-mcp-apps-msagent-cli-agent-accounts-governance ｜ Agent 365 概览：https://learn.microsoft.com/en-us/microsoft-agent-365/overview
+- WAG 解读（WorkOS）：https://www.workos.com/blog/what-is-workload-authorization-grant-wag ｜ Permit.io：https://www.permit.io/blog/anthropic-workload-authorization-grant-ai-agents
+- 可移植标准承诺：https://aksoft.dev/en/news/interoperable-context-ai-agents-standards-december-2026
+- OpenRouter State of AI 2026（ZDNet）：https://www.zdnet.com/innovation/openrouter-state-of-ai-2026-findings ｜ Menlo Ventures：https://menlovc.com/perspective/2026-the-state-of-enterprise-ai ｜ 12-09 新闻汇总：https://n8nlab.io/news/ai-news-roundup-december-nine-agents-get-identities
+- GPT-6.3 Astra（二手）：https://www.honeyhive.ai/learn/gpt-6-3 ｜ DeepSeek-V4.1-Flash-1214：https://www.marktechpost.com/2026/12/14/deepseek-v4-1-flash-1214-computer-use ｜ Qwen4-35B-A3B：https://www.alibabacloud.com/help/en/model-studio/newly-released-models
+- AWS AgentCore 发布说明：https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/release-notes.html
+- 36氪《改革者陈宇森，继承者陈宇森》：https://36kr.com/p/4095944860456577 ｜ 网易《字节、腾讯、百度、阿里，AI 办公的"组织进化赛"正式鸣枪》：https://www.163.com/dy/article/LEBH2UKP0556KBAF.html ｜ 文心智能体平台停服：https://www.sohu.com/a/1115725942_121117463
+- AgentScope Java releases：https://github.com/agentscope-ai/agentscope-java/releases ｜ MCP Java SDK releases：https://github.com/modelcontextprotocol/java-sdk/releases ｜ LangChain4j releases：https://github.com/langchain4j/langchain4j/releases ｜ Spring AI 2.1.0 GA：https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now ｜ spring-ai-alibaba releases：https://github.com/alibaba/spring-ai-alibaba/releases
+- 智能体评测周报（11-11 至 11-21）：https://dev.to/cognitalk/recent-news-in-agent-evaluation-nov-11-21-2b58 ｜ LangChain State of Agent Engineering：https://www.langchain.com/state-of-agent-engineering
+- n8n 3.0 破坏性变更：https://docs.n8n.io/changelog/v30-breaking-changes ｜ Flowise 终止（二手）：https://gravity.fast/blog/flowise-alternatives ｜ UiPath 2026-11 发布说明：https://docs.uipath.com/zh-CN/orchestrator/automation-cloud/latest/release-notes/november-2026 ｜ DeepSeek Harness：https://github.com/deepseek-ai/deepseek-harness
 
 > 注：Sierra/Decagon/Harvey/Clay 等 ARR 数字、Snyk 对 ClawHub 的审计比例等未取得原始直链的数据，引用时注明"据公开报道"；中国智能客服市场规模存在 480/320/600 亿元多口径；Text-to-SQL 无权威企业采用率数据。研究⑤已声明全部数据缺口，不做编造。
