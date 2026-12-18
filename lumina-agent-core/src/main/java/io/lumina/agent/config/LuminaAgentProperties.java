@@ -596,8 +596,8 @@ public class LuminaAgentProperties {
         private java.util.List<String> denyTools = new java.util.ArrayList<>();
         /** 需人工审批的工具名单（命中即 ASK，fail-closed） */
         private java.util.List<String> approvalTools = new java.util.ArrayList<>();
-        /** 审批等待超时（秒，超时按拒绝处理） */
-        private long approvalTimeoutSeconds = 30;
+        /** 审批等待超时（秒，超时按拒绝处理）；v3.15.0 由 30 调为 120，人工确认需要看清确认卡 */
+        private long approvalTimeoutSeconds = 120;
         /** 审批人用户 ID（空则通知发起调用的用户） */
         private java.util.List<Long> approverUserIds = new java.util.ArrayList<>();
         /**
@@ -607,9 +607,11 @@ public class LuminaAgentProperties {
         private boolean readonlyAutoApprove = false;
         /**
          * 只读工具名单（精确名或 {@code 前缀*} 通配），命中即视为可证明只读
+         *
+         * <p>默认为空：内置工具的只读性由 {@code @AgentTool(readOnly = true)} 在源头声明，
+         * MCP 工具优先用 Tool Annotations；本名单用于给无法改源码的第三方工具补标。
          */
-        private java.util.List<String> readonlyTools = new java.util.ArrayList<>(
-                java.util.List.of("util.search", "util.time", "util.math"));
+        private java.util.List<String> readonlyTools = new java.util.ArrayList<>();
     }
 }
 

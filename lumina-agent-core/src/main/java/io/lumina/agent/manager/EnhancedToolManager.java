@@ -98,6 +98,11 @@ public class EnhancedToolManager implements IToolManager {
                     // 自动生成参数 JSON Schema（依赖 -parameters 编译选项获取真实参数名）
                     definition.setParameters(generateParametersSchema(method));
 
+                    // 只读性在工具源头声明（v3.15.0）：未声明保持 null = 未知，不参与只读判定
+                    if (annotation.readOnly()) {
+                        definition.setReadOnlyHint(Boolean.TRUE);
+                    }
+
                     registerToolDefinition(definition);
                     toolCount++;
                 }

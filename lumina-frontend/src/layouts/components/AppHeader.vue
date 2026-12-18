@@ -81,6 +81,13 @@
               </div>
               <div class="notif-item-title">{{ item.title }}</div>
               <div class="notif-item-content">{{ item.content }}</div>
+              <!-- 需要确认的工具调用：批准 / 拒绝 -->
+              <ToolApprovalActions
+                v-if="isToolApproval(item)"
+                class="notif-item-actions"
+                :approval-id="item.refId"
+                @decided="onApprovalDecided(item)"
+              />
             </div>
           </div>
           <p class="notif-empty" v-else>{{ t('header.noNotifications') }}</p>
@@ -123,6 +130,7 @@ import { useAppStore, useUserStore, useNotificationStore } from '@/stores'
 import { useRouter } from 'vue-router'
 import { localizeTitle } from '@/utils'
 import type { NotificationVO } from '@/api/modules/notification'
+import ToolApprovalActions from '@/components/notification/ToolApprovalActions.vue'
 import {
   Fold,
   Expand,
@@ -171,6 +179,18 @@ function onNotificationClick(item: NotificationVO) {
     router.push('/agent/tasks')
   } else if (item.refType === 'workflow_instance') {
     router.push('/workflow')
+  }
+}
+
+/** 需要确认的工具调用通知：带批准 / 拒绝按钮（类型守卫，模板里据此收窄 refId） */
+function isToolApproval(item: NotificationVO): item is NotificationVO & { refId: string } {
+  return item.refType === 'TOOL_APPROVAL' && !!item.refId
+}
+
+/** 审批处理完毕：这条通知视为已读 */
+function onApprovalDecided(item: NotificationVO) {
+  if (item.isRead === 0) {
+    notificationStore.readOne(item.id)
   }
 }
 
@@ -529,6 +549,11 @@ function handleUserCommand(command: string) {
   font-size: var(--lumina-font-size-xs);
   color: var(--lumina-text-secondary);
   line-height: 1.4;
+  white-space: pre-line;
+}
+
+.notif-item-actions {
+  margin-top: var(--lumina-spacing-xs);
 }
 
 .notif-empty {

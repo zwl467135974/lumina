@@ -26,6 +26,7 @@ lumina-framework/src/main/java/io/lumina/framework/cache/RedisCacheManager.java
 | `delete(key)` | KV 删除 | |
 | `exists(key)` | 判断存在 | |
 | `expire(key, ttl)` | 设置过期 | |
+| `setIfAbsent(key, value, ttl)` | 仅当键不存在时写入（SET NX，原子） | 多方同时操作只允许第一人生效（工具审批决定权） |
 | `zAdd(key, score, member)` | ZSET 添加 | 在线用户记录 |
 | `zRemove(key, member)` | ZSET 删除 | 强制下线 |
 | `zRange(key)` | ZSET 查询 | 在线用户列表 |

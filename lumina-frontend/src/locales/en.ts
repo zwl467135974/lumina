@@ -114,6 +114,16 @@ export default {
     severityLabel: 'Severity',
     readStatusLabel: 'Status',
     viewAll: 'View all notifications',
+    approval: {
+      approve: 'Approve',
+      reject: 'Reject',
+      approved: 'Approved',
+      rejected: 'Rejected',
+      handled: 'Handled',
+      approveSuccess: 'Approved. The tool call will continue',
+      rejectSuccess: 'Tool call rejected',
+      alreadyHandled: 'This request was already handled or has expired'
+    },
     severity: {
       INFO: 'Info',
       WARN: 'Warning',

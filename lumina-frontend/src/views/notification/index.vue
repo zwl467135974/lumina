@@ -47,10 +47,16 @@
         </template>
       </el-table-column>
       <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
-      <el-table-column :label="t('common.actions')" width="120" fixed="right">
+      <el-table-column :label="t('common.actions')" width="170" fixed="right">
         <template #default="{ row }">
+          <!-- 需要确认的工具调用：批准 / 拒绝 -->
+          <ToolApprovalActions
+            v-if="isToolApproval(row)"
+            :approval-id="row.refId"
+            @decided="onApprovalDecided(row)"
+          />
           <el-button
-            v-if="row.isRead === 0"
+            v-else-if="row.isRead === 0"
             link
             type="primary"
             @click="handleMarkRead(row)"
@@ -75,6 +81,7 @@ import { listNotifications, markAsRead, markAllAsRead, type NotificationVO, type
 import { useTable } from '@/composables/useTable'
 import { useNotificationStore } from '@/stores'
 import { PageHeader, LumTablePanel, type SearchField } from '@/components/common'
+import ToolApprovalActions from '@/components/notification/ToolApprovalActions.vue'
 
 const { t } = useI18n()
 const notificationStore = useNotificationStore()
@@ -131,15 +138,29 @@ function handleReset() {
   loadData()
 }
 
-async function handleMarkRead(row: NotificationVO) {
+async function handleMarkRead(row: NotificationVO, silent = false) {
   try {
     await markAsRead(row.id)
     row.isRead = 1
     unreadCount.value = Math.max(0, unreadCount.value - 1)
     notificationStore.fetchUnreadCount()
-    ElMessage.success(t('notification.markReadSuccess'))
+    if (!silent) {
+      ElMessage.success(t('notification.markReadSuccess'))
+    }
   } catch {
     // 错误由全局拦截器处理
+  }
+}
+
+/** 需要确认的工具调用通知：带批准 / 拒绝按钮（类型守卫，模板里据此收窄 refId） */
+function isToolApproval(row: NotificationVO): row is NotificationVO & { refId: string } {
+  return row.refType === 'TOOL_APPROVAL' && !!row.refId
+}
+
+/** 审批处理完毕：这条通知视为已读（不再提示"已标记为已读"，避免与审批结果提示重叠） */
+function onApprovalDecided(row: NotificationVO) {
+  if (row.isRead === 0) {
+    handleMarkRead(row, true)
   }
 }
 

@@ -37,29 +37,90 @@ class ReadOnlyClassifierTest {
     void disabledSwitchBlocksExemptionButNotPureClassification() {
         properties.getTool().getSecurity().setReadonlyAutoApprove(false);
         // 豁免用途受总开关门控
-        assertThat(classifier.allowsExemption(ctx("util.search", "{}", null))).isFalse();
+        assertThat(classifier.allowsExemption(ctx("util.webSearch", "{}", true))).isFalse();
         assertThat(classifier.allowsExemption(ctx("code.execute", pyCode("print(1)"), null))).isFalse();
         // 纯判定不受开关影响（PLAN 会话模式依赖：用户显式选 plan 即是开关）
-        assertThat(classifier.isProvablyReadOnly(ctx("util.search", "{}", null))).isTrue();
+        assertThat(classifier.isProvablyReadOnly(ctx("util.webSearch", "{}", true))).isTrue();
     }
 
     @Test
     void enabledSwitchMakesExemptionFollowClassification() {
-        assertThat(classifier.allowsExemption(ctx("util.search", "{}", null))).isTrue();
-        assertThat(classifier.allowsExemption(ctx("util.http", "{}", null))).isFalse();
+        assertThat(classifier.allowsExemption(ctx("util.webSearch", "{}", true))).isTrue();
+        assertThat(classifier.allowsExemption(ctx("util.httpRequest", "{}", null))).isFalse();
     }
 
     @Test
     void readonlyListMatchesExactlyAndByPrefix() {
-        // 默认名单含 util.search/util.time/util.math
-        assertThat(classifier.isProvablyReadOnly(ctx("util.search", "{}", null))).isTrue();
-        assertThat(classifier.isProvablyReadOnly(ctx("util.searchx", "{}", null))).isFalse();
+        // 默认名单为空（只读性在工具源头声明）：旧版写入的分类名不再命中任何工具
+        assertThat(properties.getTool().getSecurity().getReadonlyTools()).isEmpty();
+        assertThat(classifier.isProvablyReadOnly(ctx("util.search", "{}", null))).isFalse();
 
         properties.getTool().getSecurity().setReadonlyTools(
                 List.of("mcp__playwright__browser_snapshot", "mcp__playwright__browser_get*"));
         assertThat(classifier.isProvablyReadOnly(ctx("mcp__playwright__browser_snapshot", "{}", null))).isTrue();
         assertThat(classifier.isProvablyReadOnly(ctx("mcp__playwright__browser_get_urls", "{}", null))).isTrue();
         assertThat(classifier.isProvablyReadOnly(ctx("mcp__playwright__browser_click", "{}", null))).isFalse();
+    }
+
+    // ==================== 出厂配置回归（v3.15.0：只读性在工具源头声明） ====================
+
+    /** 设计方案 4.1 中标注为只读的内置工具 */
+    private static final List<String> DECLARED_READONLY = List.of(
+            "util.loadSkill", "util.getArtifact", "util.getCurrentTime", "util.webSearch", "util.calculate",
+            "a2a.getAgentCard");
+
+    /** 不标注的内置工具：可以带副作用或沿用静态启发式 */
+    private static final List<String> NOT_DECLARED = List.of(
+            "util.httpRequest", "a2a.callAgent", "code.execute");
+
+    @Test
+    void factoryConfigRecognizesBuiltinReadOnlyToolsByDeclaration() {
+        // 回归：v3.13 的默认名单写的是分类名（util.search / util.time / util.math），而分类器比对的是
+        // 工具名，出厂配置下没有任何内置工具可判定为只读——PLAN 模式全部拦掉，Explore 型工具面为空
+        DefaultReadOnlyToolClassifier factoryClassifier =
+                new DefaultReadOnlyToolClassifier(new LuminaAgentProperties());
+
+        for (String tool : DECLARED_READONLY) {
+            assertThat(factoryClassifier.isProvablyReadOnly(ctx(tool, "{}", Boolean.TRUE)))
+                    .as("出厂配置下 %s 应可判定为只读", tool).isTrue();
+        }
+        for (String tool : NOT_DECLARED) {
+            assertThat(factoryClassifier.isProvablyReadOnly(ctx(tool, "{}", null)))
+                    .as("%s 未声明只读，不应被判为只读", tool).isFalse();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void scanningCopiesDeclaredReadOnlyIntoToolDefinition() {
+        // 扫描注册的真实路径：@AgentTool.readOnly → ToolDefinition.readOnlyHint → 分类器
+        org.springframework.context.ApplicationContext applicationContext =
+                org.mockito.Mockito.mock(org.springframework.context.ApplicationContext.class);
+        org.mockito.Mockito.when(applicationContext.getBeansWithAnnotation(org.springframework.stereotype.Component.class))
+                .thenReturn(java.util.Map.of(
+                        "general", org.mockito.Mockito.mock(io.lumina.agent.tool.GeneralToolProvider.class),
+                        "a2a", org.mockito.Mockito.mock(io.lumina.agent.tool.A2aClientToolProvider.class),
+                        "code", org.mockito.Mockito.mock(io.lumina.agent.tool.CodeInterpreterToolProvider.class)));
+        io.lumina.agent.manager.EnhancedToolManager manager =
+                new io.lumina.agent.manager.EnhancedToolManager(applicationContext);
+        manager.scanAndRegisterTools();
+
+        List<String> registered = manager.getAllTools().stream()
+                .map(io.lumina.agent.tool.ToolDefinition::getName).toList();
+        assertThat(registered).containsExactlyInAnyOrderElementsOf(
+                java.util.stream.Stream.concat(DECLARED_READONLY.stream(), NOT_DECLARED.stream()).toList());
+
+        DefaultReadOnlyToolClassifier factoryClassifier =
+                new DefaultReadOnlyToolClassifier(new LuminaAgentProperties());
+        for (io.lumina.agent.tool.ToolDefinition tool : manager.getAllTools()) {
+            boolean expectedReadOnly = DECLARED_READONLY.contains(tool.getName());
+            assertThat(tool.getReadOnlyHint())
+                    .as("%s.readOnlyHint", tool.getName())
+                    .isEqualTo(expectedReadOnly ? Boolean.TRUE : null);
+            assertThat(factoryClassifier.isProvablyReadOnly(new ToolExecutionContext(
+                    tool.getName(), tool.getCategory(), "{}", "c1", 1L, 1L, tool.getReadOnlyHint())))
+                    .as("出厂配置下 %s 的只读判定", tool.getName()).isEqualTo(expectedReadOnly);
+        }
     }
 
     @Test

@@ -75,6 +75,7 @@ public class GeneralToolProvider {
      */
     @AgentTool(
         name = "util.loadSkill",
+        readOnly = true,
         description = "按名称加载技能的完整说明。系统提示的 <available_skills> 目录中列出了可用技能；判断当前任务适用某个技能时，用其名称调用本工具获取全文。",
         category = "util.skill"
     )
@@ -104,6 +105,7 @@ public class GeneralToolProvider {
      */
     @AgentTool(
         name = "util.getArtifact",
+        readOnly = true,
         description = "取回已存档的工具执行结果全文。当工具返回中出现“完整结果已存档 artifactId=xxx”时，用该 ID 调用此工具获取全文。",
         category = "util.artifact"
     )
@@ -192,6 +194,7 @@ public class GeneralToolProvider {
      */
     @AgentTool(
         name = "util.getCurrentTime",
+        readOnly = true,
         description = "获取当前日期和时间。返回标准格式的时间字符串和Unix时间戳。用于回答时间相关的问题。",
         category = "util.time"
     )
@@ -221,6 +224,8 @@ public class GeneralToolProvider {
      */
     @AgentTool(
         name = "util.webSearch",
+        // 无副作用；查询词会发往外部搜索服务（数据出网），需要管控时用 deny-tools
+        readOnly = true,
         description = "搜索互联网获取实时信息。输入搜索关键词，返回标题、链接和摘要。支持智谱/Tavily/SerpAPI/Brave搜索引擎。",
         category = "util.search"
     )
@@ -264,6 +269,7 @@ public class GeneralToolProvider {
      */
     @AgentTool(
         name = "util.calculate",
+        readOnly = true,
         description = "计算数学表达式。支持加减乘除（+-*/）和括号。使用高精度计算，避免浮点误差。例如：calculate('3.14 * 10 * 10', '2')。",
         category = "util.math"
     )

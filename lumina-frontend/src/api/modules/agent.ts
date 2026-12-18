@@ -160,6 +160,19 @@ export function cancelAgentTask(taskUuid: string) {
   return request.post<R<AgentTaskVO>>(`/api/v1/agents/tasks/${taskUuid}/cancel`)
 }
 
+/**
+ * 处理一条待审批的工具调用（通知里的按钮与聊天确认卡共用）
+ *
+ * @param approvalId 审批 ID（通知的 refId）
+ * @param approved   true=本次放行；false=拒绝
+ * @returns data 为 true 表示本次决定生效；false 表示审批不存在、已处理或已超时
+ */
+export function decideToolApproval(approvalId: string, approved: boolean) {
+  return request.post<R<boolean>>(`/api/v1/agents/tools/approvals/${approvalId}`, null, {
+    params: { approved },
+  })
+}
+
 export interface TaskProgressEvent {
   taskUuid: string
   status: string

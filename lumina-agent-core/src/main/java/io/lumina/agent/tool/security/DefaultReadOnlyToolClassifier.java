@@ -10,10 +10,11 @@ import org.springframework.stereotype.Component;
  * <p>判定来源（借鉴 ZCode bash-readonly-policy 的"分层证明"方法论，
  * 按 Lumina 工具面收窄为三层）：
  * <ol>
- *   <li><b>名单</b>：{@code readonly-tools} 配置（精确名 / {@code 前缀*} 通配），
- *       适合内置工具与整组 MCP 工具（如 {@code mcp__playwright__browser_snapshot}）</li>
- *   <li><b>自报注解</b>：MCP Tool Annotations 的 {@code readOnlyHint=true}
- *       （server 自报声明，作为证据之一但非充分安全保证）</li>
+ *   <li><b>名单</b>：{@code readonly-tools} 配置（精确名 / {@code 前缀*} 通配），默认为空，
+ *       用于给无法改源码的第三方工具补标（如 {@code mcp__playwright__browser_snapshot}）</li>
+ *   <li><b>源头声明</b>：{@code readOnlyHint=true}——内置工具经
+ *       {@code @AgentTool(readOnly = true)} 在源码声明，MCP 工具取自 Tool Annotations
+ *       （自报声明，作为证据之一但非充分安全保证）</li>
  *   <li><b>代码启发式</b>：{@code code.execute} 的静态分析——导入白名单 +
  *       危险词元黑名单双约束，判不出即不放行</li>
  * </ol>

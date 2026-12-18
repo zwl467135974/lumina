@@ -26,6 +26,8 @@ class SessionModeInterceptorTest {
         properties.getTool().setSecurity(new LuminaAgentProperties.SecurityConfig());
         // 豁免开关保持关闭：PLAN 约束走纯判定，不依赖豁免开关
         properties.getTool().getSecurity().setReadonlyAutoApprove(false);
+        // 默认名单为空（只读性在工具源头声明）；本测试用名单把 util.search 标为只读
+        properties.getTool().getSecurity().setReadonlyTools(java.util.List.of("util.search"));
         interceptor = new SessionModeInterceptor(new DefaultReadOnlyToolClassifier(properties));
     }
 

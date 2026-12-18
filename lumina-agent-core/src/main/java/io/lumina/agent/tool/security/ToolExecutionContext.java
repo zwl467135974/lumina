@@ -62,7 +62,7 @@ public final class ToolExecutionContext {
     }
 
     /**
-     * 工具自报的只读提示（来自 MCP Tool Annotations，可空 = 未知）
+     * 工具的只读提示（内置工具的 {@code @AgentTool.readOnly} 或 MCP Tool Annotations，可空 = 未知）
      */
     public Boolean getReadOnlyHint() {
         return readOnlyHint;

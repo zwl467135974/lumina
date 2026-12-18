@@ -80,6 +80,7 @@ public class BaseToolProvider {
      */
     @AgentTool(
         name = "base.getUser",
+        readOnly = true,
         description = "根据用户ID查询用户详细信息。返回用户的用户名、真实姓名、邮箱、手机号、状态等信息。",
         category = "base.user"
     )
@@ -118,6 +119,7 @@ public class BaseToolProvider {
      */
     @AgentTool(
         name = "base.getCurrentUserContext",
+        readOnly = true,
         description = "获取当前登录用户的上下文信息，包括用户ID、用户名、租户ID、角色和权限。",
         category = "base.context"
     )
@@ -163,6 +165,7 @@ public class BaseToolProvider {
      */
     @AgentTool(
         name = "base.hasPermission",
+        readOnly = true,
         description = "检查当前用户是否拥有指定权限。权限格式如：system:user:create、system:tenant:list 等。",
         category = "base.permission"
     )
@@ -195,6 +198,7 @@ public class BaseToolProvider {
      */
     @AgentTool(
         name = "base.listTools",
+        readOnly = true,
         description = "列出 Base 模块所有可用的工具及其描述，帮助了解可调用的功能。",
         category = "base.meta"
     )

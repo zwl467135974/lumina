@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+### 工具审批可用化（路线图 B1 批次 1：后端通路）
+
+- **只读性在工具源头声明**（`@AgentTool.readOnly`，`EnhancedToolManager` 扫描时写入 `ToolDefinition.readOnlyHint`）：修复 v3.13 的前置缺陷——默认只读名单 `readonly-tools` 写的是分类名（`util.search` / `util.time` / `util.math`），分类器比对的却是工具名，出厂配置下没有任何内置工具可判定为只读。现标注 10 个无副作用的内置工具：`util.loadSkill`、`util.getArtifact`、`util.getCurrentTime`、`util.webSearch`、`util.calculate`、`a2a.getAgentCard`、`base.getUser`、`base.getCurrentUserContext`、`base.hasPermission`、`base.listTools`；`util.httpRequest`、`a2a.callAgent`、`code.execute` 不标
+- **行为变化**：默认 `readonly-tools` 清空（配置项保留，用于给无法改源码的第三方工具补标）。出厂配置下 PLAN 会话模式放行上述只读工具，Explore 型 agent 的默认工具面不再为空
+- **审批登记跨实例可用**（`ToolApprovalRegistry`，替代进程内的 `ApprovalPendingRegistry`）：待审批记录写入 Redis（存活时间 = 审批超时 + 60 秒）。本实例上的决定立即唤醒，其他实例上的决定每秒轮询得知。终态写入前先抢决定权（`RedisCacheManager` 新增 `setIfAbsent`，SET NX 原子操作），多实例、多人同时决定时严格只有一个生效
+- **决定端点授权下沉**（`ToolApprovalService`）：接口注解由 `agent:tool-approval` 放宽为 `agent:execute`，实际生效的授权是服务层的三条规则——记录待确认且未过期、与记录同租户、发起人本人或拥有 `agent:tool-approval`。发起人可以确认自己的调用，租户管理员可以审批他人的调用；越权返回"无访问权限"。决定操作写审计（`tool_approval` / `UPDATE`）
+- **权限回填**（迁移 V60）：给存量 `TENANT_ADMIN` 角色补 `agent:tool-approval`（V50 只授给了 SUPER_ADMIN，存量租户的管理员此前批不了）。只增不改、可重复执行；回滚条件见迁移头部说明书。回填的权限在用户的权限缓存（最长 30 分钟）到期或重新登录后生效
+- **审批等待移出工具执行超时**（`ToolDefinitionToAgentToolAdapter` 拆为两段）：此前 `.timeout(executionTimeoutMs)` 包住全过程，人工审批的等待会消耗 60 秒的工具超时。一旦审批超时超过工具超时，调用会"已按超时返回错误、底层却照常执行"，有副作用的工具就脱离了模型与用户的感知（此前没出事，只因为审批超时 30 秒小于工具超时 60 秒）。现前置段（熔断检查 → 参数提取 → PreToolUse 钩子 → 安全管线含审批等待）不计时，执行段计时；流被取消时等待被中断，按未批准处理
+- **审批超时默认值**：`approval-timeout-seconds` 由 30 调为 120 秒（人工确认需要看清确认卡）
+- **参数预览脱敏**（`ToolParamsPreview`）：审批记录保存脱敏后的参数预览——键名包含 authorization / api-key / password / secret，或以 token 结尾的值一律掩码，截断到 500 字符；参数不是合法 JSON 时不回显原文
+- **可观测**：新增指标 `tool.approval.total`（标签：工具名、结果 approved / rejected / timeout / unavailable）与 `tool.approval.wait.duration`（审批等待时长）；每次审批结束输出结构化日志（approvalId、工具、会话、发起人、结果、等待毫秒数）。指标故障不影响审批结果
+- **默认策略未变**：`enabled` 仍为 false、`approval-tools` 仍为空，出厂状态下管线仍不执行。确认卡、通知里的操作按钮、默认策略分别在批次 2–4 交付；设计方案见 `docs/zh/design/B1-工具审批可用化设计方案.md`
+- 新增 50 个用例：agent-core 12 个（出厂配置只读判定回归、真实扫描路径、参数预览脱敏、两段执行的超时与取消语义），business-agent 38 个（决定端点授权矩阵、登记与等待、跨实例决定、超时与中断、Redis 不可用、审批指标、V60 迁移）；另有 3 个已有用例改用真实工具名
+
+### 工具审批可用化（路线图 B1 批次 2：通知里的批准 / 拒绝）
+
+- **通知文案面向用户**（`NotificationToolApprovalPort`）：标题"工具调用确认：{工具名}"，正文包含原因、脱敏后的参数摘要（截断到 200 字符）、会话标识与确认时限；去掉"请 POST …"的接口指引。通知的 `refId` 即审批 ID
+- **接收人**：未配置审批人时通知发起人自己确认；配置了 `approver-user-ids` 时通知审批人，并另给发起人发一条知会
+- **通知里可以直接批准或拒绝**：通知弹层（`AppHeader.vue`）和通知中心页对 `refType = TOOL_APPROVAL` 的条目渲染"批准 / 拒绝"按钮（新组件 `ToolApprovalActions`），处理过的显示结果标签；处理完毕后通知静默标记已读。返回 false（已被处理或已超时）时给出提示；越权由全局拦截器提示，按钮保留可重试
+- **审批端点迁到 `/api/v1/agents/tools/approvals/{approvalId}`**：v3.11 的原路径 `/agents/tools/approvals` 不在 `/api` 前缀下——不在网关路由（`/api/v1/agents/**`）和前端开发代理（`/api`）的范围内，也不经过初始化登录上下文的拦截器，服务层拿不到租户与用户，从未通过界面或网关调用成功过。旧路径不保留
+- **行为变化**：通知弹层的正文支持换行（`white-space: pre-line`），多行通知不再挤成一行
+- **尚未做的验证**：设计里批次 2 的验收标准是全栈跑通"触发审批 → 通知弹层点批准 → 工具执行"。这需要模型真实调用工具，当前环境没有可用的模型密钥，没有做；全栈验证留到批次 3 与确认卡一并做
+- 新增 18 个用例：后端 8 个（通知文案与接收人 3 个、HTTP 接线 3 个——路径、登录上下文、参数，全链路 2 个——审批端口 → 通知落库 → 决定 → 等待方放行），前端 10 个（操作按钮 7 个、通知中心页 3 个）
+
 ### 安全修复
 
 - **会话属主隔离**（`ConversationServiceImpl`）：此前会话只校验租户，同一租户内任何有 `agent:list` 权限的用户都能列出、读取、续聊、删除他人的会话（7 月安全审计只修到租户层）。现收紧为：超级管理员与租户管理员可访问租户内全部会话；普通用户仅可访问自己创建的会话；无登录用户的系统上下文（触发器、后台作业）仅可访问无属主的会话。`listConversations` / `getByUuid`（含经由它的 `listMessages` / `saveMessage` / `deleteByUuid`）与三条执行路径的 `resolveConversation` 同步生效

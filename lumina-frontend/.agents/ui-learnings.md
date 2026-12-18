@@ -18,9 +18,9 @@
 - Action: Add `vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))` to test files
 - Confidence: high
 
-## 2026-07-08 — Dashboard API Aggregation
-- Observation: Dashboard page needed `getStats()` and `getRecentTasks()` but no backend endpoint existed
-- Action: Created `src/api/dashboard.ts` that aggregates `listAgents` + `listAgentTasks` + `getCostSummary` via `Promise.allSettled`
+## 2026-12-18 — 表格/列表里的条件操作按钮（ToolApprovalActions）
+- Observation: `v-if="isX(row)"` 用普通布尔函数时，vue-tsc 不会收窄 `row.refId`（`string | undefined`），传给要求 `string` 的 prop 报 TS2322。测试里 `mount(Comp, { stubs })` 不生效，stubs 必须放在 `global.stubs`；给 `el-table-column` 做替身时用 `h()` + 插槽会因返回类型与 `h` 的 children 类型不兼容被 vue-tsc 拒绝。多行通知正文里的 `\n` 在弹层里会挤成一行
+- Action: 谓词写成类型守卫 `function isX(row): row is T & { refId: string }`，模板里 `v-if` 之后直接用 `row.refId`。替身写法：`{ data: () => ({ row }), template: '<div><slot :row="row" /></div>' }`。操作按钮根节点加 `@click.stop`，避免触发条目的点击（标记已读 / 跳转）。展示 `\n` 分隔的正文要加 `white-space: pre-line`
 - Confidence: high
 
 ## 2026-07-08 — Store Import Paths

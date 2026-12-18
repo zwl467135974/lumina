@@ -100,6 +100,7 @@ public class A2aClientToolProvider {
      */
     @AgentTool(
         name = "a2a.getAgentCard",
+        readOnly = true,
         description = "获取远端 A2A Agent 的能力卡片（名称、描述、技能声明），用于在委派任务前确认对方能力。参数 url 为对方 Agent 的 JSON-RPC 端点地址（卡片从 {url}/../card 获取）。",
         category = "a2a"
     )

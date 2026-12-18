@@ -114,6 +114,16 @@ export default {
     severityLabel: '级别',
     readStatusLabel: '状态',
     viewAll: '查看全部通知',
+    approval: {
+      approve: '批准',
+      reject: '拒绝',
+      approved: '已批准',
+      rejected: '已拒绝',
+      handled: '已处理',
+      approveSuccess: '已批准，工具将继续执行',
+      rejectSuccess: '已拒绝该工具调用',
+      alreadyHandled: '该审批已处理或已超时'
+    },
     severity: {
       INFO: '信息',
       WARN: '警告',

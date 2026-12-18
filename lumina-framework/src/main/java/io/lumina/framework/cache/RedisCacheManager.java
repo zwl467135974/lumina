@@ -294,6 +294,24 @@ public class RedisCacheManager {
     }
 
     /**
+     * 仅当键不存在时写入（SET NX，原子）
+     *
+     * <p>用于"多方同时操作、只允许第一人生效"的判定（如工具调用审批的决定权）。
+     * 多实例部署下各节点共用同一 Redis，判定结果全局一致。
+     *
+     * @param key   缓存键
+     * @param value 缓存值
+     * @param ttl   过期时间
+     * @return true=写入成功（此前不存在）；false=键已存在，未写入
+     */
+    public <T> boolean setIfAbsent(String key, T value, Duration ttl) {
+        RBucket<T> bucket = redissonClient.getBucket(key);
+        boolean set = bucket.setIfAbsent(value, ttl);
+        log.debug("SETNX: key={}, set={}, ttl={}s", key, set, ttl.getSeconds());
+        return set;
+    }
+
+    /**
      * 获取缓存的剩余过期时间
      *
      * @param key 缓存键
