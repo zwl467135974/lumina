@@ -67,6 +67,9 @@ public class ConversationController {
      * <p>向执行中的会话注入调整指令：工具轮间经工具结果搭车转达（即时生效），
      * 段边界经 USER 消息正规注入。消息一次性消费。
      *
+     * <p>访问控制：经 {@link ConversationService#getByUuid} 完成租户与属主校验，
+     * 仅会话属主或租户管理员可投递；会话不存在或无权访问时请求失败，消息不入队。
+     *
      * @param conversationId 目标会话 ID
      * @param dto            转向消息
      */
@@ -78,6 +81,7 @@ public class ConversationController {
         if (!agentProperties.getSteering().isEnabled()) {
             return R.fail("运行中转向功能未启用（lumina.agent.steering.enabled）");
         }
+        conversationService.getByUuid(conversationId);
         log.info("投递运行中转向消息: conversationId={}, 长度={}", conversationId, dto.getMessage().length());
         steeringMessageStore.offer(conversationId, dto.getMessage());
         return R.success();

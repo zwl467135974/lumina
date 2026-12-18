@@ -63,11 +63,19 @@ public class ConversationServiceImpl implements ConversationService {
     @Override
     public PageResult<ConversationDO> listConversations(Long agentId, Integer pageNum, Integer pageSize) {
         Long tenantId = BaseContext.getTenantId();
+        Long userId = BaseContext.getUserId();
 
         LambdaQueryWrapper<ConversationDO> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(ConversationDO::getTenantId, tenantId != null ? tenantId : 0L);
         if (agentId != null) {
             wrapper.eq(ConversationDO::getAgentId, agentId);
+        }
+        // 属主隔离：非管理员只看自己的会话；无登录用户的非管理员上下文没有可见会话
+        if (!canAccessAllConversations()) {
+            if (userId == null) {
+                return PageResult.of(List.of(), 0L, pageNum, pageSize);
+            }
+            wrapper.eq(ConversationDO::getUserId, userId);
         }
         wrapper.orderByDesc(ConversationDO::getUpdateTime);
 
@@ -93,6 +101,11 @@ public class ConversationServiceImpl implements ConversationService {
         }
         Long currentTenantId = BaseContext.getTenantId() != null ? BaseContext.getTenantId() : 0L;
         if (!currentTenantId.equals(conv.getTenantId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (!canAccessConversation(conv)) {
+            log.warn("会话访问被拒绝（非属主且非管理员）: uuid={}, userId={}, ownerId={}",
+                    uuid, BaseContext.getUserId(), conv.getUserId());
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
         return conv;
@@ -164,5 +177,37 @@ public class ConversationServiceImpl implements ConversationService {
         pageResult.setPageSize(pageSize);
         pageResult.setPages((int) result.getPages());
         return pageResult;
+    }
+
+    // ==================== 属主校验 ====================
+
+    /**
+     * 判断当前调用方是否可访问指定会话
+     *
+     * <p>超级管理员与租户管理员可访问租户内全部会话；其余调用方仅可访问自己创建的会话。
+     * 无登录用户的系统上下文（触发器、后台作业）仅可访问无属主的会话。
+     * 租户校验在此之前已完成，本方法只负责租户内的属主维度。
+     *
+     * @param conv 目标会话
+     * @return true=可访问
+     */
+    private boolean canAccessConversation(ConversationDO conv) {
+        if (canAccessAllConversations()) {
+            return true;
+        }
+        Long userId = BaseContext.getUserId();
+        if (userId == null) {
+            return conv.getUserId() == null;
+        }
+        return userId.equals(conv.getUserId());
+    }
+
+    /**
+     * 判断当前调用方是否可查看租户内全部会话（超级管理员或租户管理员）
+     *
+     * @return true=可查看全部
+     */
+    private boolean canAccessAllConversations() {
+        return BaseContext.isSuperAdmin() || BaseContext.isTenantAdmin();
     }
 }

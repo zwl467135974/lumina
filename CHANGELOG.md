@@ -4,6 +4,15 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/)，版本号遵循 [Semantic Versioning](https://semver.org/)。
 
+## [Unreleased]
+
+### 安全修复
+
+- **会话属主隔离**（`ConversationServiceImpl`）：此前会话只校验租户，同一租户内任何有 `agent:list` 权限的用户都能列出、读取、续聊、删除他人的会话（7 月安全审计只修到租户层）。现收紧为：超级管理员与租户管理员可访问租户内全部会话；普通用户仅可访问自己创建的会话；无登录用户的系统上下文（触发器、后台作业）仅可访问无属主的会话。`listConversations` / `getByUuid`（含经由它的 `listMessages` / `saveMessage` / `deleteByUuid`）与三条执行路径的 `resolveConversation` 同步生效
+- **转向消息接口补访问控制**（`ConversationController.steer`）：此前既不校验属主也不校验租户，也不检查会话是否存在，功能启用后可向任意会话（含跨租户）注入转向消息。现投递前经 `getByUuid` 完成租户与属主校验，不通过则请求失败、消息不入队
+- 新增 7 个用例：集成测试 4 个（同租户他人不可读写删、列表中不可见、租户管理员可见全部但跨租户仍被拒、无属主会话仅管理员与系统上下文可见）；`ConversationControllerTest` 3 个（校验通过才入队、无权访问不入队、功能关闭时不做校验）
+- **行为变化**：触发器等系统产生的无属主会话，普通用户不再能在会话列表中看到（管理员不受影响）
+
 ## [3.14.0] - 2026-09-22
 
 ### 真实 LLM 端到端验证（硅基流动免费模型）+ 两项真实缺陷修复
