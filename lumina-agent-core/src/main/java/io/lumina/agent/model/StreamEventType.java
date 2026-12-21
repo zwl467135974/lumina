@@ -30,6 +30,15 @@ public final class StreamEventType {
     /** RAG 检索来源（含文档名、相似度分数、文本片段） */
     public static final String RAG_SOURCES = "RAG_SOURCES";
 
+    /**
+     * 工具调用等待人工确认（content 为 JSON：approvalId、toolName、reason、paramsPreview、expiresAt 等）。
+     * 只会出现在带会话的对话流里；没有会话的入口（OpenAI 兼容、A2A）走通知审批
+     */
+    public static final String TOOL_APPROVAL_REQUIRED = "TOOL_APPROVAL_REQUIRED";
+
+    /** 工具调用审批结果（content 为 JSON：approvalId、toolName、outcome、decidedBy、waitedMs） */
+    public static final String TOOL_APPROVAL_RESULT = "TOOL_APPROVAL_RESULT";
+
     /** 错误 */
     public static final String ERROR = "ERROR";
 }

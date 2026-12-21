@@ -20,7 +20,8 @@ import org.springframework.stereotype.Component;
  *       "先产出计划、获批准后切换 BUILD 执行"——构造性阻断写操作</li>
  * </ul>
  *
- * <p>BUILD / 未设置：不介入（默认审批管线语义）。YOLO：本拦截器不介入，
+ * <p>BUILD / 未设置：不介入（默认确认规则见 {@link NonReadOnlyApprovalInterceptor}）。
+ * YOLO：本拦截器不介入，
  * 由管线在审批步跳过人工审批（平台 DENY 名单在本拦截器之前已生效，
  * 单调守卫在其之后仍然生效）。
  *

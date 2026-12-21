@@ -36,6 +36,7 @@ public class PromptController {
     @Audit(module = "prompt", action = "CREATE", description = "创建Prompt")
     @Operation(summary = "创建 Prompt")
     @PostMapping
+    @RequirePermission("prompt:create")
     public R<PromptVO> create(@Valid @RequestBody PromptDTO dto) {
         return R.success(PromptVO.from(promptService.create(dto)));
     }
@@ -43,6 +44,7 @@ public class PromptController {
     @Audit(module = "prompt", action = "UPDATE", description = "更新Prompt")
     @Operation(summary = "更新 Prompt")
     @PutMapping("/{id}")
+    @RequirePermission("prompt:update")
     public R<PromptVO> update(@PathVariable Long id, @Valid @RequestBody PromptDTO dto) {
         return R.success(PromptVO.from(promptService.update(id, dto)));
     }
@@ -50,6 +52,7 @@ public class PromptController {
     @Audit(module = "prompt", action = "UPDATE", description = "发布Prompt")
     @Operation(summary = "发布 Prompt")
     @PostMapping("/{id}/publish")
+    @RequirePermission("prompt:publish")
     public R<PromptVO> publish(@PathVariable Long id) {
         return R.success(PromptVO.from(promptService.publish(id)));
     }
@@ -57,6 +60,7 @@ public class PromptController {
     @Audit(module = "prompt", action = "CREATE", description = "创建Prompt新版本")
     @Operation(summary = "创建 Prompt 新版本")
     @PostMapping("/{id}/new-version")
+    @RequirePermission("prompt:create")
     public R<PromptVO> newVersion(@PathVariable Long id, @Valid @RequestBody PromptDTO dto) {
         return R.success(PromptVO.from(promptService.newVersion(id, dto)));
     }
@@ -64,6 +68,7 @@ public class PromptController {
     @Audit(module = "prompt", action = "DELETE", description = "删除Prompt")
     @Operation(summary = "删除 Prompt")
     @DeleteMapping("/{id}")
+    @RequirePermission("prompt:delete")
     public R<Void> delete(@PathVariable Long id) {
         promptService.delete(id);
         return R.success();

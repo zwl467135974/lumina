@@ -1,5 +1,6 @@
 package io.lumina.agent.service;
 
+import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.domain.enums.ToolApprovalStatusEnum;
 import io.lumina.agent.domain.model.ToolApprovalRecord;
 import io.lumina.agent.service.impl.ToolApprovalServiceImpl;
@@ -12,9 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Duration;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,6 +49,10 @@ class ToolApprovalServiceImplTest {
 
     @Mock
     private ToolApprovalRegistry registry;
+
+    /** 真实配置对象：审批人名单从这里读 */
+    @Spy
+    private LuminaAgentProperties agentProperties = new LuminaAgentProperties();
 
     @InjectMocks
     private ToolApprovalServiceImpl service;
@@ -134,6 +141,56 @@ class ToolApprovalServiceImplTest {
         verify(registry, never()).claim(anyString(), any(Duration.class));
         verify(registry, never()).update(any(), any(Duration.class));
         verify(registry, never()).wake(anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    // ==================== 配置了审批人：职责分离 ====================
+
+    @Test
+    void requesterCannotApproveOwnCallOnceApproversAreConfigured() {
+        agentProperties.getTool().getSecurity().setApproverUserIds(List.of(OTHER_USER));
+        when(registry.find(APPROVAL_ID)).thenReturn(pending());
+
+        assertThatThrownBy(() -> service.decide(APPROVAL_ID, true))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining(ErrorCode.FORBIDDEN.getMessage());
+
+        verify(registry, never()).claim(anyString(), any(Duration.class));
+        verify(registry, never()).wake(anyString(), org.mockito.ArgumentMatchers.anyBoolean());
+    }
+
+    @Test
+    void listedApproverCanDecideWithoutTheApprovalPermission() {
+        agentProperties.getTool().getSecurity().setApproverUserIds(List.of(OTHER_USER));
+        BaseContext.setUserId(OTHER_USER);
+        BaseContext.setPermissions(new String[]{"agent:execute"});
+        when(registry.find(APPROVAL_ID)).thenReturn(pending());
+        when(registry.claim(anyString(), any(Duration.class))).thenReturn(true);
+        when(registry.update(any(), any(Duration.class))).thenReturn(true);
+
+        assertThat(service.decide(APPROVAL_ID, true)).isTrue();
+
+        verify(registry).update(argThat(r -> OTHER_USER.equals(r.getDecidedBy())), any(Duration.class));
+    }
+
+    @Test
+    void requesterWhoIsAlsoListedApproverCanDecideOwnCall() {
+        agentProperties.getTool().getSecurity().setApproverUserIds(List.of(OTHER_USER, REQUESTER));
+        when(registry.find(APPROVAL_ID)).thenReturn(pending());
+        when(registry.claim(anyString(), any(Duration.class))).thenReturn(true);
+        when(registry.update(any(), any(Duration.class))).thenReturn(true);
+
+        assertThat(service.decide(APPROVAL_ID, true)).isTrue();
+    }
+
+    @Test
+    void permissionHolderCanDecideEvenWhenNotOnTheApproverList() {
+        BaseContext.setUserId(93099L);
+        BaseContext.setPermissions(new String[]{ToolApprovalService.APPROVAL_PERMISSION});
+        when(registry.find(APPROVAL_ID)).thenReturn(pending());
+        when(registry.claim(anyString(), any(Duration.class))).thenReturn(true);
+        when(registry.update(any(), any(Duration.class))).thenReturn(true);
+
+        assertThat(service.decide(APPROVAL_ID, true)).isTrue();
     }
 
     // ==================== 租户隔离 ====================

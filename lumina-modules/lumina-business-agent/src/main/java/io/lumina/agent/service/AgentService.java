@@ -83,7 +83,7 @@ public interface AgentService {
     io.lumina.agent.model.ExecuteResult executeAgentForResult(
             Long agentId, String task, String conversationUuid, String sessionMode);
 
-    /** 执行 Agent 任务并返回完整执行结果（默认 BUILD 会话模式） */
+    /** 执行 Agent 任务并返回完整执行结果（不指定会话模式：异步任务、工作流等非交互入口使用，不进入默认确认） */
     default io.lumina.agent.model.ExecuteResult executeAgentForResult(Long agentId, String task, String conversationUuid) {
         return executeAgentForResult(agentId, task, conversationUuid, null);
     }
@@ -114,7 +114,7 @@ public interface AgentService {
     io.lumina.agent.model.ExecuteResult executeAgentMultimodalForResult(
             Long agentId, String task, List<String> fileUuids, String conversationUuid, String sessionMode);
 
-    /** 执行多模态 Agent 任务并返回完整执行结果（默认 BUILD 会话模式） */
+    /** 执行多模态 Agent 任务并返回完整执行结果（不指定会话模式：非交互入口使用） */
     default io.lumina.agent.model.ExecuteResult executeAgentMultimodalForResult(
             Long agentId, String task, List<String> fileUuids, String conversationUuid) {
         return executeAgentMultimodalForResult(agentId, task, fileUuids, conversationUuid, null);
@@ -128,7 +128,7 @@ public interface AgentService {
     /** 流式执行 Agent 任务（带会话模式，v3.13） */
     Flux<StreamChunk> executeAgentStream(Long agentId, String task, String conversationUuid, String sessionMode);
 
-    /** 流式执行 Agent 任务（默认 BUILD 会话模式） */
+    /** 流式执行 Agent 任务（不指定会话模式：OpenAI 兼容等非交互入口使用，不进入默认确认） */
     default Flux<StreamChunk> executeAgentStream(Long agentId, String task, String conversationUuid) {
         return executeAgentStream(agentId, task, conversationUuid, null);
     }
@@ -145,7 +145,7 @@ public interface AgentService {
     Flux<StreamChunk> executeAgentMultimodalStream(Long agentId, String task, List<String> fileUuids,
                                                    String conversationUuid, String sessionMode);
 
-    /** 流式执行多模态 Agent 任务（默认 BUILD 会话模式） */
+    /** 流式执行多模态 Agent 任务（不指定会话模式：非交互入口使用） */
     default Flux<StreamChunk> executeAgentMultimodalStream(Long agentId, String task, List<String> fileUuids, String conversationUuid) {
         return executeAgentMultimodalStream(agentId, task, fileUuids, conversationUuid, null);
     }

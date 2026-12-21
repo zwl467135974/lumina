@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
  *       危险词元黑名单双约束，判不出即不放行</li>
  * </ol>
  *
- * <p>总开关 {@code readonly-auto-approve} 默认关闭：关闭时一律返回 false
+ * <p>总开关 {@code readonly-auto-approve} 默认开启（B1 批次 4）：关闭时一律返回 false
  * （等价于功能未上线，行为与 3.12 完全一致）。
  *
  * @author Lumina Team
@@ -61,8 +61,8 @@ public class DefaultReadOnlyToolClassifier implements ReadOnlyToolClassifier {
     }
 
     /**
-     * 豁免用途：叠加 {@code readonly-auto-approve} 总开关（默认关闭，
-     * 关闭时行为与 3.12 完全一致）。PLAN 会话模式的只读约束走
+     * 豁免用途：叠加 {@code readonly-auto-approve} 总开关（默认开启，
+     * 关闭时显式列入审批名单的只读工具也要审批）。PLAN 会话模式的只读约束走
      * {@link #isProvablyReadOnly}（无此开关——用户显式选 plan 即是开关）。
      */
     @Override

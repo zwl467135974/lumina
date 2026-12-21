@@ -14,6 +14,7 @@ import io.lumina.agent.model.StreamChunk;
 import io.lumina.agent.service.AgentService;
 import io.lumina.agent.service.AgentTaskService;
 import io.lumina.agent.service.ConversationService;
+import io.lumina.agent.service.IdempotencyGuard;
 import io.lumina.agent.service.KnowledgeBaseService;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.framework.audit.annotation.Audit;
@@ -27,6 +28,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -86,12 +88,18 @@ public class AgentController {
 
     private final KnowledgeBaseService knowledgeBaseService;
 
+    private final IdempotencyGuard idempotencyGuard;
+
+    /** 幂等键请求头：客户端每次发送动作生成一个，同一键在窗口内只执行一次 */
+    static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+
     /**
      * 创建 Agent
      */
     @Audit(module = "agent", action = "CREATE", description = "创建Agent")
     @Operation(summary = "创建 Agent")
     @PostMapping
+    @RequirePermission("agent:create")
     public R<AgentVO> createAgent(@Valid @RequestBody CreateAgentDTO dto) {
         log.info("创建 Agent: {}", dto.getAgentName());
 
@@ -122,6 +130,7 @@ public class AgentController {
     @Audit(module = "agent", action = "UPDATE", description = "更新Agent")
     @Operation(summary = "更新 Agent")
     @PutMapping("/{id}")
+    @RequirePermission("agent:update")
     public R<AgentVO> updateAgent(
             @PathVariable("id") Long id,
             @Valid @RequestBody CreateAgentDTO dto) {
@@ -248,6 +257,7 @@ public class AgentController {
     @Audit(module = "agent", action = "DELETE", description = "删除Agent")
     @Operation(summary = "删除 Agent")
     @DeleteMapping("/{id}")
+    @RequirePermission("agent:delete")
     public R<Void> deleteAgent(@PathVariable("id") Long id) {
         log.info("删除 Agent: id={}", id);
         agentService.deleteAgent(id);
@@ -309,14 +319,18 @@ public class AgentController {
     /**
      * 执行 Agent
      *
+     * <p>请求体可带 {@code sessionMode}（PLAN/BUILD/YOLO），不传按 BUILD：非只读工具需要用户确认。
+     *
      * @param conversationId 会话 UUID（可选，传入则启用多轮上下文）
      */
     @Audit(module = "agent", action = "EXECUTE", description = "执行Agent")
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "同步执行 Agent")
     @PostMapping("/{id}/execute")
     public R<String> executeAgent(
             @PathVariable("id") Long id,
-            @RequestBody java.util.Map<String, String> body) {
+            @RequestBody java.util.Map<String, String> body,
+            @RequestHeader(value = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey) {
         String task = body.get("task");
         String conversationId = body.get("conversationId");
         String sessionMode = body.get("sessionMode");
@@ -326,8 +340,9 @@ public class AgentController {
         if (task == null || task.trim().isEmpty()) {
             throw new BusinessException(ErrorCode.AGENT_TASK_EMPTY);
         }
+        idempotencyGuard.acquireOrThrow("agent:execute", idempotencyKey);
 
-        String result = agentService.executeAgentForResult(id, task, conversationId, sessionMode).getResult();
+        String result = agentService.executeAgentForResult(id, task, conversationId, consoleSessionMode(sessionMode)).getResult();
 
         return R.success(result);
     }
@@ -336,12 +351,15 @@ public class AgentController {
      * 提交 Agent 异步任务
      */
     @Audit(module = "agent", action = "EXECUTE_ASYNC", description = "异步执行Agent")
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "提交 Agent 异步任务")
     @PostMapping("/{id}/execute/async")
     public R<AgentTaskVO> submitAgentTask(
             @PathVariable("id") Long id,
-            @Valid @RequestBody AgentTaskRequestDTO dto) {
+            @Valid @RequestBody AgentTaskRequestDTO dto,
+            @RequestHeader(value = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey) {
         log.info("提交 Agent 异步任务: agentId={}, task={}", id, dto.getTask());
+        idempotencyGuard.acquireOrThrow("agent:execute:async", idempotencyKey);
         AgentTaskDO task = agentTaskService.submitTask(id, dto);
         return R.success(toTaskVO(task));
     }
@@ -349,6 +367,7 @@ public class AgentController {
     /**
      * 查询 Agent 异步任务详情
      */
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "查询 Agent 异步任务详情")
     @GetMapping("/tasks/{taskUuid}")
     public R<AgentTaskVO> getAgentTask(@PathVariable("taskUuid") String taskUuid) {
@@ -362,6 +381,7 @@ public class AgentController {
      * <p>连接后实时接收任务状态变更事件（QUEUED → RUNNING → COMPLETED/FAILED/CANCELLED）。
      * 若任务已结束（sink 已清理），则立即返回当前 DB 状态后关闭连接。
      */
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "异步任务 SSE 进度推送")
     @GetMapping(value = "/tasks/{taskUuid}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<Map<String, Object>>> streamAgentTask(
@@ -378,6 +398,7 @@ public class AgentController {
     /**
      * 分页查询异步任务列表
      */
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "分页查询异步任务列表")
     @GetMapping("/tasks")
     public R<PageResult<AgentTaskVO>> pageAgentTasks(
@@ -405,6 +426,7 @@ public class AgentController {
      * 取消异步任务
      */
     @Audit(module = "agent", action = "UPDATE", description = "取消异步任务")
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "取消异步任务")
     @PostMapping("/tasks/{taskUuid}/cancel")
     public R<AgentTaskVO> cancelAgentTask(@PathVariable("taskUuid") String taskUuid) {
@@ -417,6 +439,7 @@ public class AgentController {
      * 大输入分治批次：确定性拆分 → 隔离上下文子任务并发执行 → 合并
      */
     @Audit(module = "agent", action = "EXECUTE_ASYNC", description = "提交分治批次任务")
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "提交分治批次任务（大输入 fan-out，返回父任务）")
     @PostMapping("/{id}/execute/batch")
     public R<AgentTaskVO> submitBatchTask(@PathVariable("id") Long id,
@@ -426,6 +449,7 @@ public class AgentController {
         return R.success(toTaskVO(parent));
     }
 
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "查询分治批次子任务（按分片序号升序）")
     @GetMapping("/tasks/{taskUuid}/batch")
     public R<List<AgentTaskVO>> listBatchChildren(@PathVariable("taskUuid") String taskUuid) {
@@ -433,6 +457,7 @@ public class AgentController {
     }
 
     @Audit(module = "agent", action = "UPDATE", description = "取消分治批次")
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "取消分治批次（父任务 + 未终态子任务）")
     @PostMapping("/tasks/{taskUuid}/batch/cancel")
     public R<AgentTaskVO> cancelBatchTask(@PathVariable("taskUuid") String taskUuid) {
@@ -454,19 +479,27 @@ public class AgentController {
      * 多模态执行 Agent（文本 + 图片）
      *
      * <p>图片需先通过 POST /api/v1/files/upload 上传，获取 fileUuid 后传入。
+     * 可带 {@code sessionMode}，不传按 BUILD。
      *
-     * @param dto 请求体（task + fileUuids + conversationId）
+     * @param dto 请求体（task + fileUuids + conversationId + sessionMode）
      */
     @Audit(module = "agent", action = "EXECUTE_MULTIMODAL", description = "多模态执行Agent")
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "多模态执行 Agent（文本+图片）")
     @PostMapping("/{id}/execute/multimodal")
     public R<String> executeAgentMultimodal(
             @PathVariable("id") Long id,
-            @Valid @RequestBody MultimodalRequestDTO dto) {
-        log.info("多模态执行 Agent: id={}, task={}, fileCount={}, conversationId={}",
-                id, dto.getTask(), dto.getFileUuids() != null ? dto.getFileUuids().size() : 0, dto.getConversationId());
+            @Valid @RequestBody MultimodalRequestDTO dto,
+            @RequestHeader(value = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey) {
+        log.info("多模态执行 Agent: id={}, task={}, fileCount={}, conversationId={}, sessionMode={}",
+                id, dto.getTask(), dto.getFileUuids() != null ? dto.getFileUuids().size() : 0,
+                dto.getConversationId(), dto.getSessionMode());
+        idempotencyGuard.acquireOrThrow("agent:execute", idempotencyKey);
 
-        String result = agentService.executeAgentMultimodal(id, dto.getTask(), dto.getFileUuids(), dto.getConversationId());
+        String result = agentService
+                .executeAgentMultimodalForResult(id, dto.getTask(), dto.getFileUuids(), dto.getConversationId(),
+                        consoleSessionMode(dto.getSessionMode()))
+                .getResult();
         return R.success(result);
     }
 
@@ -477,22 +510,26 @@ public class AgentController {
      * data 字段为 {@link StreamChunk} JSON。
      *
      * @param conversationId 会话 UUID（可选，传入则启用多轮上下文）
+     * @param sessionMode    会话模式（可选，不传按 BUILD：非只读工具需要用户确认）
      */
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "流式执行 Agent（SSE 打字机效果）")
     @PostMapping(value = "/{id}/execute/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<StreamChunk>> executeAgentStream(
             @PathVariable("id") Long id,
             @RequestParam String task,
             @RequestParam(required = false) String conversationId,
-            @RequestParam(required = false, name = "sessionMode") String sessionMode) {
+            @RequestParam(required = false, name = "sessionMode") String sessionMode,
+            @RequestHeader(value = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey) {
         log.info("流式执行 Agent: id={}, task={}, conversationId={}, sessionMode={}",
                 id, task, conversationId, sessionMode);
 
         if (task == null || task.trim().isEmpty()) {
             throw new BusinessException(ErrorCode.AGENT_TASK_EMPTY);
         }
+        idempotencyGuard.acquireOrThrow("agent:execute", idempotencyKey);
 
-        return agentService.executeAgentStream(id, task, conversationId, sessionMode)
+        return agentService.executeAgentStream(id, task, conversationId, consoleSessionMode(sessionMode))
                 .map(chunk -> ServerSentEvent.<StreamChunk>builder()
                         .id(String.valueOf(System.nanoTime()))
                         .event(chunk.type())
@@ -503,21 +540,25 @@ public class AgentController {
     /**
      * 流式多模态执行 Agent（SSE，文本 + 图片，逐片段返回）
      *
-     * <p>请求体为 JSON（task + fileUuids + conversationId），响应为 SSE 流。
+     * <p>请求体为 JSON（task + fileUuids + conversationId + sessionMode），响应为 SSE 流；
+     * 不带 sessionMode 时按 BUILD。
      *
-     * @param dto 请求体（task + fileUuids + conversationId）
+     * @param dto 请求体（task + fileUuids + conversationId + sessionMode）
      */
     @Audit(module = "agent", action = "EXECUTE_MULTIMODAL_STREAM", description = "流式多模态执行Agent")
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "流式多模态执行 Agent（SSE）")
     @PostMapping(value = "/{id}/execute/multimodal/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<StreamChunk>> executeAgentMultimodalStream(
             @PathVariable("id") Long id,
-            @Valid @RequestBody MultimodalRequestDTO dto) {
+            @Valid @RequestBody MultimodalRequestDTO dto,
+            @RequestHeader(value = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey) {
         log.info("流式多模态执行 Agent: id={}, task={}, fileCount={}, conversationId={}",
                 id, dto.getTask(), dto.getFileUuids() != null ? dto.getFileUuids().size() : 0, dto.getConversationId());
+        idempotencyGuard.acquireOrThrow("agent:execute", idempotencyKey);
 
         return agentService.executeAgentMultimodalStream(id, dto.getTask(), dto.getFileUuids(),
-                dto.getConversationId(), dto.getSessionMode())
+                dto.getConversationId(), consoleSessionMode(dto.getSessionMode()))
                 .map(chunk -> ServerSentEvent.<StreamChunk>builder()
                         .id(String.valueOf(System.nanoTime()))
                         .event(chunk.type())
@@ -539,11 +580,13 @@ public class AgentController {
      * @return 对话回复 + conversationId
      */
     @Audit(module = "agent", action = "CHAT", description = "对话")
+    @RequirePermission({"agent:execute", "agent:list"})
     @Operation(summary = "对话（自动会话管理，无需手动管理 conversationId）")
     @PostMapping("/{id}/chat")
     public R<java.util.Map<String, String>> chat(
             @PathVariable("id") Long id,
-            @RequestBody java.util.Map<String, String> body) {
+            @RequestBody java.util.Map<String, String> body,
+            @RequestHeader(value = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey) {
         String message = body.get("message");
         String conversationId = body.get("conversationId");
         String sessionMode = body.get("sessionMode");
@@ -551,6 +594,8 @@ public class AgentController {
         if (message == null || message.trim().isEmpty()) {
             throw new BusinessException(ErrorCode.AGENT_TASK_EMPTY);
         }
+        // 幂等护栏放在创建会话之前：重复的请求不能再建出一个空会话
+        idempotencyGuard.acquireOrThrow("agent:chat", idempotencyKey);
 
         // 无 conversationId → 自动创建新会话
         if (conversationId == null || conversationId.isBlank()) {
@@ -562,12 +607,27 @@ public class AgentController {
         log.info("对话: agentId={}, conversationId={}, sessionMode={}", id, conversationId, sessionMode);
 
         // 执行 Agent
-        String reply = agentService.executeAgentForResult(id, message, conversationId, sessionMode).getResult();
+        String reply = agentService
+                .executeAgentForResult(id, message, conversationId, consoleSessionMode(sessionMode)).getResult();
 
         return R.success(java.util.Map.of(
                 "conversationId", conversationId,
                 "reply", reply != null ? reply : ""
         ));
+    }
+
+    /**
+     * 控制台（有人在环）的默认会话模式（B1 批次 4）：未指定 sessionMode 时按 BUILD 处理，
+     * 非只读工具需要用户确认。
+     *
+     * <p>只用于控制台的执行端点。异步任务、OpenAI 兼容、A2A、工作流等非交互入口不传会话模式，
+     * 保持为空，不进入默认确认——这些入口没有人在环，确认无人可答只会按拒绝处理。
+     */
+    static final String CONSOLE_DEFAULT_SESSION_MODE = "BUILD";
+
+    /** 控制台请求里的会话模式：传了用传的（归一化与 YOLO 降级在服务层），没传默认 BUILD */
+    static String consoleSessionMode(String requested) {
+        return StringUtils.hasText(requested) ? requested : CONSOLE_DEFAULT_SESSION_MODE;
     }
 
     private AgentTaskVO toTaskVO(AgentTaskDO task) {

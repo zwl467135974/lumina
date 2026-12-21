@@ -37,6 +37,7 @@ public class KnowledgeController {
     @Audit(module = "knowledge", action = "CREATE", description = "上传知识文档")
     @Operation(summary = "上传知识文档")
     @PostMapping("/documents")
+    @RequirePermission("knowledge:upload")
     public R<String> upload(@RequestParam("file") MultipartFile file,
                             @RequestParam(value = "agentId", required = false) Long agentId,
                             @RequestParam(value = "kbId", required = false) Long kbId) {
@@ -83,6 +84,7 @@ public class KnowledgeController {
     @Audit(module = "knowledge", action = "DELETE", description = "删除知识文档")
     @Operation(summary = "删除知识文档")
     @DeleteMapping("/documents/{uuid}")
+    @RequirePermission("knowledge:delete")
     public R<Void> delete(@PathVariable("uuid") String uuid) {
         knowledgeService.deleteDocument(uuid);
         return R.success();

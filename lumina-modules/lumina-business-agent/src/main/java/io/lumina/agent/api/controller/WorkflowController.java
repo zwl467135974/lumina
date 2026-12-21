@@ -48,6 +48,7 @@ public class WorkflowController {
     @Audit(module = "workflow", action = "CREATE", description = "创建工作流")
     @Operation(summary = "创建工作流")
     @PostMapping
+    @RequirePermission("workflow:create")
     public R<WorkflowDefinitionVO> create(@Valid @RequestBody WorkflowDTO dto) {
         return R.success(WorkflowDefinitionVO.from(workflowService.create(dto)));
     }
@@ -55,6 +56,7 @@ public class WorkflowController {
     @Audit(module = "workflow", action = "UPDATE", description = "更新工作流")
     @Operation(summary = "更新工作流")
     @PutMapping("/{id}")
+    @RequirePermission("workflow:update")
     public R<WorkflowDefinitionVO> update(@PathVariable Long id, @Valid @RequestBody WorkflowDTO dto) {
         return R.success(WorkflowDefinitionVO.from(workflowService.update(id, dto)));
     }
@@ -62,6 +64,7 @@ public class WorkflowController {
     @Audit(module = "workflow", action = "UPDATE", description = "发布工作流")
     @Operation(summary = "发布工作流")
     @PostMapping("/{id}/publish")
+    @RequirePermission("workflow:publish")
     public R<Void> publish(@PathVariable Long id) {
         workflowService.publish(id);
         return R.success();
@@ -70,6 +73,7 @@ public class WorkflowController {
     @Audit(module = "workflow", action = "DELETE", description = "删除工作流")
     @Operation(summary = "删除工作流")
     @DeleteMapping("/{id}")
+    @RequirePermission("workflow:delete")
     public R<Void> delete(@PathVariable Long id) {
         workflowService.delete(id);
         return R.success();
@@ -100,6 +104,7 @@ public class WorkflowController {
     @Audit(module = "workflow", action = "EXECUTE", description = "执行工作流")
     @Operation(summary = "执行工作流")
     @PostMapping("/{id}/execute")
+    @RequirePermission("workflow:execute")
     public R<WorkflowInstanceVO> execute(@PathVariable Long id, @Valid @RequestBody ExecuteWorkflowDTO dto) {
         return R.success(WorkflowInstanceVO.from(workflowService.execute(id, dto)));
     }
@@ -110,6 +115,7 @@ public class WorkflowController {
     @Audit(module = "workflow", action = "EXECUTE", description = "恢复工作流实例")
     @Operation(summary = "恢复暂停的工作流实例（人工审批）")
     @PostMapping("/instances/{instanceId}/resume")
+    @RequirePermission("workflow:execute")
     public R<WorkflowInstanceVO> resumeInstance(
             @PathVariable Long instanceId,
             @RequestParam String decision) {
@@ -126,6 +132,7 @@ public class WorkflowController {
     @Audit(module = "workflow", action = "EXECUTE", description = "流式执行工作流")
     @Operation(summary = "流式执行工作流（SSE）")
     @PostMapping(value = "/{id}/execute/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @RequirePermission("workflow:execute")
     public Flux<ServerSentEvent<Map<String, Object>>> executeStream(
             @PathVariable Long id,
             @Valid @RequestBody ExecuteWorkflowDTO dto) {
@@ -180,6 +187,7 @@ public class WorkflowController {
     @Audit(module = "workflow", action = "CREATE", description = "从模板创建工作流")
     @Operation(summary = "从模板一键创建工作流")
     @PostMapping("/from-template")
+    @RequirePermission("workflow:create")
     public R<WorkflowDefinitionVO> createFromTemplate(@Valid @RequestBody CreateFromTemplateDTO dto) {
         return R.success(WorkflowDefinitionVO.from(
                 workflowService.createFromTemplate(dto.getTemplateName(), dto.getWorkflowName(), dto.getAgentMapping())));

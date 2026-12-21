@@ -46,8 +46,12 @@ public class ToolMonitorController {
 
     /**
      * 查询已注册工具定义，供 Agent 配置页选择可用工具。
+     *
+     * <p>这是 Agent 配置页的参考数据，不属于监控数据：能看 Agent 列表的用户就需要能取到它，
+     * 所以方法级覆盖为 {@code agent:list}，否则租户管理员打开 Agent 表单时工具选择框会 403。
      */
     @Operation(summary = "查询已注册工具定义")
+    @RequirePermission("agent:list")
     @GetMapping
     public R<List<ToolVO>> tools() {
         if (toolManager == null) {
@@ -122,6 +126,7 @@ public class ToolMonitorController {
      */
     @Operation(summary = "清空调用记录与统计")
     @DeleteMapping("/invocations")
+    @RequirePermission("monitor:tools:clear")
     public R<Void> clear() {
         if (recorder != null) {
             recorder.clear();

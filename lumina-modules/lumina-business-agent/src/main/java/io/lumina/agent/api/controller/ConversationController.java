@@ -32,7 +32,8 @@ import io.swagger.v3.oas.annotations.Operation;
 @Slf4j
 @Tag(name = "会话管理", description = "会话生命周期管理与历史消息查询")
 @RestController
-@RequirePermission("agent:list")
+// 会话随对话产生：agent:execute（API Token 的默认 scope）或 agent:list 任一即可
+@RequirePermission({"agent:list", "agent:execute"})
 @RequestMapping("/api/v1/conversations")
 @Validated
 @RequiredArgsConstructor

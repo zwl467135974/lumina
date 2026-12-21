@@ -586,12 +586,20 @@ public class LuminaAgentProperties {
      * <p>启用后每次工具调用经"拦截器链 → 审批 → 单调守卫"三段检查，
      * 拒绝结果对模型可见（可自纠），全程 fail-closed。
      *
+     * <p>默认策略（B1 批次 4）：管线开启；交互入口（会话模式 PLAN/BUILD/YOLO）
+     * 下"非只读工具需要人工确认"，只读工具免确认；非交互入口（会话模式为空，
+     * 如 OpenAI 兼容、A2A、异步任务、工作流）默认不确认，行为与此前一致。
+     * 回退到旧行为：{@code enabled=false}，或仅关掉确认 {@code ask-non-readonly=false}。
+     *
      * @since 3.11.0
      */
     @Data
     public static class SecurityConfig {
-        /** 是否启用工具安全管线（默认 false，向后兼容） */
-        private boolean enabled = false;
+        /**
+         * 是否启用工具安全管线（默认 true）。名单为空且没有 {@code ToolGuard} Bean 时，
+         * 开启本身不改变放行结果；生效的是会话模式拦截与 {@link #askNonReadOnly}
+         */
+        private boolean enabled = true;
         /** 平台禁用的工具名单（命中即 DENY） */
         private java.util.List<String> denyTools = new java.util.ArrayList<>();
         /** 需人工审批的工具名单（命中即 ASK，fail-closed） */
@@ -601,10 +609,22 @@ public class LuminaAgentProperties {
         /** 审批人用户 ID（空则通知发起调用的用户） */
         private java.util.List<Long> approverUserIds = new java.util.ArrayList<>();
         /**
-         * 只读自动放行总开关（默认 false）：启用后"可证明只读"的工具调用
-         * 豁免人工审批直接执行（仅豁免 ASK；DENY 与单调守卫不受影响）
+         * 交互入口的默认确认规则（默认 true）：会话模式为 BUILD 时，非"可证明只读"的
+         * 工具调用转人工确认。PLAN 由会话模式拦截器直接阻断非只读调用，YOLO 由管线跳过审批
          */
-        private boolean readonlyAutoApprove = false;
+        private boolean askNonReadOnly = true;
+        /**
+         * 非交互入口是否同样要求确认（默认 false）：会话模式为空（OpenAI 兼容、A2A、
+         * 异步任务、工作流）时，开启后非只读调用也转人工确认——这些入口没有人在环，
+         * 确认只能经通知审批完成，否则按拒绝处理。回退方式：保持 false
+         */
+        private boolean externalAskNonReadOnly = false;
+        /**
+         * 只读自动放行总开关（默认 true）：开启后"可证明只读"的工具调用
+         * 豁免人工审批直接执行（仅豁免 ASK；DENY 与单调守卫不受影响）。
+         * 关闭后显式列入 {@code approval-tools} 的只读工具也需要审批
+         */
+        private boolean readonlyAutoApprove = true;
         /**
          * 只读工具名单（精确名或 {@code 前缀*} 通配），命中即视为可证明只读
          *

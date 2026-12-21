@@ -35,6 +35,7 @@ public class AbTestController {
     @PostMapping
     @Audit(module = "ab_test", action = "CREATE")
     @Operation(summary = "创建实验")
+    @RequirePermission("ab-test:create")
     public R<AbExperimentVO> create(@RequestBody @jakarta.validation.Valid CreateAbExperimentDTO dto) {
         return R.success(abTestService.createExperiment(dto));
     }
@@ -56,6 +57,7 @@ public class AbTestController {
     @PutMapping("/{id}/start")
     @Audit(module = "ab_test", action = "UPDATE")
     @Operation(summary = "启动实验")
+    @RequirePermission("ab-test:run")
     public R<Void> start(@PathVariable Long id) {
         abTestService.startExperiment(id);
         return R.success();
@@ -64,6 +66,7 @@ public class AbTestController {
     @PutMapping("/{id}/pause")
     @Audit(module = "ab_test", action = "UPDATE")
     @Operation(summary = "暂停实验")
+    @RequirePermission("ab-test:run")
     public R<Void> pause(@PathVariable Long id) {
         abTestService.pauseExperiment(id);
         return R.success();
@@ -72,6 +75,7 @@ public class AbTestController {
     @PutMapping("/{id}/complete")
     @Audit(module = "ab_test", action = "UPDATE")
     @Operation(summary = "完成实验")
+    @RequirePermission("ab-test:run")
     public R<Void> complete(@PathVariable Long id) {
         abTestService.completeExperiment(id);
         return R.success();
@@ -80,6 +84,7 @@ public class AbTestController {
     @DeleteMapping("/{id}")
     @Audit(module = "ab_test", action = "DELETE")
     @Operation(summary = "删除实验")
+    @RequirePermission("ab-test:create")
     public R<Void> delete(@PathVariable Long id) {
         abTestService.deleteExperiment(id);
         return R.success();

@@ -33,7 +33,8 @@ import org.springframework.web.multipart.MultipartFile;
 @Slf4j
 @Tag(name = "语音", description = "语音识别（paraformer）与语音合成（cosyvoice）")
 @RestController
-@RequirePermission("agent:list")
+// 语音输入输出是对话的一部分：agent:execute（API Token 的默认 scope）或 agent:list 任一即可
+@RequirePermission({"agent:list", "agent:execute"})
 @RequestMapping("/api/v1/agents/speech")
 @RequiredArgsConstructor
 @Validated

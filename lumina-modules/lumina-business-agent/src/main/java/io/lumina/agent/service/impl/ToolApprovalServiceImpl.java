@@ -1,5 +1,6 @@
 package io.lumina.agent.service.impl;
 
+import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.domain.enums.ToolApprovalStatusEnum;
 import io.lumina.agent.domain.model.ToolApprovalRecord;
 import io.lumina.agent.service.ToolApprovalRegistry;
@@ -17,7 +18,7 @@ import java.util.Objects;
 /**
  * 工具调用审批服务实现
  *
- * <p>决定流程：读记录 → 校验（待确认、未过期、同租户、发起人或审批人）→
+ * <p>决定流程：读记录 → 校验（待确认、未过期、同租户、有权决定）→
  * 抢占决定权 → 落终态 → 唤醒本实例等待方。抢占保证多实例、多人同时操作时
  * 只有一个决定生效；抢占失败一律返回 false，不覆盖已生效的决定。
  *
@@ -30,6 +31,9 @@ import java.util.Objects;
 public class ToolApprovalServiceImpl implements ToolApprovalService {
 
     private final ToolApprovalRegistry registry;
+
+    /** 读取审批人名单（approver-user-ids）：配置后发起人不能自己批准自己的调用 */
+    private final LuminaAgentProperties agentProperties;
 
     @Override
     public boolean decide(String approvalId, boolean approved) {
@@ -47,11 +51,14 @@ public class ToolApprovalServiceImpl implements ToolApprovalService {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
-        // 身份校验：发起人本人，或拥有审批权限
+        // 身份校验：发起人、审批人名单、审批权限——规则见 ToolApprovalService.canDecide
         Long userId = BaseContext.getUserId();
-        boolean requester = userId != null && userId.equals(record.getRequesterUserId());
-        if (!requester && !BaseContext.hasPermission(APPROVAL_PERMISSION)) {
-            log.warn("工具审批被拒绝（既非发起人也无审批权限）: approvalId={}, operator={}", approvalId, userId);
+        boolean canDecide = ToolApprovalService.canDecide(record.getRequesterUserId(),
+                agentProperties.getTool().getSecurity().getApproverUserIds(),
+                userId, BaseContext.hasPermission(APPROVAL_PERMISSION));
+        if (!canDecide) {
+            log.warn("工具审批被拒绝（无权决定这条审批）: approvalId={}, operator={}, 发起人={}",
+                    approvalId, userId, record.getRequesterUserId());
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 

@@ -36,6 +36,7 @@ public class KnowledgeBaseController {
     @Audit(module = "knowledge_base", action = "CREATE", description = "创建知识库")
     @Operation(summary = "创建知识库")
     @PostMapping
+    @RequirePermission("knowledge-base:create")
     public R<KnowledgeBaseVO> create(@Valid @RequestBody KnowledgeBaseDTO dto) {
         return R.success(KnowledgeBaseVO.from(knowledgeBaseService.createKnowledgeBase(dto)));
     }
@@ -60,6 +61,7 @@ public class KnowledgeBaseController {
     @Audit(module = "knowledge_base", action = "DELETE", description = "删除知识库")
     @Operation(summary = "删除知识库")
     @DeleteMapping("/{id}")
+    @RequirePermission("knowledge-base:delete")
     public R<Void> delete(@PathVariable Long id) {
         knowledgeBaseService.deleteKnowledgeBase(id);
         return R.success();
@@ -68,6 +70,7 @@ public class KnowledgeBaseController {
     @Audit(module = "knowledge_base", action = "UPDATE", description = "挂载知识库")
     @Operation(summary = "挂载知识库到 Agent")
     @PostMapping("/{kbId}/agents/{agentId}/mount")
+    @RequirePermission("knowledge-base:mount")
     public R<Void> mount(@PathVariable Long agentId, @PathVariable Long kbId) {
         knowledgeBaseService.mountKnowledgeBase(agentId, kbId);
         return R.success();
@@ -76,6 +79,7 @@ public class KnowledgeBaseController {
     @Audit(module = "knowledge_base", action = "UPDATE", description = "卸载知识库")
     @Operation(summary = "从 Agent 卸载知识库")
     @DeleteMapping("/{kbId}/agents/{agentId}/mount")
+    @RequirePermission("knowledge-base:mount")
     public R<Void> unmount(@PathVariable Long agentId, @PathVariable Long kbId) {
         knowledgeBaseService.unmountKnowledgeBase(agentId, kbId);
         return R.success();

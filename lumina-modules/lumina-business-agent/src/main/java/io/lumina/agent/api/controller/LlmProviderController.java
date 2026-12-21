@@ -47,6 +47,7 @@ public class LlmProviderController {
 
     @PostMapping
     @Audit(module = "llm_provider", action = "CREATE")
+    @RequirePermission("model:create")
     public R<LlmProviderVO> create(@Valid @RequestBody CreateLlmProviderDTO dto) {
         return R.success(llmProviderService.create(dto));
     }
@@ -55,6 +56,7 @@ public class LlmProviderController {
 
     @PutMapping("/{id}")
     @Audit(module = "llm_provider", action = "UPDATE")
+    @RequirePermission("model:update")
     public R<LlmProviderVO> update(@PathVariable Long id, @Valid @RequestBody UpdateLlmProviderDTO dto) {
         return R.success(llmProviderService.update(id, dto));
     }
@@ -63,6 +65,7 @@ public class LlmProviderController {
 
     @DeleteMapping("/{id}")
     @Audit(module = "llm_provider", action = "DELETE")
+    @RequirePermission("model:delete")
     public R<Void> delete(@PathVariable Long id) {
         llmProviderService.delete(id);
         return R.success();
@@ -72,6 +75,7 @@ public class LlmProviderController {
 
     @PostMapping("/{id}/test")
     @Audit(module = "llm_provider", action = "TEST")
+    @RequirePermission("model:test")
     public R<Boolean> testConnection(@PathVariable Long id) {
         return R.success(llmProviderService.testConnection(id));
     }

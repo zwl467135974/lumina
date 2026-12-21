@@ -75,6 +75,11 @@ lumina:
   jwt:
     secret-key: test-secret-key-for-integration-test-at-least-32-chars-long
     expiration: 604800000
+  security:
+    gateway:
+      # 测试上下文不经网关：显式关闭信任校验（默认 required=true，未配置令牌时启动失败）。
+      # 专门验证信任边界的用例会覆盖这一项并配置令牌
+      required: false
 
 # Flowable：全新库自动建 ACT_ 表（显式声明，与 FlowableConfig 的 schemaUpdate=true 意图一致）
 flowable:

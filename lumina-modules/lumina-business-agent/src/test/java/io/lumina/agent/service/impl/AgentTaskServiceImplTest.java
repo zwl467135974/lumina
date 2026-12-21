@@ -19,6 +19,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.concurrent.Executor;
 
@@ -26,6 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -93,6 +96,52 @@ class AgentTaskServiceImplTest {
         assertThat(captor.getValue().getStatus()).isEqualTo("QUEUED");
         assertThat(captor.getValue().getTenantId()).isEqualTo(1L);
         assertThat(captor.getValue().getCreateBy()).isEqualTo(10L);
+    }
+
+    @Test
+    void submitTaskUsesMqWhenEnabledAndTheSendSucceeds() {
+        BaseContext.setTenantId(1L);
+        BaseContext.setUserId(10L);
+        Agent agent = new Agent();
+        agent.setStatus(1);
+        when(agentService.getAgentById(100L)).thenReturn(agent);
+        when(agentTaskMapper.insert(any(AgentTaskDO.class))).thenReturn(1);
+        org.apache.rocketmq.spring.core.RocketMQTemplate template =
+                mock(org.apache.rocketmq.spring.core.RocketMQTemplate.class);
+        ReflectionTestUtils.setField(agentTaskService, "rocketMQTemplate", template);
+        ReflectionTestUtils.setField(agentTaskService, "mqTaskEnabled", true);
+        AgentTaskRequestDTO dto = new AgentTaskRequestDTO();
+        dto.setTask("async task");
+
+        agentTaskService.submitTask(100L, dto);
+
+        verify(template).convertAndSend(any(String.class), any(Object.class));
+        verify(agentTaskExecutor, never()).execute(any(Runnable.class));
+    }
+
+    @Test
+    void submitTaskFallsBackToLocalExecutionWhenTheBrokerRejectsTheMessage() {
+        // broker 宕机时任务不能停在 QUEUED：投递失败要回退本地线程池
+        BaseContext.setTenantId(1L);
+        BaseContext.setUserId(10L);
+        Agent agent = new Agent();
+        agent.setStatus(1);
+        when(agentService.getAgentById(100L)).thenReturn(agent);
+        when(agentTaskMapper.insert(any(AgentTaskDO.class))).thenReturn(1);
+        org.apache.rocketmq.spring.core.RocketMQTemplate template =
+                mock(org.apache.rocketmq.spring.core.RocketMQTemplate.class);
+        doThrow(new RuntimeException("connect to broker failed"))
+                .when(template).convertAndSend(any(String.class), any(Object.class));
+        ReflectionTestUtils.setField(agentTaskService, "rocketMQTemplate", template);
+        ReflectionTestUtils.setField(agentTaskService, "mqTaskEnabled", true);
+        AgentTaskRequestDTO dto = new AgentTaskRequestDTO();
+        dto.setTask("async task");
+
+        AgentTaskDO task = agentTaskService.submitTask(100L, dto);
+
+        assertThat(task.getTaskUuid()).isNotBlank();
+        verify(template).convertAndSend(any(String.class), any(Object.class));
+        verify(agentTaskExecutor).execute(any(Runnable.class));
     }
 
     @Test

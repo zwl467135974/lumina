@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lumina.agent.api.dto.a2a.A2aAgentCard;
 import io.lumina.agent.api.dto.a2a.A2aJsonRpc;
 import io.lumina.agent.service.A2aService;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.common.exception.BaseException;
 import io.lumina.framework.audit.annotation.Audit;
 import io.swagger.v3.oas.annotations.Operation;
@@ -38,6 +39,9 @@ import java.util.List;
  * method=message/send / tasks/get / tasks/cancel）。
  * JSON-RPC 业务错误随 HTTP 200 返回（-32000，参数类为 -32602）。
  *
+ * <p>权限：{@code agent:execute}——发现与任务都要求 Token 带 execute scope；
+ * 身份取自网关 / JWT 过滤器注入的头，因此只会看到并调用 Token 所属租户的 Agent。
+ *
  * @author Lumina Team
  * @since 3.12.0
  */
@@ -45,6 +49,7 @@ import java.util.List;
 @Tag(name = "A2A 协议", description = "Agent2Agent 开放协议：Agent Card 发现 + JSON-RPC 任务")
 @RestController
 @RequestMapping("/v1/a2a")
+@RequirePermission("agent:execute")
 @Validated
 @RequiredArgsConstructor
 public class A2aController {

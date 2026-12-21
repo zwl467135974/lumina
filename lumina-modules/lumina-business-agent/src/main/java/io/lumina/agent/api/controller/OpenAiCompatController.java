@@ -6,6 +6,7 @@ import io.lumina.agent.api.dto.openai.ChatCompletionRequest;
 import io.lumina.agent.api.dto.openai.ChatCompletionResponse;
 import io.lumina.agent.api.dto.openai.ModelListResponse;
 import io.lumina.agent.service.OpenAiCompatService;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.common.exception.BaseException;
 import io.lumina.framework.audit.annotation.Audit;
 import jakarta.servlet.http.HttpServletResponse;
@@ -35,7 +36,11 @@ import io.swagger.v3.oas.annotations.Operation;
  *
  * <p>流式与非流式共用 {@code /chat/completions}（由请求体 stream 字段区分），
  * 响应手动写出以严格遵循 OpenAI 线格式（SSE 为 {@code data: {chunk}\n\n}，
- * 结尾 {@code data: [DONE]\n\n}）；错误统一为 OpenAI 风格 error JSON。
+ * 结尾 {@code data: [DONE]\n\n}）；错误统一为 OpenAI 风格 error JSON
+ * （进入 Controller 之前抛出的异常由 {@code OpenApiExceptionHandler} 转成同样的格式）。
+ *
+ * <p>权限：{@code agent:execute}——API Token 的 scope 会作为权限头传下来（默认 scope 即 agent:execute），
+ * 没有 execute scope 的 Token 不能经此执行 Agent。
  *
  * @author Lumina Team
  * @since 3.4.0
@@ -44,6 +49,7 @@ import io.swagger.v3.oas.annotations.Operation;
 @Tag(name = "OpenAI 兼容", description = "OpenAI SDK 兼容入口：/v1/chat/completions 与 /v1/models")
 @RestController
 @RequestMapping("/v1")
+@RequirePermission("agent:execute")
 @Validated
 @RequiredArgsConstructor
 public class OpenAiCompatController {

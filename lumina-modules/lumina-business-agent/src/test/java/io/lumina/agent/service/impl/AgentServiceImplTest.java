@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
@@ -97,6 +98,9 @@ class AgentServiceImplTest {
 
     @Mock
     private ContentModerationService contentModerationService;
+
+    @Mock
+    private io.lumina.agent.service.ConversationStreamBridge conversationStreamBridge;
 
     @BeforeEach
     void setUp() {
@@ -298,5 +302,86 @@ class AgentServiceImplTest {
                 .isInstanceOf(BusinessException.class);
 
         verify(agentExecutionEngine, never()).executeSync(any(), any(), any(), any());
+    }
+
+    // ==================== 会话模式归一化（B1 批次 4：YOLO 服务端校验） ====================
+
+    private void stubActiveAgent() {
+        AgentDO agentDO = new AgentDO();
+        agentDO.setAgentId(1L);
+        agentDO.setAgentName("mode-agent");
+        agentDO.setAgentType("ReAct");
+        agentDO.setStatus(1);
+        agentDO.setTenantId(0L);
+        when(agentMapper.selectById(1L)).thenReturn(agentDO);
+    }
+
+    private String syncSessionMode(String requested) {
+        stubActiveAgent();
+        when(agentExecutionEngine.executeSync(eq("react"), eq("task"), any(AgentConfig.class), eq(null)))
+                .thenReturn(ExecuteResult.success("ok"));
+
+        agentService.executeAgentForResult(1L, "task", null, requested);
+
+        ArgumentCaptor<AgentConfig> captor = ArgumentCaptor.forClass(AgentConfig.class);
+        verify(agentExecutionEngine, atLeastOnce()).executeSync(eq("react"), eq("task"), captor.capture(), eq(null));
+        return captor.getValue().getSessionMode();
+    }
+
+    private String streamSessionMode(String requested) {
+        stubActiveAgent();
+        when(agentExecutionEngine.executeStream(eq("react"), eq("task"), any(AgentConfig.class), eq(null)))
+                .thenReturn(reactor.core.publisher.Flux.empty());
+
+        agentService.executeAgentStream(1L, "task", null, requested);
+
+        ArgumentCaptor<AgentConfig> captor = ArgumentCaptor.forClass(AgentConfig.class);
+        verify(agentExecutionEngine, atLeastOnce()).executeStream(eq("react"), eq("task"), captor.capture(), eq(null));
+        return captor.getValue().getSessionMode();
+    }
+
+    @Test
+    void yoloIsDowngradedToBuildWithoutTheApprovalPermission() {
+        BaseContext.setPermissions(new String[]{"agent:execute", "agent:list"});
+
+        assertThat(syncSessionMode("YOLO")).isEqualTo("BUILD");
+        assertThat(streamSessionMode("YOLO")).isEqualTo("BUILD");
+    }
+
+    @Test
+    void yoloIsDowngradedEvenWhenPermissionsAreAbsent() {
+        // 匿名化的内部调用（无权限快照）同样不能拿到 YOLO
+        assertThat(syncSessionMode("yolo")).isEqualTo("BUILD");
+    }
+
+    @Test
+    void yoloIsKeptForUsersHoldingTheApprovalPermission() {
+        BaseContext.setPermissions(new String[]{"agent:execute", "agent:tool-approval"});
+
+        assertThat(syncSessionMode("YOLO")).isEqualTo("YOLO");
+    }
+
+    @Test
+    void yoloIsKeptForSuperAdmin() {
+        BaseContext.setRoles(new String[]{"SUPER_ADMIN"});
+
+        assertThat(syncSessionMode("YOLO")).isEqualTo("YOLO");
+    }
+
+    @Test
+    void planAndBuildPassThroughCaseInsensitively() {
+        BaseContext.setPermissions(new String[0]);
+
+        assertThat(syncSessionMode(" plan ")).isEqualTo("PLAN");
+        assertThat(syncSessionMode("Build")).isEqualTo("BUILD");
+    }
+
+    @Test
+    void unknownModeIsIgnoredAndUnspecifiedStaysEmpty() {
+        BaseContext.setPermissions(new String[0]);
+
+        assertThat(syncSessionMode("TURBO")).isNull();
+        assertThat(syncSessionMode(null)).isNull();
+        assertThat(syncSessionMode("   ")).isNull();
     }
 }

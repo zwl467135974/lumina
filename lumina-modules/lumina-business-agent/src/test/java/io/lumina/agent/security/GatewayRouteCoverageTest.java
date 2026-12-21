@@ -1,0 +1,151 @@
+package io.lumina.agent.security;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.config.BeanDefinition;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.type.filter.AnnotationTypeFilter;
+import org.springframework.http.server.PathContainer;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
+import org.yaml.snakeyaml.Yaml;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 网关路由必须覆盖全部后端端点
+ *
+ * <p>微服务模式下请求只经网关到达业务服务，网关 {@code nacos-config/lumina-gateway.yaml} 里没有的路径
+ * 就是 404。v3.15 之前技能管理、Agent 模板、推理追踪、模型定价四类端点都不在路由表里——
+ * 它们不在 {@code /api/v1/agents/**} 之内，前端对应页面经网关全部打不开。
+ * 单体模式不走网关，所以只在微服务模式下暴露。
+ *
+ * <p>这里把仓库里的网关路由表与三个业务模块的每个端点逐一对账。
+ *
+ * @author Lumina Team
+ * @since 3.15.0
+ */
+class GatewayRouteCoverageTest {
+
+    private static final String GATEWAY_CONFIG = "nacos-config/lumina-gateway.yaml";
+
+    private static final List<String> CONTROLLER_PACKAGES = List.of(
+            "io.lumina.agent.api.controller",
+            "io.lumina.base.api.controller",
+            "io.lumina.notification.api.controller");
+
+    private static final Pattern PATH_VARIABLE = Pattern.compile("\\{[^/]+}");
+
+    @Test
+    void everyEndpointIsReachableThroughTheGateway() throws IOException {
+        List<String> predicates = gatewayPathPredicates();
+        assertThat(predicates).as("网关路由表读取异常").hasSizeGreaterThan(20);
+        PathPatternParser parser = new PathPatternParser();
+        List<PathPattern> routes = predicates.stream().map(parser::parse).toList();
+
+        List<String> unrouted = new ArrayList<>();
+        int endpointCount = 0;
+        for (String pkg : CONTROLLER_PACKAGES) {
+            ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false);
+            scanner.addIncludeFilter(new AnnotationTypeFilter(RestController.class));
+            for (BeanDefinition definition : scanner.findCandidateComponents(pkg)) {
+                Class<?> controller = loadClass(definition.getBeanClassName());
+                RequestMapping classMapping = AnnotatedElementUtils.findMergedAnnotation(controller, RequestMapping.class);
+                String[] basePaths = classMapping != null && classMapping.path().length > 0
+                        ? classMapping.path() : new String[]{""};
+                for (Method endpoint : controller.getDeclaredMethods()) {
+                    RequestMapping mapping = AnnotatedElementUtils.findMergedAnnotation(endpoint, RequestMapping.class);
+                    if (mapping == null || !Modifier.isPublic(endpoint.getModifiers())) {
+                        continue;
+                    }
+                    String[] methodPaths = mapping.path().length > 0 ? mapping.path() : new String[]{""};
+                    for (String base : basePaths) {
+                        for (String methodPath : methodPaths) {
+                            endpointCount++;
+                            String path = PATH_VARIABLE.matcher(base + methodPath).replaceAll("1");
+                            if (routes.stream().noneMatch(route -> route.matches(PathContainer.parsePath(path)))) {
+                                unrouted.add(controller.getSimpleName() + "#" + endpoint.getName()
+                                        + " " + List.of(mapping.method()).stream().map(Enum::name).sorted().toList()
+                                        + " " + path);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        assertThat(endpointCount).as("扫描到的端点数量异常，classpath 可能有问题").isGreaterThan(150);
+        assertThat(unrouted)
+                .as("微服务模式下这些端点经网关不可达（404）：请在 " + GATEWAY_CONFIG + " 补路由")
+                .isEmpty();
+    }
+
+    /** 路由表里全部 Path 断言的模式（简写与展开两种写法都支持） */
+    @SuppressWarnings("unchecked")
+    private static List<String> gatewayPathPredicates() throws IOException {
+        Map<String, Object> config;
+        try (InputStream in = Files.newInputStream(gatewayConfigFile())) {
+            config = new Yaml().load(in);
+        }
+        Map<String, Object> spring = (Map<String, Object>) config.get("spring");
+        Map<String, Object> cloud = (Map<String, Object>) spring.get("cloud");
+        Map<String, Object> gateway = (Map<String, Object>) cloud.get("gateway");
+        List<Object> routes = (List<Object>) gateway.get("routes");
+
+        List<String> patterns = new ArrayList<>();
+        for (Object route : routes) {
+            List<Object> predicates = (List<Object>) ((Map<String, Object>) route).get("predicates");
+            for (Object predicate : predicates) {
+                String text;
+                if (predicate instanceof Map<?, ?> expanded) {
+                    text = "Path=" + ((Map<String, Object>) expanded.get("_args")).get("patterns");
+                } else {
+                    text = predicate.toString();
+                }
+                if (!text.startsWith("Path=")) {
+                    continue;
+                }
+                for (String pattern : text.substring("Path=".length()).split(",")) {
+                    patterns.add(pattern.trim());
+                }
+            }
+        }
+        return patterns;
+    }
+
+    /** 从模块目录向上找到仓库根，读取仓库内的网关路由表 */
+    private static Path gatewayConfigFile() {
+        Path dir = Paths.get("").toAbsolutePath();
+        while (dir != null) {
+            Path candidate = dir.resolve(GATEWAY_CONFIG);
+            if (Files.exists(candidate)) {
+                return candidate;
+            }
+            dir = dir.getParent();
+        }
+        throw new IllegalStateException("找不到 " + GATEWAY_CONFIG + "，请确认测试的工作目录位于仓库内");
+    }
+
+    private static Class<?> loadClass(String name) {
+        try {
+            return Class.forName(name);
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

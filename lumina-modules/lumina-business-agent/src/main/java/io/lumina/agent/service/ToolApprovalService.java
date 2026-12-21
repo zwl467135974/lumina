@@ -2,11 +2,13 @@ package io.lumina.agent.service;
 
 import io.lumina.common.exception.BusinessException;
 
+import java.util.List;
+
 /**
  * 工具调用审批服务
  *
  * <p>授权规则（三条都要满足）：记录存在且待确认且未过期；记录的租户等于当前租户；
- * 当前用户是发起人，或拥有 {@link #APPROVAL_PERMISSION}。
+ * 当前用户能决定这条审批——规则见 {@link #canDecide}，决定端点与确认卡上的按钮共用它。
  *
  * @author Lumina Team
  * @since 3.15.0
@@ -15,6 +17,36 @@ public interface ToolApprovalService {
 
     /** 审批权限码：拥有者可以审批他人的调用 */
     String APPROVAL_PERMISSION = "agent:tool-approval";
+
+    /**
+     * 当前用户能否决定这条审批
+     *
+     * <p>持有 {@link #APPROVAL_PERMISSION} 的人总能决定（租户管理员是被授权的审批方）。
+     * 其余情况看有没有配置审批人名单：
+     * <ul>
+     *   <li>配置了名单（{@code approver-user-ids}）：只有名单里的人能决定。
+     *       发起人不能批准自己的调用——配置审批人意味着职责分离</li>
+     *   <li>没有配置名单：发起人自己确认</li>
+     * </ul>
+     *
+     * @param requesterUserId         发起人用户 ID
+     * @param approverUserIds         配置的审批人名单（可为 null）
+     * @param userId                  当前用户 ID
+     * @param holdsApprovalPermission 当前用户是否持有审批权限
+     */
+    static boolean canDecide(Long requesterUserId, List<Long> approverUserIds, Long userId,
+                             boolean holdsApprovalPermission) {
+        if (holdsApprovalPermission) {
+            return true;
+        }
+        if (userId == null) {
+            return false;
+        }
+        if (approverUserIds != null && !approverUserIds.isEmpty()) {
+            return approverUserIds.contains(userId);
+        }
+        return userId.equals(requesterUserId);
+    }
 
     /**
      * 处理一条待审批的工具调用

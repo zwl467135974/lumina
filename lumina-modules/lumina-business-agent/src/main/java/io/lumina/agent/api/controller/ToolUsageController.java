@@ -27,7 +27,8 @@ import org.springframework.web.bind.annotation.RestController;
 @Slf4j
 @Tag(name = "工具使用分析", description = "按 Agent 聚合工具调用量/成功率/耗时，推荐可精简的未用工具")
 @RestController
-@RequirePermission("agent:list")
+// 工具使用分析展示在 Agent 详情页：agent:execute（API Token 的默认 scope）或 agent:list 任一即可
+@RequirePermission({"agent:list", "agent:execute"})
 @RequestMapping("/api/v1/agents")
 @RequiredArgsConstructor
 @Validated

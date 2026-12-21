@@ -159,10 +159,15 @@ public class AgentTaskServiceImpl implements AgentTaskService {
                     loginContext != null ? loginContext.userId() : null,
                     loginContext != null ? loginContext.username() : null
             );
-            rocketMQTemplate.convertAndSend(RocketMQConfig.TOPIC_AGENT_TASK, msg);
-        } else {
-            agentTaskExecutor.execute(() -> executeTask(taskUuid, loginContext));
+            try {
+                rocketMQTemplate.convertAndSend(RocketMQConfig.TOPIC_AGENT_TASK, msg);
+                return;
+            } catch (Exception e) {
+                // broker 不可用不能把任务留在 QUEUED：记录错误，回退本地线程池执行
+                log.error("Agent 任务投递 MQ 失败，回退本地执行: taskUuid={}, error={}", taskUuid, e.getMessage());
+            }
         }
+        agentTaskExecutor.execute(() -> executeTask(taskUuid, loginContext));
     }
 
     @Override

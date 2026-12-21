@@ -137,8 +137,8 @@ class ToolApprovalRegistryIntegrationTest extends BaseIntegrationTest {
         };
         // 实例 B：审批人的决定落在另一个实例上
         ToolApprovalRegistry instanceB = new ToolApprovalRegistry(redisCacheManager);
-        ToolApprovalService serviceA = new ToolApprovalServiceImpl(instanceA);
-        ToolApprovalService serviceB = new ToolApprovalServiceImpl(instanceB);
+        ToolApprovalService serviceA = new ToolApprovalServiceImpl(instanceA, new LuminaAgentProperties());
+        ToolApprovalService serviceB = new ToolApprovalServiceImpl(instanceB, new LuminaAgentProperties());
         NotificationToolApprovalPort portA = new NotificationToolApprovalPort(
                 Mockito.mock(NotificationEventPublisher.class), instanceA, serviceA, props, null);
 
@@ -173,7 +173,7 @@ class ToolApprovalRegistryIntegrationTest extends BaseIntegrationTest {
         ToolApprovalRecord expired = pending(approvalId);
         expired.setExpiresAt(System.currentTimeMillis() - 1000L);
         registry.create(expired, TTL);
-        ToolApprovalService service = new ToolApprovalServiceImpl(registry);
+        ToolApprovalService service = new ToolApprovalServiceImpl(registry, new LuminaAgentProperties());
 
         assertThat(service.settleExpired(approvalId)).isTrue();
 

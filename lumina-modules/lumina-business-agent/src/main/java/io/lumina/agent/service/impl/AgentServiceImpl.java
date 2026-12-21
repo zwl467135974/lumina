@@ -26,6 +26,7 @@ import io.lumina.agent.service.AbTestService;
 import io.lumina.agent.service.AgentService;
 import io.lumina.agent.service.BudgetService;
 import io.lumina.agent.service.ConversationService;
+import io.lumina.agent.service.ConversationStreamBridge;
 import io.lumina.agent.service.KnowledgeBaseService;
 import io.lumina.agent.service.ReflectiveMemoryService;
 import io.lumina.common.core.ErrorCode;
@@ -35,6 +36,7 @@ import io.lumina.agent.model.StreamChunk;
 import io.lumina.agent.model.StreamEventType;
 import io.lumina.agent.infrastructure.mapper.AgentTaskMapper;
 import io.lumina.agent.service.PromptService;
+import io.lumina.agent.service.ToolApprovalService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
@@ -47,6 +49,7 @@ import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
@@ -90,6 +93,9 @@ public class AgentServiceImpl implements AgentService {
     private final BudgetService budgetService;
 
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
+    /** 工具审批事件并入对话流的通道（聊天里的确认卡） */
+    private final ConversationStreamBridge conversationStreamBridge;
 
     // 可选依赖（Bean 不一定存在），保留字段注入 + required=false
     @Autowired(required = false)
@@ -466,7 +472,7 @@ public class AgentServiceImpl implements AgentService {
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         boolean concurrencyAcquired = concurrencyLimiter.acquire(agentId, agent.getMaxConcurrent());
 
-        return agentExecutionEngine.executeStream(
+        return conversationStreamBridge.mergeInto(sid, agentExecutionEngine.executeStream(
                 agent.getAgentType().toLowerCase(),
                 task,
                 config,
@@ -498,7 +504,7 @@ public class AgentServiceImpl implements AgentService {
             if (concurrencyAcquired) {
                 concurrencyLimiter.release(agentId);
             }
-        });
+        }));
     }
 
     @Override
@@ -519,7 +525,7 @@ public class AgentServiceImpl implements AgentService {
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         boolean concurrencyAcquired = concurrencyLimiter.acquire(agentId, ctx.agent().getMaxConcurrent());
 
-        return agentExecutionEngine.executeMultimodalStream(
+        return conversationStreamBridge.mergeInto(sid, agentExecutionEngine.executeMultimodalStream(
                 ctx.agent().getAgentType().toLowerCase(),
                 task,
                 ctx.contents(),
@@ -551,10 +557,17 @@ public class AgentServiceImpl implements AgentService {
             if (concurrencyAcquired) {
                 concurrencyLimiter.release(agentId);
             }
-        });
+        }));
     }
 
-    /** 会话模式归一化：仅接受 PLAN/BUILD/YOLO，未知值忽略并告警（默认 BUILD 行为） */
+    /**
+     * 会话模式归一化：仅接受 PLAN/BUILD/YOLO，未知值忽略并告警。
+     *
+     * <p>YOLO 在服务端校验（B1 批次 4）：只有持有 {@link ToolApprovalService#APPROVAL_PERMISSION}
+     * 的用户才能让 YOLO 生效，否则降级为 BUILD 并告警——不能只靠前端隐藏选项。
+     *
+     * @return 归一化后的模式；入参为空或未知时返回 null（非交互入口语义）
+     */
     private String normalizeSessionMode(String mode) {
         if (mode == null || mode.isBlank()) {
             return null;
@@ -563,6 +576,11 @@ public class AgentServiceImpl implements AgentService {
         if (!"PLAN".equals(upper) && !"BUILD".equals(upper) && !"YOLO".equals(upper)) {
             log.warn("未知会话模式已忽略（仅支持 PLAN/BUILD/YOLO）: {}", mode);
             return null;
+        }
+        if ("YOLO".equals(upper) && !BaseContext.hasPermission(ToolApprovalService.APPROVAL_PERMISSION)) {
+            log.warn("无审批权限的用户请求 YOLO 会话模式，已降级为 BUILD: userId={}, roles={}",
+                    BaseContext.getUserId(), Arrays.toString(BaseContext.getRoles()));
+            return "BUILD";
         }
         return upper;
     }

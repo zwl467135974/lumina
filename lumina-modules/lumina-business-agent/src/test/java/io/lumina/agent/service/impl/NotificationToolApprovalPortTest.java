@@ -1,11 +1,16 @@
 package io.lumina.agent.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.domain.enums.ToolApprovalStatusEnum;
 import io.lumina.agent.domain.model.ToolApprovalRecord;
+import io.lumina.agent.model.StreamChunk;
+import io.lumina.agent.model.StreamEventType;
+import io.lumina.agent.service.ConversationStreamBridge;
 import io.lumina.agent.service.ToolApprovalRegistry;
 import io.lumina.agent.service.ToolApprovalService;
 import io.lumina.agent.tool.security.ToolExecutionContext;
+import io.lumina.agent.util.JsonUtils;
 import io.lumina.notification.event.NotificationEvent;
 import io.lumina.notification.event.NotificationEventPublisher;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -17,15 +22,20 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.test.util.ReflectionTestUtils;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -227,7 +237,148 @@ class NotificationToolApprovalPortTest {
         } finally {
             executor.shutdownNow();
         }
-        verify(registry, never()).find(anyString());
+        // 决定之后回读一次记录是为了带上决定人（确认卡显示"由谁批准"），不是轮询：只读这一次
+        verify(registry, times(1)).find(anyString());
+    }
+
+    // ==================== 会话流事件（聊天确认卡） ====================
+
+    @Test
+    void approvalEventsAreBridgedIntoTheConversationStreamInOrder() throws Exception {
+        ConversationStreamBridge bridge = new ConversationStreamBridge();
+        ReflectionTestUtils.setField(port, "conversationStreamBridge", bridge);
+        CompletableFuture<Boolean> verdict = new CompletableFuture<>();
+        when(registry.await(anyString())).thenReturn(verdict);
+        when(registry.create(any(), any(Duration.class))).thenReturn(true);
+        ToolApprovalRecord decided = stored(ToolApprovalStatusEnum.APPROVED);
+        decided.setDecidedBy(APPROVER);
+        when(registry.find(anyString())).thenReturn(decided);
+
+        // 对话流：引擎的流保持打开，直到审批结束
+        AtomicReference<FluxSink<StreamChunk>> engine = new AtomicReference<>();
+        List<StreamChunk> received = new CopyOnWriteArrayList<>();
+        CompletableFuture<Void> streamDone = bridge
+                .mergeInto("conv-1", Flux.<StreamChunk>create(engine::set))
+                .doOnNext(received::add)
+                .then()
+                .toFuture();
+        awaitCondition(() -> engine.get() != null);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> outcome = executor.submit(() -> port.requestApproval(ctx(REQUESTER), "会修改数据"));
+            awaitCondition(() -> received.size() == 1);
+
+            JsonNode required = JsonUtils.OBJECT_MAPPER.readTree(received.get(0).content());
+            assertThat(received.get(0).type()).isEqualTo(StreamEventType.TOOL_APPROVAL_REQUIRED);
+            assertThat(required.get("toolName").asText()).isEqualTo("util.httpRequest");
+            assertThat(required.get("reason").asText()).isEqualTo("会修改数据");
+            assertThat(required.get("timeoutSeconds").asLong())
+                    .isEqualTo(props.getTool().getSecurity().getApprovalTimeoutSeconds());
+            assertThat(required.get("requestedBy").asLong()).isEqualTo(REQUESTER);
+            assertThat(required.get("canDecide").asBoolean()).isTrue();
+            // 敏感参数在事件里必须是掩码后的
+            assertThat(required.get("paramsPreview").asText()).doesNotContain("secret-value");
+            String approvalId = required.get("approvalId").asText();
+            assertThat(approvalId).isNotBlank();
+
+            verdict.complete(true);
+            assertThat(outcome.get(5, TimeUnit.SECONDS)).isTrue();
+            awaitCondition(() -> received.size() == 2);
+
+            JsonNode result = JsonUtils.OBJECT_MAPPER.readTree(received.get(1).content());
+            assertThat(received.get(1).type()).isEqualTo(StreamEventType.TOOL_APPROVAL_RESULT);
+            assertThat(result.get("approvalId").asText()).isEqualTo(approvalId);
+            assertThat(result.get("outcome").asText()).isEqualTo("APPROVED");
+            assertThat(result.get("decidedBy").asLong()).isEqualTo(APPROVER);
+            assertThat(result.get("waitedMs").asLong()).isGreaterThanOrEqualTo(0);
+        } finally {
+            executor.shutdownNow();
+        }
+
+        // 引擎的流结束 → 合并流结束
+        engine.get().complete();
+        streamDone.get(5, TimeUnit.SECONDS);
+        assertThat(received).hasSize(2);
+    }
+
+    @Test
+    void cardWithholdsDecideButtonsFromRequesterOnceApproversAreConfigured() throws Exception {
+        // 职责分离：配置了审批人之后，发起人看到的是"等待审批人处理"，而不是批准按钮
+        props.getTool().getSecurity().setApproverUserIds(List.of(APPROVER));
+        ConversationStreamBridge bridge = new ConversationStreamBridge();
+        ReflectionTestUtils.setField(port, "conversationStreamBridge", bridge);
+        CompletableFuture<Boolean> verdict = new CompletableFuture<>();
+        when(registry.await(anyString())).thenReturn(verdict);
+        when(registry.create(any(), any(Duration.class))).thenReturn(true);
+        ToolApprovalRecord decided = stored(ToolApprovalStatusEnum.APPROVED);
+        decided.setDecidedBy(APPROVER);
+        when(registry.find(anyString())).thenReturn(decided);
+
+        AtomicReference<FluxSink<StreamChunk>> engine = new AtomicReference<>();
+        List<StreamChunk> received = new CopyOnWriteArrayList<>();
+        bridge.mergeInto("conv-1", Flux.<StreamChunk>create(engine::set)).doOnNext(received::add).subscribe();
+        awaitCondition(() -> engine.get() != null);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> outcome = executor.submit(() -> port.requestApproval(ctx(REQUESTER), "会修改数据"));
+            awaitCondition(() -> received.size() == 1);
+
+            JsonNode required = JsonUtils.OBJECT_MAPPER.readTree(received.get(0).content());
+            assertThat(required.get("canDecide").asBoolean()).isFalse();
+
+            verdict.complete(true);
+            assertThat(outcome.get(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            executor.shutdownNow();
+            engine.get().complete();
+        }
+    }
+
+    @Test
+    void withoutAConversationNothingIsBridged() {
+        ConversationStreamBridge bridge = mock(ConversationStreamBridge.class);
+        ReflectionTestUtils.setField(port, "conversationStreamBridge", bridge);
+        CompletableFuture<Boolean> verdict = new CompletableFuture<>();
+        when(registry.await(anyString())).thenReturn(verdict);
+        when(registry.create(any(), any(Duration.class))).thenReturn(true);
+        verdict.complete(false);
+
+        ToolExecutionContext noConversation = new ToolExecutionContext("util.httpRequest", "util.http",
+                "{}", null, TENANT, REQUESTER, null);
+
+        assertThat(port.requestApproval(noConversation, "高危")).isFalse();
+
+        verifyNoInteractions(bridge);
+    }
+
+    @Test
+    void noResultEventWhenTheCardNeverReachedTheStream() {
+        ConversationStreamBridge bridge = mock(ConversationStreamBridge.class);
+        when(bridge.publish(anyString(), any())).thenReturn(false);
+        ReflectionTestUtils.setField(port, "conversationStreamBridge", bridge);
+        CompletableFuture<Boolean> verdict = new CompletableFuture<>();
+        when(registry.await(anyString())).thenReturn(verdict);
+        when(registry.create(any(), any(Duration.class))).thenReturn(true);
+        verdict.complete(true);
+
+        assertThat(port.requestApproval(ctx(REQUESTER), "高危")).isTrue();
+
+        // 确认卡没发出去，就不能再发一条没有对应卡片的结果
+        ArgumentCaptor<StreamChunk> events = ArgumentCaptor.forClass(StreamChunk.class);
+        verify(bridge, times(1)).publish(anyString(), events.capture());
+        assertThat(events.getValue().type()).isEqualTo(StreamEventType.TOOL_APPROVAL_REQUIRED);
+    }
+
+    private static void awaitCondition(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!condition.getAsBoolean()) {
+            if (System.currentTimeMillis() > deadline) {
+                throw new AssertionError("等待条件超时");
+            }
+            Thread.sleep(20L);
+        }
     }
 
     // ==================== 其他实例的决定（轮询） ====================

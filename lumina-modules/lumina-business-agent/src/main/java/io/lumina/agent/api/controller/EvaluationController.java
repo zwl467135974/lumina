@@ -50,6 +50,7 @@ public class EvaluationController {
     @Audit(module = "evaluation", action = "CREATE", description = "创建评估数据集")
     @Operation(summary = "创建评估数据集")
     @PostMapping("/datasets")
+    @RequirePermission("evaluation:create")
     public R<EvaluationDatasetVO> createDataset(@Valid @RequestBody EvaluationDatasetDTO dto) {
         log.info("创建评估数据集: name={}", dto.getName());
         return R.success(EvaluationDatasetVO.from(evaluationService.createDataset(dto)));
@@ -61,6 +62,7 @@ public class EvaluationController {
     @Audit(module = "evaluation", action = "CREATE", description = "导入评估数据集")
     @Operation(summary = "从 YAML 文件导入数据集")
     @PostMapping("/datasets/import")
+    @RequirePermission("evaluation:create")
     public R<EvaluationDatasetVO> importDataset(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "name", required = false) String name,
@@ -90,6 +92,7 @@ public class EvaluationController {
     @Audit(module = "evaluation", action = "DELETE", description = "删除评估数据集")
     @Operation(summary = "删除数据集")
     @DeleteMapping("/datasets/{id}")
+    @RequirePermission("evaluation:delete")
     public R<Void> deleteDataset(@PathVariable Long id) {
         evaluationService.deleteDataset(id);
         return R.success();
@@ -98,6 +101,7 @@ public class EvaluationController {
     @Audit(module = "evaluation", action = "EXECUTE", description = "执行评估")
     @Operation(summary = "执行评估")
     @PostMapping("/datasets/{id}/runs")
+    @RequirePermission("evaluation:run")
     public R<RunReportVO> runEvaluation(@PathVariable Long id, @Valid @RequestBody EvaluationRunDTO dto) {
         log.info("执行 Agent 评估: datasetId={}, agentId={}", id, dto.getAgentId());
         return R.success(RunReportVO.from(evaluationService.runEvaluation(id, dto)));
@@ -109,6 +113,7 @@ public class EvaluationController {
     @Audit(module = "evaluation", action = "EXECUTE", description = "异步执行评估")
     @Operation(summary = "异步执行评估")
     @PostMapping("/datasets/{id}/runs/async")
+    @RequirePermission("evaluation:run")
     public R<Long> runEvaluationAsync(@PathVariable Long id, @Valid @RequestBody EvaluationRunDTO dto) {
         log.info("异步执行 Agent 评估: datasetId={}, agentId={}", id, dto.getAgentId());
         return R.success(evaluationService.runEvaluationAsync(id, dto));
@@ -202,6 +207,7 @@ public class EvaluationController {
     @Audit(module = "evaluation", action = "EXECUTE", description = "批量回归测试")
     @Operation(summary = "批量回归测试")
     @PostMapping("/regression/batch")
+    @RequirePermission("evaluation:run")
     public R<Map<String, Object>> runBatchRegression(@Valid @RequestBody io.lumina.agent.api.dto.BatchRegressionDTO dto) {
         log.info("批量回归测试: datasets={}, agentId={}", dto.getDatasetIds(), dto.getAgentId());
         return R.success(evaluationService.runBatchRegression(dto));
@@ -213,6 +219,7 @@ public class EvaluationController {
     @Audit(module = "evaluation", action = "UPDATE", description = "标记基线 run")
     @Operation(summary = "标记基线 run")
     @PostMapping("/runs/{id}/baseline")
+    @RequirePermission("evaluation:run")
     public R<Void> markBaseline(@PathVariable Long id) {
         evaluationService.markBaseline(id);
         return R.success();

@@ -33,7 +33,7 @@ public interface ReadOnlyToolClassifier {
      *
      * <p>管线在 ASK 汇总非空时调用此方法决定是否跳过审批；
      * {@link DefaultReadOnlyToolClassifier} 在此叠加
-     * {@code readonly-auto-approve} 总开关（默认关闭）。
+     * {@code readonly-auto-approve} 总开关（默认开启，B1 批次 4）。
      *
      * @param context 工具执行上下文（只读视图）
      * @return true = 可豁免审批直接执行

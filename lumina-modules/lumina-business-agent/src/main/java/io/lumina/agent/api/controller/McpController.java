@@ -122,6 +122,7 @@ public class McpController {
     @Audit(module = "mcp", action = "CREATE")
     @Operation(summary = "运行时注册 MCP Server")
     @PostMapping("/servers")
+    @RequirePermission("monitor:mcp:manage")
     public R<Boolean> registerServer(@RequestBody McpServerProperties.McpServerConfig config) {
         if (clientRegistry == null) {
             return R.fail("MCP 未启用（lumina.mcp.enabled=false）");
@@ -150,6 +151,7 @@ public class McpController {
     @Audit(module = "mcp", action = "DELETE")
     @Operation(summary = "注销 MCP Server")
     @DeleteMapping("/servers/{name}")
+    @RequirePermission("monitor:mcp:manage")
     public R<Boolean> unregisterServer(@PathVariable String name) {
         if (clientRegistry == null) {
             return R.fail("MCP 未启用（lumina.mcp.enabled=false）");
@@ -167,6 +169,7 @@ public class McpController {
     @Audit(module = "mcp", action = "UPDATE")
     @Operation(summary = "手动触发 Server 重连")
     @PostMapping("/servers/{name}/reconnect")
+    @RequirePermission("monitor:mcp:manage")
     public R<Boolean> reconnectServer(@PathVariable String name) {
         if (clientRegistry == null) {
             return R.fail("MCP 未启用（lumina.mcp.enabled=false）");

@@ -3,21 +3,29 @@ package io.lumina.agent.service.impl;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.domain.enums.ToolApprovalStatusEnum;
 import io.lumina.agent.domain.model.ToolApprovalRecord;
+import io.lumina.agent.model.StreamChunk;
+import io.lumina.agent.model.StreamEventType;
+import io.lumina.agent.service.ConversationStreamBridge;
 import io.lumina.agent.service.ToolApprovalRegistry;
 import io.lumina.agent.service.ToolApprovalService;
 import io.lumina.agent.tool.security.ToolApprovalPort;
 import io.lumina.agent.tool.security.ToolExecutionContext;
 import io.lumina.agent.tool.security.ToolParamsPreview;
+import io.lumina.agent.util.JsonUtils;
+import io.lumina.common.core.BaseContext;
 import io.lumina.notification.event.NotificationEvent;
 import io.lumina.notification.event.NotificationEventPublisher;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -83,6 +91,13 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
     /** 可选依赖：无指标环境（纯单元测试）下为空 */
     private final ObjectProvider<MeterRegistry> meterRegistryProvider;
 
+    /**
+     * 会话流桥接：有会话时把审批事件并入对话流（聊天里的确认卡）。
+     * 可选依赖——纯单元测试里没有这个 Bean，审批本身不依赖它
+     */
+    @Autowired(required = false)
+    private ConversationStreamBridge conversationStreamBridge;
+
     @Override
     public boolean requestApproval(ToolExecutionContext context, String reason) {
         long start = System.currentTimeMillis();
@@ -92,6 +107,9 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
                 verdict.approvalId(), context.getToolName(), context.getConversationId(), context.getUserId(),
                 verdict.outcome(), waitedMs);
         recordOutcome(context, verdict.outcome(), waitedMs);
+        if (verdict.cardDelivered()) {
+            publishToConversation(context, resultEvent(context, verdict, waitedMs));
+        }
         return verdict.approved();
     }
 
@@ -109,7 +127,7 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
                 : (requesterId != null ? List.of(requesterId) : List.of());
         if (receivers.isEmpty()) {
             log.warn("工具审批无可用接收人，按拒绝处理（fail-closed）: tool={}", context.getToolName());
-            return new Verdict("-", OUTCOME_UNAVAILABLE);
+            return new Verdict("-", OUTCOME_UNAVAILABLE, null);
         }
 
         String approvalId = UUID.randomUUID().toString().replace("-", "");
@@ -131,8 +149,12 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
         CompletableFuture<Boolean> verdict = registry.await(approvalId);
         if (!registry.create(record, ToolApprovalRegistry.ttlFor(security.getApprovalTimeoutSeconds()))) {
             registry.discard(approvalId);
-            return new Verdict(approvalId, OUTCOME_UNAVAILABLE);
+            return new Verdict(approvalId, OUTCOME_UNAVAILABLE, null);
         }
+
+        // 有会话的入口（控制台对话）：把"需要确认"并入对话流，前端渲染确认卡。
+        // 结果事件只在卡片发出之后才会发，前端不会收到没有对应卡片的 RESULT
+        boolean cardDelivered = publishToConversation(context, requiredEvent(context, record, security));
 
         // 通知正文面向用户：说清是什么、为什么、还剩多久。决定在界面上完成（通知里的按钮、聊天里的确认卡）
         String conversation = context.getConversationId() != null ? context.getConversationId() : "-";
@@ -156,40 +178,113 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
                 try {
                     // 同实例上的决定：立即返回
                     boolean approved = verdict.get(Math.min(POLL_INTERVAL_MS, remaining), TimeUnit.MILLISECONDS);
-                    return new Verdict(approvalId, approved ? OUTCOME_APPROVED : OUTCOME_REJECTED);
+                    return new Verdict(approvalId, approved ? OUTCOME_APPROVED : OUTCOME_REJECTED,
+                            decidedByOf(approvalId), cardDelivered);
                 } catch (TimeoutException polling) {
                     // 到点仍无结果：查 Redis，看是否已被其他实例决定
                     ToolApprovalRecord latest = registry.find(approvalId);
                     if (latest == null) {
                         log.warn("审批记录丢失，按拒绝处理（fail-closed）: tool={}, approvalId={}",
                                 context.getToolName(), approvalId);
-                        return new Verdict(approvalId, OUTCOME_UNAVAILABLE);
+                        return new Verdict(approvalId, OUTCOME_UNAVAILABLE, null, cardDelivered);
                     }
                     if (!latest.isPending()) {
                         log.info("工具审批由其他实例处理: tool={}, approvalId={}, status={}",
                                 context.getToolName(), approvalId, latest.getStatus());
                         return new Verdict(approvalId,
                                 ToolApprovalStatusEnum.APPROVED.name().equals(latest.getStatus())
-                                        ? OUTCOME_APPROVED : OUTCOME_REJECTED);
+                                        ? OUTCOME_APPROVED : OUTCOME_REJECTED,
+                                latest.getDecidedBy(), cardDelivered);
                     }
                 }
             }
             approvalService.settleExpired(approvalId);
             log.warn("工具审批超时（{}s），按拒绝处理: tool={}, approvalId={}",
                     security.getApprovalTimeoutSeconds(), context.getToolName(), approvalId);
-            return new Verdict(approvalId, OUTCOME_TIMEOUT);
+            return new Verdict(approvalId, OUTCOME_TIMEOUT, null, cardDelivered);
         } catch (InterruptedException e) {
             // 流被取消导致等待被中断：先结算记录，再恢复中断标志（带中断标志发 Redis 命令会直接失败）
             approvalService.settleExpired(approvalId);
             Thread.currentThread().interrupt();
             log.warn("工具审批等待被中断，按拒绝处理: tool={}, approvalId={}", context.getToolName(), approvalId);
-            return new Verdict(approvalId, OUTCOME_UNAVAILABLE);
+            return new Verdict(approvalId, OUTCOME_UNAVAILABLE, null, cardDelivered);
         } catch (Exception e) {
             log.warn("工具审批等待异常，按拒绝处理: tool={}, approvalId={}, error={}",
                     context.getToolName(), approvalId, e.getMessage());
-            return new Verdict(approvalId, OUTCOME_UNAVAILABLE);
+            return new Verdict(approvalId, OUTCOME_UNAVAILABLE, null, cardDelivered);
         } finally {
             registry.discard(approvalId);
+        }
+    }
+
+    /**
+     * 同实例上的决定只带回"批准与否"，决定人需要回读一次记录；读不到时留空，不影响结果
+     */
+    private Long decidedByOf(String approvalId) {
+        try {
+            ToolApprovalRecord latest = registry.find(approvalId);
+            return latest != null ? latest.getDecidedBy() : null;
+        } catch (Exception e) {
+            log.debug("回读审批决定人失败（不影响结果）: approvalId={}, error={}", approvalId, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 把审批事件并入发起调用的会话流；没有会话、没有打开中的流或发布失败都只是"没送达"
+     */
+    private boolean publishToConversation(ToolExecutionContext context, StreamChunk event) {
+        if (conversationStreamBridge == null || context.getConversationId() == null) {
+            return false;
+        }
+        try {
+            boolean delivered = conversationStreamBridge.publish(context.getConversationId(), event);
+            log.debug("审批事件{}会话流: type={}, conversationId={}",
+                    delivered ? "已并入" : "未并入", event.type(), context.getConversationId());
+            return delivered;
+        } catch (Exception e) {
+            log.debug("审批事件并入会话流失败（不影响审批）: conversationId={}, error={}",
+                    context.getConversationId(), e.getMessage());
+            return false;
+        }
+    }
+
+    /** 事件载荷：需要确认（字段与前端 ToolApprovalRequiredEvent 对应） */
+    static StreamChunk requiredEvent(ToolExecutionContext context, ToolApprovalRecord record,
+                                     LuminaAgentProperties.SecurityConfig security) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("approvalId", record.getApprovalId());
+        payload.put("toolName", record.getToolName());
+        payload.put("category", record.getCategory());
+        payload.put("paramsPreview", record.getParamsPreview());
+        payload.put("reason", record.getReason());
+        payload.put("timeoutSeconds", security.getApprovalTimeoutSeconds());
+        payload.put("expiresAt", record.getExpiresAt());
+        payload.put("requestedBy", record.getRequesterUserId());
+        // 与决定端点同一条规则（ToolApprovalService.canDecide）：按钮只在看这个流的人真能决定时才显示。
+        // 事件在发起调用的线程上产出，所以这里的当前用户就是发起人；配置了审批人时发起人无权自批
+        payload.put("canDecide", ToolApprovalService.canDecide(record.getRequesterUserId(),
+                security.getApproverUserIds(), context.getUserId(),
+                BaseContext.hasPermission(ToolApprovalService.APPROVAL_PERMISSION)));
+        return toJsonEvent(StreamEventType.TOOL_APPROVAL_REQUIRED, payload);
+    }
+
+    /** 事件载荷：审批结果 */
+    static StreamChunk resultEvent(ToolExecutionContext context, Verdict verdict, long waitedMs) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("approvalId", verdict.approvalId());
+        payload.put("toolName", context.getToolName());
+        payload.put("outcome", verdict.outcome().toUpperCase(java.util.Locale.ROOT));
+        payload.put("decidedBy", verdict.decidedBy());
+        payload.put("waitedMs", waitedMs);
+        return toJsonEvent(StreamEventType.TOOL_APPROVAL_RESULT, payload);
+    }
+
+    private static StreamChunk toJsonEvent(String type, Map<String, Object> payload) {
+        try {
+            return new StreamChunk(type, JsonUtils.OBJECT_MAPPER.writeValueAsString(payload), false);
+        } catch (Exception e) {
+            throw new IllegalStateException("审批事件序列化失败: " + type, e);
         }
     }
 
@@ -234,9 +329,13 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
     }
 
     /**
-     * 一次审批请求的结果：审批 ID 与四种结果之一
+     * 一次审批请求的结果：审批 ID、四种结果之一，以及决定人（超时 / 不可用时为空）
      */
-    private record Verdict(String approvalId, String outcome) {
+    private record Verdict(String approvalId, String outcome, Long decidedBy, boolean cardDelivered) {
+
+        Verdict(String approvalId, String outcome, Long decidedBy) {
+            this(approvalId, outcome, decidedBy, false);
+        }
 
         boolean approved() {
             return OUTCOME_APPROVED.equals(outcome);

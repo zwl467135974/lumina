@@ -1,8 +1,10 @@
 package io.lumina.agent.api.controller;
 
 import io.lumina.agent.service.ToolApprovalService;
-import io.lumina.base.interceptor.TenantIsolationInterceptor;
+import io.lumina.framework.web.PermissionCheckInterceptor;
+import io.lumina.framework.web.TenantIsolationInterceptor;
 import io.lumina.common.core.BaseContext;
+import io.lumina.framework.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
@@ -40,8 +42,17 @@ class ToolApprovalControllerHttpTest {
     }
 
     private MockMvc mockMvc(ToolApprovalService service) {
+        // 与线上一致：租户拦截器之后是权限拦截器（v3.15 起覆盖 /api/**）
         return MockMvcBuilders.standaloneSetup(new ToolApprovalController(service))
-                .addInterceptors(new TenantIsolationInterceptor())
+                .addInterceptors(new TenantIsolationInterceptor(), new PermissionCheckInterceptor())
+                .build();
+    }
+
+    /** 带全局异常处理器：拦截器抛出的 BusinessException 会被转成统一响应体 */
+    private MockMvc mockMvcWithAdvice(ToolApprovalService service) {
+        return MockMvcBuilders.standaloneSetup(new ToolApprovalController(service))
+                .addInterceptors(new TenantIsolationInterceptor(), new PermissionCheckInterceptor())
+                .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
 
@@ -59,7 +70,8 @@ class ToolApprovalControllerHttpTest {
         mockMvc(service).perform(post(BASE + "/appr-01")
                         .param("approved", "true")
                         .header("X-User-Id", "93011")
-                        .header("X-Tenant-Id", "9301"))
+                        .header("X-Tenant-Id", "9301")
+                        .header("X-Permissions", "agent:execute"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").value(true));
 
@@ -67,6 +79,19 @@ class ToolApprovalControllerHttpTest {
         assertThat(seenTenant.get()).isEqualTo(9301L);
         assertThat(seenUser.get()).isEqualTo(93011L);
         assertThat(BaseContext.getTenantId()).as("请求结束后上下文已清理").isNull();
+    }
+
+    @Test
+    void requestWithoutExecutePermissionIsRejectedBeforeTheService() throws Exception {
+        ToolApprovalService service = mock(ToolApprovalService.class);
+
+        mockMvcWithAdvice(service).perform(post(BASE + "/appr-03").param("approved", "true")
+                        .header("X-User-Id", "93011").header("X-Tenant-Id", "9301")
+                        .header("X-Permissions", "agent:list"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(service, never()).decide(anyString(), anyBoolean());
     }
 
     @Test
@@ -88,13 +113,15 @@ class ToolApprovalControllerHttpTest {
         when(service.decide("appr-02", false)).thenReturn(false);
 
         mockMvc(service).perform(post(BASE + "/appr-02").param("approved", "false")
-                        .header("X-User-Id", "93011").header("X-Tenant-Id", "9301"))
+                        .header("X-User-Id", "93011").header("X-Tenant-Id", "9301")
+                        .header("X-Permissions", "agent:execute"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").value(false));
 
         // 缺少 approved 参数：请求不合法，服务层不被调用
         mockMvc(service).perform(post(BASE + "/appr-02")
-                        .header("X-User-Id", "93011").header("X-Tenant-Id", "9301"))
+                        .header("X-User-Id", "93011").header("X-Tenant-Id", "9301")
+                        .header("X-Permissions", "agent:execute"))
                 .andExpect(status().isBadRequest());
 
         verify(service).decide("appr-02", false);

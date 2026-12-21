@@ -52,6 +52,7 @@ public class BudgetController {
     @Audit(module = "budget", action = "CREATE", description = "创建预算规则")
     @Operation(summary = "创建预算规则")
     @PostMapping("/rules")
+    @RequirePermission("budget:create")
     public R<BudgetRuleVO> createRule(@Valid @RequestBody BudgetRuleDTO dto) {
         log.info("创建预算规则: {}", dto.getRuleName());
         return R.success(BudgetRuleVO.from(budgetService.createRule(dto)));
@@ -63,6 +64,7 @@ public class BudgetController {
     @Audit(module = "budget", action = "DELETE", description = "删除预算规则")
     @Operation(summary = "删除预算规则")
     @DeleteMapping("/rules/{id}")
+    @RequirePermission("budget:delete")
     public R<Void> deleteRule(@PathVariable Long id) {
         log.info("删除预算规则: id={}", id);
         budgetService.deleteRule(id);
