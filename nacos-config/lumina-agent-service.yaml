@@ -86,6 +86,11 @@ lumina:
     enabled: ${LUMINA_TRIGGER_ENABLED:true}
     poll-interval-ms: ${LUMINA_TRIGGER_POLL_MS:30000}
 
+  # 公开分享（匿名凭 token 访问 /api/v1/public/shares/**）
+  share:
+    # 每分享每访客 IP 每分钟最大对话请求数
+    rate-limit-per-minute: ${LUMINA_SHARE_RATE_LIMIT:20}
+
   storage:
     type: ${STORAGE_TYPE:local}
     local:

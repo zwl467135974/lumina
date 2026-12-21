@@ -40,6 +40,28 @@ export const basicRoutes: AppRouteRecordRaw[] = [
       title: '未授权',
       requiresAuth: false
     }
+  },
+  {
+    // 公开分享对话页（匿名，凭分享 token 访问；token 由后端校验）
+    path: '/share/:token',
+    name: 'PublicShare',
+    component: () => import('@/views/share/public-share.vue'),
+    props: () => ({ embed: false }),
+    meta: {
+      title: '智能助手',
+      requiresAuth: false
+    }
+  },
+  {
+    // 公开分享 iframe 嵌入页（同 PublicShare，去掉页头/外边距并允许被任意站点内嵌）
+    path: '/embed/:token',
+    name: 'PublicShareEmbed',
+    component: () => import('@/views/share/public-share.vue'),
+    props: () => ({ embed: true }),
+    meta: {
+      title: '智能助手',
+      requiresAuth: false
+    }
   }
 ]
 

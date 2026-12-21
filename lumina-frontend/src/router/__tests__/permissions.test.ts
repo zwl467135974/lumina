@@ -97,6 +97,8 @@ const intentionallyOpen: Record<string, string> = {
   OAuth2Callback: '三方登录回调',
   NotFound: '错误页',
   Unauthorized: '错误页',
+  PublicShare: '公开分享页：凭分享 token 匿名访问，后端校验 token/启用/过期/租户并限频',
+  PublicShareEmbed: '公开分享 iframe 嵌入页：同 PublicShare',
 }
 
 describe('路由权限与后端一致', () => {

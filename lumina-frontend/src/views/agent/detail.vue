@@ -51,6 +51,21 @@
       <el-alert v-else-if="agentId && status !== 1" :title="t('agent.form.agentDisabled')" type="warning" :closable="false" />
     </el-card>
 
+    <el-card class="identity-card" shadow="never">
+      <template #header>
+        <span>{{ t('agent.identity.title') }}</span>
+      </template>
+      <agent-identity-panel v-if="agentId" :agent-id="agentId" />
+    </el-card>
+
+    <el-card class="share-card" shadow="never">
+      <template #header>
+        <span>{{ t('agent.share.title') }}</span>
+      </template>
+      <agent-share-panel v-if="agentId && canUpdateAgent" :agent-id="agentId" />
+      <el-alert v-else-if="agentId" :title="t('agent.share.needUpdatePermission')" type="info" :closable="false" />
+    </el-card>
+
     <el-card class="task-card" shadow="never">
       <template #header>
         <span>{{ t('agent.form.backgroundTask') }}</span>
@@ -148,10 +163,15 @@ import { getAgent, submitAgentTask, streamAgentTask, getAgentToolUsage, type Age
 import { getActivePrompt, type PromptVO } from '@/api/modules/prompt'
 import PageHeader from '@/components/common/PageHeader.vue'
 import AgentChat from '@/components/agent/AgentChat.vue'
+import AgentSharePanel from '@/components/agent/AgentSharePanel.vue'
+import AgentIdentityPanel from '@/components/agent/AgentIdentityPanel.vue'
+import { usePermissionStore } from '@/stores'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const permissionStore = usePermissionStore()
+const canUpdateAgent = computed(() => permissionStore.hasPermission('agent:update'))
 
 const loading = ref(false)
 const agentId = ref<number>(0)

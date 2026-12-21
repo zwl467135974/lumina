@@ -28,6 +28,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .allowedOriginPatterns(allowedOrigins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
+                // 公开分享对话通过响应头返回匿名会话 ID，跨域时需显式暴露给前端
+                .exposedHeaders("X-Conversation-Id")
                 .allowCredentials(true)
                 .maxAge(3600);
     }

@@ -45,7 +45,8 @@ class ControllerPermissionTest {
      */
     private static final Set<String> EXEMPT = Set.of(
             "FileController",            // 文件：按属主与租户校验
-            "LongTermMemoryController"   // 长期记忆：按 Agent 归属校验
+            "LongTermMemoryController",  // 长期记忆：按 Agent 归属校验
+            "PublicShareController"      // 公开分享：凭分享 token 访问，服务层校验 token/启用/过期/租户并限频，强制 PLAN 模式
     );
 
     private static List<Class<?>> controllerClasses() {
@@ -201,7 +202,7 @@ class ControllerPermissionTest {
     @Test
     void openProtocolEndpointsRequireTheExecuteScope() {
         // API Token 的默认 scope 是 agent:execute；没有它的 Token 既不能发现也不能执行 Agent
-        for (String name : List.of("OpenAiCompatController", "A2aController")) {
+        for (String name : List.of("OpenAiCompatController", "A2aController", "AgUiController")) {
             Class<?> controller = controllerClass(name);
             assertThat(endpointMethods(controller)).as("%s 的端点数量异常", name).isNotEmpty();
             for (Method endpoint : endpointMethods(controller)) {

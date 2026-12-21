@@ -167,6 +167,12 @@ spring:
           predicates: [Path=/v1/**]
           filters: [StripPrefix=0]
 
+        # 公开分享访问路由（凭分享 token 匿名访问，白名单跳过 JWT，服务层校验 token）
+        - id: lumina-agent-public-share-route
+          uri: lb://lumina-agent-service
+          predicates: [Path=/api/v1/public/**]
+          filters: [StripPrefix=0]
+
         # 通知中心路由（随 base 服务部署）
         - id: lumina-notification-route
           uri: lb://lumina-business-base
@@ -221,6 +227,8 @@ lumina:
       - /actuator/info
       # OpenAI 兼容端点：跳过 JWT 认证，由 ApiTokenAuthGlobalFilter 兜底校验 sk- Token
       - /v1/**
+      # 公开分享访问：跳过 JWT 认证，凭分享 token 访问（服务层校验 token/启用/过期/租户并限频）
+      - /api/v1/public/shares/**
   gateway:
     cors:
       # 生产环境务必改为实际前端域名，禁止通配符
