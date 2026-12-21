@@ -129,6 +129,28 @@ spring:
           predicates: [Path=/api/v1/mcp/**]
           filters: [StripPrefix=0]
 
+        # 以下四类路径不落在 /api/v1/agents/** 之内，必须单独路由，否则微服务模式下
+        # 技能管理、Agent 模板、推理追踪、模型定价四个页面经网关全部 404
+        - id: lumina-agent-skills-route
+          uri: lb://lumina-agent-service
+          predicates: [Path=/api/v1/skills/**]
+          filters: [StripPrefix=0]
+
+        - id: lumina-agent-templates-route
+          uri: lb://lumina-agent-service
+          predicates: [Path=/api/v1/agent-templates/**]
+          filters: [StripPrefix=0]
+
+        - id: lumina-agent-traces-route
+          uri: lb://lumina-agent-service
+          predicates: [Path=/api/v1/agent-traces/**]
+          filters: [StripPrefix=0]
+
+        - id: lumina-model-pricing-route
+          uri: lb://lumina-agent-service
+          predicates: [Path=/api/v1/model-pricing/**]
+          filters: [StripPrefix=0]
+
         - id: lumina-agent-knowledge-route
           uri: lb://lumina-agent-service
           predicates: [Path=/api/v1/knowledge/**]
@@ -172,6 +194,20 @@ spring:
 
 # Lumina 配置
 lumina:
+  security:
+    # 下发给业务服务的内部令牌（请求头 X-Lumina-Gateway-Token）。业务服务只接受带正确令牌的请求——
+    # 身份头可被直连服务端口的人伪造（包括 X-Roles: SUPER_ADMIN），令牌把这个通道关上。
+    # 默认必须配置（required=true）：未配置或短于 32 个字符时网关拒绝启动。生成方式 openssl rand -hex 32。
+    # gateway / business-base / agent-service 必须是同一个值
+    gateway:
+      token: ${LUMINA_GATEWAY_TOKEN:}
+      required: ${LUMINA_GATEWAY_REQUIRED:true}
+    # 会话撤销校验：每个请求都到 Redis 确认 Token 没有被撤销（登出、停用、强制下线、改密码、
+    # 租户停用/到期）。Redis 不可读时：closed（默认）拒绝并返回 503——撤销保证不因基础设施故障而失效；
+    # open 退回只信 JWT claims 的旧行为（签发后 7 天内停用、改权限都不生效），仅在明确接受时使用。
+    revocation:
+      fail-mode: ${LUMINA_REVOCATION_FAIL_MODE:closed}
+
   jwt:
     secret-key: ${LUMINA_JWT_SECRET:dev-only-secret-please-change-for-production-use-at-least-32-chars}
     expiration: 604800000
@@ -179,6 +215,8 @@ lumina:
     paths:
       - /api/v1/auth/login
       - /api/v1/base/auth/login
+      # 登录页配置（租户字段呈现方式），无需登录
+      - /api/v1/base/auth/login-config
       - /actuator/health
       - /actuator/info
       # OpenAI 兼容端点：跳过 JWT 认证，由 ApiTokenAuthGlobalFilter 兜底校验 sk- Token

@@ -146,6 +146,9 @@ services:
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-lumina_redis_password}
       LUMINA_JWT_SECRET: ${LUMINA_JWT_SECRET:-dev-only-secret-please-change-for-production-use-at-least-32-chars}
+      # 网关 → 业务服务的内部令牌（gateway / business-base / agent-service 必须一致，至少 32 个字符）。
+      # 必须设置：未设置时 compose 直接报错；留空或过短时服务拒绝启动。生成：openssl rand -hex 32
+      LUMINA_GATEWAY_TOKEN: ${LUMINA_GATEWAY_TOKEN:?请在 .env 中设置 LUMINA_GATEWAY_TOKEN（openssl rand -hex 32），网关与各业务服务共用}
       JAVA_OPTS: -Xms512m -Xmx512m
     volumes:
       - ./logs/gateway:/app/logs
@@ -171,7 +174,9 @@ services:
     container_name: lumina-business-base
     restart: unless-stopped
     ports:
-      - "8082:8082"
+      # 只绑回环：业务服务信任网关注入的身份头（X-User-Id 等），发布到宿主机所有网卡等于允许伪造身份。
+      # 外部访问一律经网关 8080；本机调试直连 8082 仍然可用
+      - "127.0.0.1:8082:8082"
     environment:
       SPRING_PROFILES_ACTIVE: docker
       SPRING_CLOUD_NACOS_DISCOVERY_SERVER_ADDR: nacos:8848
@@ -182,6 +187,8 @@ services:
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-lumina_redis_password}
+      # 与 gateway 一致；只接受带网关令牌的请求
+      LUMINA_GATEWAY_TOKEN: ${LUMINA_GATEWAY_TOKEN:?请在 .env 中设置 LUMINA_GATEWAY_TOKEN（openssl rand -hex 32），网关与各业务服务共用}
       JAVA_OPTS: -Xms512m -Xmx512m
     volumes:
       - ./logs/business-base:/app/logs
@@ -209,7 +216,8 @@ services:
     container_name: lumina-agent-service
     restart: unless-stopped
     ports:
-      - "8081:8081"
+      # 只绑回环，理由同 business-base：防止直连 8081 伪造身份头（含 /v1/** 开放协议面）
+      - "127.0.0.1:8081:8081"
     environment:
       SPRING_PROFILES_ACTIVE: docker
       SPRING_CLOUD_NACOS_DISCOVERY_SERVER_ADDR: nacos:8848
@@ -220,6 +228,8 @@ services:
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-lumina_redis_password}
+      # 与 gateway 一致；只接受带网关令牌的请求
+      LUMINA_GATEWAY_TOKEN: ${LUMINA_GATEWAY_TOKEN:?请在 .env 中设置 LUMINA_GATEWAY_TOKEN（openssl rand -hex 32），网关与各业务服务共用}
       JAVA_OPTS: -Xms512m -Xmx512m
     volumes:
       - ./logs/agent-service:/app/logs

@@ -49,5 +49,9 @@ stringData:
   MYSQL_PASSWORD: "CHANGE_ME"
   REDIS_PASSWORD: "CHANGE_ME"
   LUMINA_JWT_SECRET: "CHANGE_ME_AT_LEAST_32_CHARS_LONG"
+  # 网关 → 业务服务的内部令牌（gateway / business-base / agent-service 共用）。业务服务只接受
+  # 经网关转发的请求，防止 Pod 网络内直连伪造身份头。必须替换为至少 32 个字符的随机值
+  # （openssl rand -hex 32）：保持占位值或留空时，网关与业务服务都会拒绝启动
+  LUMINA_GATEWAY_TOKEN: "CHANGE_ME_AT_LEAST_32_RANDOM_CHARS"
   LLM_API_KEY: "CHANGE_ME"
   RAG_EMBEDDING_API_KEY: "CHANGE_ME"

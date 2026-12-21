@@ -66,6 +66,21 @@ mybatis-plus:
       logic-not-delete-value: 0
 
 lumina:
+  security:
+    # 权限校验范围（framework 的 IdentityWebAutoConfiguration 读取）：all = 校验 /api/** 与 /v1/** 上的
+    # @RequirePermission（默认）；base-only = 只校验 /api/v1/base/**（本服务没有 base 端点，等于不校验）
+    permission-check:
+      scope: ${LUMINA_PERMISSION_CHECK_SCOPE:all}
+    # 网关信任：网关转发时附带 X-Lumina-Gateway-Token，服务只接受带正确令牌的请求——身份头可以被
+    # 直连服务端口的人伪造（包括 X-Roles: SUPER_ADMIN）。默认必须配置（required=true）：未配置或令牌短于
+    # 32 个字符时启动失败。生成方式 openssl rand -hex 32；gateway / business-base / agent-service 必须一致。
+    # 轮转：先给所有服务配上新的 token、旧的写进 previous-tokens（两个都接受）→ 切换网关 → 最后移除旧令牌
+    gateway:
+      token: ${LUMINA_GATEWAY_TOKEN:}
+      required: ${LUMINA_GATEWAY_REQUIRED:true}
+      # 逗号分隔的旧令牌，只在轮转期使用
+      previous-tokens: ${LUMINA_GATEWAY_PREVIOUS_TOKENS:}
+
   # Agent 定时触发器（cron 触发，Redisson 锁防多实例重复）
   trigger:
     enabled: ${LUMINA_TRIGGER_ENABLED:true}
@@ -152,6 +167,21 @@ lumina:
       vertex-ai: ${LLM_VERTEX_AI:false}           # true 启用 Vertex AI 模式
       project-id: ${LLM_PROJECT_ID:}              # GCP 项目 ID
       location: ${LLM_LOCATION:us-central1}       # GCP 区域
+    # 工具安全管线（拦截器链 → 审批 → 单调守卫，fail-closed）。
+    # 默认策略：有人在环的调用里，非"可证明只读"的工具（会修改数据或对外发起请求）必须人工确认，
+    # 只读工具直接执行；OpenAI 兼容、A2A、异步任务、工作流不带会话模式，默认不确认，行为不变。
+    # 回退到"只按名单确认"的旧策略：ask-non-readonly=false（或整个管线 enabled=false）。
+    tool:
+      security:
+        enabled: ${LUMINA_TOOL_SECURITY_ENABLED:true}
+        ask-non-readonly: ${LUMINA_TOOL_ASK_NON_READONLY:true}           # BUILD 会话模式下非只读调用转人工确认
+        external-ask-non-readonly: ${LUMINA_TOOL_EXTERNAL_ASK:false}     # 非交互入口是否也确认（需经通知审批）
+        readonly-auto-approve: ${LUMINA_TOOL_READONLY_AUTO_APPROVE:true}  # 可证明只读的工具免确认
+        approval-timeout-seconds: ${LUMINA_TOOL_APPROVAL_TIMEOUT:120}     # 等待确认的时限，超时按拒绝处理
+        # deny-tools: []          # 平台禁用的工具（命中即拒绝），如 ["util.httpRequest"]
+        # approval-tools: []      # 无论是否只读都需确认的工具，如 ["code.execute"]
+        # approver-user-ids: []   # 审批人用户 ID；留空通知发起人
+        # readonly-tools: []      # 给无法改源码的第三方工具补标只读，支持前缀通配 mcp__x__get*
 
   rag:
     enabled: ${RAG_ENABLED:false}

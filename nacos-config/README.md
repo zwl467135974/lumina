@@ -23,9 +23,9 @@
 
 | 文件 | Nacos Data ID | 服务 | 内容 |
 |------|---------------|------|------|
-| `lumina-gateway.yaml` | `lumina-gateway.yaml` | Gateway (8080) | 网关路由 + Redis + JWT + 限流 |
+| `lumina-gateway.yaml` | `lumina-gateway.yaml` | Gateway (8080) | 网关路由 + Redis + JWT + 限流 + 网关信任令牌（`lumina.security.gateway.token`） |
 | `lumina-business-base.yaml` | `lumina-business-base.yaml` | Base (8082) | MySQL + Flyway + MyBatis + JWT |
-| `lumina-agent-service.yaml` | `lumina-agent-service.yaml` | Agent (8081) | MySQL + RocketMQ + LLM + RAG + 存储 |
+| `lumina-agent-service.yaml` | `lumina-agent-service.yaml` | Agent (8081) | MySQL + RocketMQ + LLM + RAG + 存储 + 工具安全与审批（`lumina.agent.tool.security`，默认非只读操作需确认；回退 `ask-non-readonly: false`） |
 
 ## Nacos 配置
 
@@ -63,3 +63,12 @@
 | `LLM_TYPE` | `dashscope` | LLM 提供商 |
 | `LLM_MODEL` | `qwen-plus` | LLM 模型 |
 | `RAG_ENABLED` | `false` | 是否启用 RAG |
+| `LUMINA_GATEWAY_TOKEN` | (空，**必填**) | 网关 → 业务服务内部令牌（gateway / business-base / agent-service 必须一致，≥32 字符；未配置时服务拒绝启动） |
+| `LUMINA_GATEWAY_REQUIRED` | `true` | 是否强制要求网关令牌（明确接受"端口只对网关可达"时才设 false） |
+| `LUMINA_GATEWAY_PREVIOUS_TOKENS` | (空) | 轮转期仍接受的旧令牌，逗号分隔 |
+| `LUMINA_REVOCATION_FAIL_MODE` | `closed` | 会话撤销状态存储（Redis）不可读时：closed = 拒绝并返回 503；open = 退回只信 JWT claims |
+| `LUMINA_TENANT_ALLOW_PLATFORM_LOGIN` | `true` | 未提供租户编码时是否默认登录平台租户（系统管理员无需填写编码） |
+| `LUMINA_TENANT_REQUIRE_CODE` | `false` | 登录是否必须提供租户编码（或经访问域名识别） |
+| `LUMINA_TENANT_BASE_DOMAIN` | (空) | 多租户子域名基域（如 app.example.com：acme.app.example.com → 租户 ACME）；留空不启用 |
+| `ROCKETMQ_NAME_SERVER` | `localhost:9876` | RocketMQ NameServer（broker 不可用时消费者后台重试，见配置说明"RocketMQ 消费者韧性"） |
+| `ROCKETMQ_AUDIT_LOG_ENABLED` | `true` | 审计日志消费者是否启用（关闭时审计落库走本地事件） |

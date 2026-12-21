@@ -28,6 +28,9 @@ secrets:
   mysqlPassword: "CHANGE_ME"
   redisPassword: "CHANGE_ME"
   jwtSecret: "CHANGE_ME_AT_LEAST_32_CHARS"
+  # 网关 → 业务服务的内部令牌（openssl rand -hex 32）。留空 = 业务服务不校验请求是否经网关
+  # 网关 → 业务服务的内部令牌，三个服务共用。留空 = 首次安装自动生成随机令牌；轮转时显式设置（≥32 字符）
+  gatewayToken: ""
   llmApiKey: "CHANGE_ME"
   ragEmbeddingApiKey: "CHANGE_ME"
 

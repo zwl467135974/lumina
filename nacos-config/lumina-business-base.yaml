@@ -64,6 +64,41 @@ lumina:
     secret-key: ${LUMINA_JWT_SECRET:dev-only-secret-please-change-for-production-use-at-least-32-chars}
     expiration: 604800000
 
+  security:
+    # 权限校验范围（framework 的 IdentityWebAutoConfiguration 读取，所有业务服务通用）：
+    # all = 校验 /api/** 与 /v1/** 上的 @RequirePermission（默认）；
+    # base-only = 只校验 /api/v1/base/**（v3.15 之前的行为，升级后如需临时回退可用）
+    permission-check:
+      scope: ${LUMINA_PERMISSION_CHECK_SCOPE:all}
+    # 网关信任：网关转发时附带 X-Lumina-Gateway-Token，服务只接受带正确令牌的请求——身份头可以被
+    # 直连服务端口的人伪造（包括 X-Roles: SUPER_ADMIN）。默认必须配置（required=true）：未配置或令牌短于
+    # 32 个字符时启动失败。生成方式 openssl rand -hex 32；gateway / business-base / agent-service 必须一致。
+    # 轮转：先给所有服务配上新的 token、旧的写进 previous-tokens（两个都接受）→ 切换网关 → 最后移除旧令牌
+    gateway:
+      token: ${LUMINA_GATEWAY_TOKEN:}
+      required: ${LUMINA_GATEWAY_REQUIRED:true}
+      # 逗号分隔的旧令牌，只在轮转期使用
+      previous-tokens: ${LUMINA_GATEWAY_PREVIOUS_TOKENS:}
+    # 会话撤销校验：每个请求都到 Redis 确认 Token 没有被撤销（登出、停用、强制下线、改密码、
+    # 租户停用/到期）。Redis 不可读时：closed（默认）拒绝并返回 503——撤销保证不因基础设施故障而失效；
+    # open 退回只信 JWT claims 的旧行为（签发后 7 天内停用、改权限都不生效），仅在明确接受时使用。
+    revocation:
+      fail-mode: ${LUMINA_REVOCATION_FAIL_MODE:closed}
+
+  # 租户登录（base）：登录时按 租户编码 → 访问域名 → 平台租户 的顺序识别租户
+  tenant:
+    login:
+      # 平台租户（系统管理员所在，tenant_id=0）的保留编码：登录时输入它即登录平台租户，租户不能占用
+      platform-tenant-code: PLATFORM
+      # 未提供编码也未识别出租户时，默认登录平台租户（系统管理员无需填写编码）
+      allow-platform-login: ${LUMINA_TENANT_ALLOW_PLATFORM_LOGIN:true}
+      # true = 必须提供租户编码（或经访问域名识别），上面的默认不再生效
+      require-code: ${LUMINA_TENANT_REQUIRE_CODE:false}
+      # 多租户子域名基域（如 app.example.com）：acme.app.example.com 识别为租户 ACME，登录页据此隐藏租户字段。
+      # 留空不启用。只在网关/反向代理会正确写入 X-Forwarded-Host 时才配置
+      base-domain: ${LUMINA_TENANT_BASE_DOMAIN:}
+
+
 logging:
   level:
     io.lumina: DEBUG

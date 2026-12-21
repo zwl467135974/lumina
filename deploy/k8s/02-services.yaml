@@ -75,7 +75,8 @@ spec:
       containers:
         - name: business-base
           image: lumina/business-base:latest
-          ports: [{ containerPort: 8081 }]
+          # base 服务监听 8082（与 Dockerfile / docker-compose 一致）；此前写成 8081，就绪探针永远不过
+          ports: [{ containerPort: 8082 }]
           envFrom:
             - configMapRef: { name: lumina-config }
             - secretRef: { name: lumina-secrets }
@@ -83,7 +84,7 @@ spec:
             - { name: SPRING_PROFILES_ACTIVE, value: "k8s" }
             - { name: SPRING_CLOUD_NACOS_DISCOVERY_ENABLED, value: "false" }
           readinessProbe:
-            httpGet: { path: /actuator/health, port: 8081 }
+            httpGet: { path: /actuator/health, port: 8082 }
             initialDelaySeconds: 30
 ---
 apiVersion: v1
@@ -93,7 +94,7 @@ metadata:
   namespace: lumina
 spec:
   selector: { app: business-base }
-  ports: [{ port: 8081 }]
+  ports: [{ port: 8082, targetPort: 8082 }]
 
 # Agent Service Deployment
 ---
@@ -113,7 +114,8 @@ spec:
       containers:
         - name: agent-service
           image: lumina/agent-service:latest
-          ports: [{ containerPort: 8082 }]
+          # agent 服务监听 8081（与 Dockerfile / docker-compose 一致）；此前写成 8082
+          ports: [{ containerPort: 8081 }]
           envFrom:
             - configMapRef: { name: lumina-config }
             - secretRef: { name: lumina-secrets }
@@ -121,7 +123,7 @@ spec:
             - { name: SPRING_PROFILES_ACTIVE, value: "k8s" }
             - { name: SPRING_CLOUD_NACOS_DISCOVERY_ENABLED, value: "false" }
           readinessProbe:
-            httpGet: { path: /actuator/health, port: 8082 }
+            httpGet: { path: /actuator/health, port: 8081 }
             initialDelaySeconds: 30
 ---
 apiVersion: v1
@@ -131,7 +133,7 @@ metadata:
   namespace: lumina
 spec:
   selector: { app: agent-service }
-  ports: [{ port: 8082 }]
+  ports: [{ port: 8081, targetPort: 8081 }]
 
 # Frontend Deployment
 ---
