@@ -46,6 +46,12 @@ public class WebhookDispatcher {
     @Autowired(required = false)
     private TelegramSender telegramSender;
 
+    @Autowired(required = false)
+    private EmailSender emailSender;
+
+    @Autowired(required = false)
+    private SlackSender slackSender;
+
     /**
      * 异步分发事件到用户订阅的 webhook（广播事件 userId=null 跳过）
      *
@@ -116,6 +122,20 @@ public class WebhookDispatcher {
                     telegramSender.send(webhook, event);
                 } else {
                     log.warn("TelegramSender 未装配，跳过 whId={}", webhook.getId());
+                }
+            }
+            case EMAIL -> {
+                if (emailSender != null) {
+                    emailSender.send(webhook, event);
+                } else {
+                    log.warn("EmailSender 未装配，跳过 whId={}", webhook.getId());
+                }
+            }
+            case SLACK -> {
+                if (slackSender != null) {
+                    slackSender.send(webhook, event);
+                } else {
+                    log.warn("SlackSender 未装配，跳过 whId={}", webhook.getId());
                 }
             }
             case WEBHOOK -> webhookSender.send(webhook, event);

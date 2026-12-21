@@ -41,6 +41,12 @@ class WebhookDispatcherTest {
     @Mock
     private TelegramSender telegramSender;
 
+    @Mock
+    private EmailSender emailSender;
+
+    @Mock
+    private SlackSender slackSender;
+
     private WebhookDispatcher dispatcher;
 
     private final NotificationEvent event = new NotificationEvent(
@@ -53,6 +59,8 @@ class WebhookDispatcherTest {
         ReflectionTestUtils.setField(dispatcher, "dingTalkSender", dingTalkSender);
         ReflectionTestUtils.setField(dispatcher, "feishuSender", feishuSender);
         ReflectionTestUtils.setField(dispatcher, "telegramSender", telegramSender);
+        ReflectionTestUtils.setField(dispatcher, "emailSender", emailSender);
+        ReflectionTestUtils.setField(dispatcher, "slackSender", slackSender);
     }
 
     @Test
@@ -104,6 +112,37 @@ class WebhookDispatcherTest {
         // NotificationChannel.fromName 未知名称回落 WEBHOOK
         verify(webhookSender).send(webhook, event);
         verifyNoInteractions(weComSender, dingTalkSender, feishuSender, telegramSender);
+    }
+
+    @Test
+    void routesEmailChannelToEmailSender() {
+        WebhookDO webhook = webhook("EMAIL");
+
+        dispatcher.dispatchOne(webhook, event);
+
+        verify(emailSender).send(webhook, event);
+        verifyNoInteractions(webhookSender, weComSender, dingTalkSender, feishuSender, telegramSender, slackSender);
+    }
+
+    @Test
+    void routesSlackChannelToSlackSender() {
+        WebhookDO webhook = webhook("SLACK");
+
+        dispatcher.dispatchOne(webhook, event);
+
+        verify(slackSender).send(webhook, event);
+        verifyNoInteractions(webhookSender, weComSender, dingTalkSender, feishuSender, telegramSender, emailSender);
+    }
+
+    @Test
+    void missingEmailAndSlackSendersAreSkippedWithoutError() {
+        ReflectionTestUtils.setField(dispatcher, "emailSender", null);
+        ReflectionTestUtils.setField(dispatcher, "slackSender", null);
+
+        dispatcher.dispatchOne(webhook("EMAIL"), event);
+        dispatcher.dispatchOne(webhook("SLACK"), event);
+
+        verifyNoInteractions(webhookSender, weComSender, dingTalkSender, feishuSender, telegramSender);
     }
 
     @Test

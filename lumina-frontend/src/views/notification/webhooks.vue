@@ -207,11 +207,31 @@ const formData = reactive<{
   events: ['*']
 })
 
+/** 邮箱地址（EMAIL 渠道的 url 字段） */
+const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+/** http(s) 地址（其余渠道的 url 字段） */
+const HTTP_URL_PATTERN = /^https?:\/\/.+/
+
 const formRules: FormRules = {
   name: [{ required: true, message: t('webhook.nameRequired'), trigger: 'blur' }],
   url: [
     { required: true, message: t('webhook.urlRequired'), trigger: 'blur' },
-    { pattern: /^https?:\/\/.+/, message: t('webhook.urlInvalid'), trigger: 'blur' }
+    {
+      // EMAIL 渠道填收件人邮箱地址，其余渠道必须是 http(s) 地址
+      validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
+        const v = String(value || '').trim()
+        if (!v) {
+          callback()
+          return
+        }
+        if (formData.channel === 'EMAIL') {
+          callback(EMAIL_PATTERN.test(v) ? undefined : new Error(t('webhook.emailInvalid')))
+          return
+        }
+        callback(HTTP_URL_PATTERN.test(v) ? undefined : new Error(t('webhook.urlInvalid')))
+      },
+      trigger: 'blur'
+    }
   ]
 }
 

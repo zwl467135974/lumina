@@ -24,18 +24,20 @@ public class CreateWebhookDTO {
     private String name;
 
     /**
-     * webhook 接收端 URL（WE_COM 渠道为企微群机器人完整地址）
+     * webhook 接收端：http(s) 地址（各 IM / Slack / 通用 webhook 完整地址），
+     * EMAIL 渠道填收件人邮箱地址
      */
     @NotBlank(message = "webhook URL 不能为空")
     @Size(max = 512, message = "webhook URL 不能超过 512 字符")
-    @Pattern(regexp = "^https?://.+", message = "webhook URL 必须以 http:// 或 https:// 开头")
+    @Pattern(regexp = "^https?://.+|^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            message = "webhook URL 必须以 http:// 或 https:// 开头（EMAIL 渠道填邮箱地址）")
     private String url;
 
     /**
-     * 通知渠道（WEBHOOK/WE_COM/DINGTALK/FEISHU/TELEGRAM，默认 WEBHOOK）
+     * 通知渠道（WEBHOOK/WE_COM/DINGTALK/FEISHU/TELEGRAM/EMAIL/SLACK，默认 WEBHOOK）
      */
-    @Pattern(regexp = "^(WEBHOOK|WE_COM|DINGTALK|FEISHU|TELEGRAM)$",
-            message = "channel 仅支持 WEBHOOK/WE_COM/DINGTALK/FEISHU/TELEGRAM")
+    @Pattern(regexp = "^(WEBHOOK|WE_COM|DINGTALK|FEISHU|TELEGRAM|EMAIL|SLACK)$",
+            message = "channel 仅支持 WEBHOOK/WE_COM/DINGTALK/FEISHU/TELEGRAM/EMAIL/SLACK")
     private String channel;
 
     /**

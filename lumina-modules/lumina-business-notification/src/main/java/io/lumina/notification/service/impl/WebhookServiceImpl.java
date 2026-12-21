@@ -13,6 +13,8 @@ import io.lumina.notification.event.NotificationEvent;
 import io.lumina.notification.infrastructure.entity.WebhookDO;
 import io.lumina.notification.infrastructure.mapper.WebhookMapper;
 import io.lumina.notification.service.DingTalkSender;
+import io.lumina.notification.service.EmailSender;
+import io.lumina.notification.service.SlackSender;
 import io.lumina.notification.service.FeishuSender;
 import io.lumina.notification.service.TelegramSender;
 import io.lumina.notification.service.WeComSender;
@@ -66,6 +68,8 @@ public class WebhookServiceImpl implements WebhookService {
     private final DingTalkSender dingTalkSender;
     private final FeishuSender feishuSender;
     private final TelegramSender telegramSender;
+    private final EmailSender emailSender;
+    private final SlackSender slackSender;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -130,6 +134,8 @@ public class WebhookServiceImpl implements WebhookService {
             case DINGTALK -> dingTalkSender.send(webhook, testEvent);
             case FEISHU -> feishuSender.send(webhook, testEvent);
             case TELEGRAM -> telegramSender.send(webhook, testEvent);
+            case EMAIL -> emailSender.send(webhook, testEvent);
+            case SLACK -> slackSender.send(webhook, testEvent);
             case WEBHOOK -> webhookSender.send(webhook, testEvent);
         };
     }

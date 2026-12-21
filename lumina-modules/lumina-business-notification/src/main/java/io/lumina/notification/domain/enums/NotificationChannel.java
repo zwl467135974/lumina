@@ -39,9 +39,21 @@ public enum NotificationChannel {
      *
      * @since 3.5.0
      */
-    TELEGRAM;
+    TELEGRAM,
 
-    // 未来：EMAIL, SLACK
+    /**
+     * 邮件（webhook.url 为收件人邮箱地址；SMTP 服务器见 lumina.notification.email.*）
+     *
+     * @since 3.15.0
+     */
+    EMAIL,
+
+    /**
+     * Slack Incoming Webhook（{"text": "..."} mrkdwn 消息）
+     *
+     * @since 3.15.0
+     */
+    SLACK;
 
     /**
      * 根据名称获取枚举，未知名称返回 WEBHOOK
