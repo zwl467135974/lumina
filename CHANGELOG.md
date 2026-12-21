@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
+
+- **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库
+- **修复：会话模式未随 Reactor 上下文传播**。会话模式存在 `BaseContext` 的 ThreadLocal 里，但只注册了登录上下文与会话 ID 的传播；工具在线程池线程（boundedElastic）上执行时 `getSessionMode()` 读到 null，被当成非交互入口——真实环境下 BUILD 模式的 `util.httpRequest` 未经确认就执行了（单测在同一线程调用管线，没暴露出来）。新增 `SessionModeThreadLocalAccessor` 并注册到 `ContextPropagationAutoConfiguration`；`ContextPropagationTest` 补嵌套 `subscribeOn` 下的传播用例（framework 116 → 117）
+- 实现记录与验收明细见 `docs/zh/design/B1-工具审批可用化设计方案.md`
+
 ### 安全：身份快照 v2（会话撤销即时生效，Redis 不可读时 fail-closed）
 
 - **每个请求确认会话仍然有效**：签名与有效期通过之后，网关（微服务）与单体过滤器读取同一份 Redis 数据、使用同一段判定规则（`lumina-common` 的 `IdentityRevocationPolicy`），一次 `MGET` 取齐黑名单、身份快照、租户状态。下发给业务服务的角色、权限以身份快照为准，不再使用签发时写进 JWT 的副本

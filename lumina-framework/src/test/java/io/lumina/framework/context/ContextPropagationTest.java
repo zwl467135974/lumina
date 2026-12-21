@@ -31,7 +31,8 @@ class ContextPropagationTest {
     static void enablePropagation() {
         ContextRegistry.getInstance()
                 .registerThreadLocalAccessor(new LoginContextThreadLocalAccessor())
-                .registerThreadLocalAccessor(new ConversationIdThreadLocalAccessor());
+                .registerThreadLocalAccessor(new ConversationIdThreadLocalAccessor())
+                .registerThreadLocalAccessor(new SessionModeThreadLocalAccessor());
         Hooks.enableAutomaticContextPropagation();
     }
 
@@ -132,5 +133,27 @@ class ContextPropagationTest {
         assertThat(conversationId)
                 .as("嵌套 boundedElastic 线程应能读到主线程设置的 conversationId")
                 .isEqualTo("conv-test-123");
+    }
+
+    /**
+     * 会话模式在嵌套 boundedElastic 线程中可读（B1 真实验收发现的缺陷）
+     *
+     * <p>会话模式丢失时工具调用线程读到 null，被当成非交互入口，BUILD 模式下不再触发"非只读操作需确认"。
+     */
+    @Test
+    void sessionModeSurvivesNestedSubscribeOn() {
+        BaseContext.setSessionMode("build");
+
+        String mode = Mono.fromCallable(() ->
+                        Mono.fromCallable(BaseContext::getSessionMode)
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .block())
+                .subscribeOn(Schedulers.boundedElastic())
+                .block();
+
+        assertThat(mode)
+                .as("嵌套 boundedElastic 线程应能读到主线程设置的会话模式（规范化大写）")
+                .isEqualTo("BUILD");
+        assertThat(BaseContext.getSessionMode()).isEqualTo("BUILD");
     }
 }

@@ -30,7 +30,11 @@ public class ContextPropagationAutoConfiguration {
         ContextRegistry registry = ContextRegistry.getInstance();
         registry.registerThreadLocalAccessor(new LoginContextThreadLocalAccessor());
         registry.registerThreadLocalAccessor(new ConversationIdThreadLocalAccessor());
+        // 会话模式（PLAN/BUILD/YOLO）必须随上下文传播：工具调用线程上读到 null 会被当成非交互入口，
+        // 跳过"非只读操作需人工确认"的默认规则
+        registry.registerThreadLocalAccessor(new SessionModeThreadLocalAccessor());
         Hooks.enableAutomaticContextPropagation();
-        log.info("已启用 Reactor 自动上下文传播并注册 LoginContextThreadLocalAccessor, ConversationIdThreadLocalAccessor");
+        log.info("已启用 Reactor 自动上下文传播并注册 LoginContextThreadLocalAccessor, "
+                + "ConversationIdThreadLocalAccessor, SessionModeThreadLocalAccessor");
     }
 }
