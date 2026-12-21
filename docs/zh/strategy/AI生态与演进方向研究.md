@@ -257,6 +257,12 @@
 | Q3 | 数据飞轮 | C2 SessionEvent 轨迹 + C5 断点续跑（合并设计，12-18 增量）；D3 评测门禁；D1 审计导出；D6 输出侧策略效果（12-18 增量） |
 | Q4 | 交付物成型 | D4 信创包；数字员工行业包 1-2 个；C1 插件注册表起步；D7 span 级成本归因（12-18 增量） |
 
+**Q1 落地记录（v3.15.0，2026-12-21）**：A1（`AgentEvent` 信封 + `AgUiEventEncoder` + `POST /api/v1/agents/{id}/agui/run` + OpenAI 兼容修复）、
+B1 残余（审批等待/工具执行移入虚拟线程调度器）、B2（EMAIL/Slack 通道）、B3（`lumina_agent_share` V63 + 公开页 `/share/{token}` /
+嵌入页 `/embed/{token}` + 匿名限频 + 强制 PLAN）、D5（`lumina_agent` 身份/生命周期 V64 + `lumina_agent_credential` 短期可撤销凭据 +
+`agent_id` 审计归因 + WAG 形状说明）均已完成并验收。设计文档：`docs/zh/design/A1-事件信封与AG-UI适配设计方案.md`、
+`docs/zh/design/B3-公开分享与嵌入设计方案.md`、`docs/zh/design/D5-Agent身份与注册表设计方案.md`；变更明细见 `CHANGELOG.md`。
+
 **版本原则**：每个版本必须有最终用户可感知的交付物；引擎类重构（线 C）搭车进版本，不单列版本主题。
 
 **优先做的四件小事**（无论其余怎么排）：收编 5 处影子直连（治理盲区）；审批异步化（线程池饿死）；MCP SDK 升级评估（安全债）；记忆权限越权面核对（12-18 增量，微软共享记忆风险的同类问题）。

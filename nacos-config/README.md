@@ -72,3 +72,9 @@
 | `LUMINA_TENANT_BASE_DOMAIN` | (空) | 多租户子域名基域（如 app.example.com：acme.app.example.com → 租户 ACME）；留空不启用 |
 | `ROCKETMQ_NAME_SERVER` | `localhost:9876` | RocketMQ NameServer（broker 不可用时消费者后台重试，见配置说明"RocketMQ 消费者韧性"） |
 | `ROCKETMQ_AUDIT_LOG_ENABLED` | `true` | 审计日志消费者是否启用（关闭时审计落库走本地事件） |
+| `LUMINA_SHARE_RATE_LIMIT` | `20` | 公开分享对话限频：每分享每访客 IP 每分钟最大请求数 |
+| `NOTIFICATION_EMAIL_ENABLED` | `false` | 是否启用邮件通知渠道（EMAIL 类 webhook 的 url 为收件人邮箱） |
+| `NOTIFICATION_EMAIL_HOST` / `NOTIFICATION_EMAIL_PORT` | (空) / `587` | SMTP 服务器与端口（587=STARTTLS，465=SMTPS） |
+| `NOTIFICATION_EMAIL_USERNAME` / `NOTIFICATION_EMAIL_PASSWORD` | (空) | SMTP 认证凭据（用户名留空表示匿名发信） |
+| `NOTIFICATION_EMAIL_FROM` | (空) | 发件人地址，为空时使用 username |
+| `NOTIFICATION_EMAIL_STARTTLS` / `NOTIFICATION_EMAIL_SSL` | `true` / `false` | STARTTLS / SMTPS 开关 |

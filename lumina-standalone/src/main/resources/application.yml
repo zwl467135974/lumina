@@ -139,6 +139,21 @@ lumina:
       # 留空不启用。只在网关/反向代理会正确写入 X-Forwarded-Host 时才配置
       base-domain: ${LUMINA_TENANT_BASE_DOMAIN:}
 
+  # 通知渠道配置（notification 模块 NotificationMailProperties 读取）
+  notification:
+    email:
+      # 启用邮件通知渠道（EMAIL 类 webhook 的 url 为收件人邮箱地址）；未启用或未配置 host 时不发送
+      enabled: ${NOTIFICATION_EMAIL_ENABLED:false}
+      host: ${NOTIFICATION_EMAIL_HOST:}
+      port: ${NOTIFICATION_EMAIL_PORT:587}
+      username: ${NOTIFICATION_EMAIL_USERNAME:}
+      password: ${NOTIFICATION_EMAIL_PASSWORD:}
+      # 发件人地址，为空时使用 username
+      from: ${NOTIFICATION_EMAIL_FROM:}
+      starttls: ${NOTIFICATION_EMAIL_STARTTLS:true}
+      ssl: ${NOTIFICATION_EMAIL_SSL:false}
+      connection-timeout-ms: ${NOTIFICATION_EMAIL_CONNECTION_TIMEOUT_MS:5000}
+      timeout-ms: ${NOTIFICATION_EMAIL_TIMEOUT_MS:10000}
 
   # CORS（framework WebMvcConfig 读取）
   cors:
@@ -152,6 +167,8 @@ lumina:
       # 登录页配置（租户字段呈现方式），无需登录
       - /api/v1/base/auth/login-config
       - /api/v1/base/auth/oauth2/**
+      # 公开分享访问（凭分享 token，服务层校验 token/启用/过期/租户并限频）
+      - /api/v1/public/shares/**
       - /actuator/health
       - /actuator/info
 
@@ -159,6 +176,11 @@ lumina:
   trigger:
     enabled: ${LUMINA_TRIGGER_ENABLED:true}
     poll-interval-ms: ${LUMINA_TRIGGER_POLL_MS:30000}
+
+  # 公开分享（匿名凭 token 访问 /api/v1/public/shares/**）
+  share:
+    # 每分享每访客 IP 每分钟最大对话请求数
+    rate-limit-per-minute: ${LUMINA_SHARE_RATE_LIMIT:20}
 
   # 文件存储（默认本地磁盘，无 MinIO 依赖）
   storage:

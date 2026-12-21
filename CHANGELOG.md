@@ -6,6 +6,120 @@
 
 ## [Unreleased]
 
+### 路线图 Q1：协议主权 + 补最后一公里（A1 / B1 残余 / B2 / B3 / D5）
+
+#### A1 事件信封与 AG-UI 1.0 适配
+
+- **统一事件信封**（`lumina-agent-core`）：`io.lumina.agent.event.AgentEvent`（sealed interface + record，18 种事件，
+  语义对齐 AG-UI）：`RUN_*`、`STEP_*`、`TEXT_MESSAGE_*`、`TOOL_CALL_START/ARGS/END/RESULT`、`REASONING_*`、`CUSTOM`；
+  旧协议提示（last / tokenUsage）以 `@JsonIgnore` 携带，不进入 AG-UI 线格式
+- **单一翻译点**：`AgentEventTranslator.translate(Event)` 把 AgentScope 事件翻译为 `AgentEvent`（`REASONING` / `AGENT_RESULT` /
+  `TOOL_RESULT` 的 `ToolResultBlock` 输出提取 / `SUMMARY`/`HINT`/`ALL` / 未知类型），引擎与 `PlanExecuteAgent` 统一走
+  `translate → StreamChunkProjector.project`；旧 SSE 类型改用 Lumina 自有 `StreamEventType`（`REASONING_CHUNK` / `FINAL` /
+  `TOOL_RESULT` 等，`StreamEventType` 新增 `TOOL_RESULT`）
+- **AG-UI 编码器** `AgUiEventEncoder`：有状态（一次 run 一个实例），自动补 `TEXT_MESSAGE_START/END`、`REASONING_*` 边界，
+  源消息 ID 重复时生成新的唯一 messageId，`finish` 闭合消息后发 `RUN_FINISHED`，`error` 闭合后发 `RUN_ERROR`（不再发
+  `RUN_FINISHED`），空 delta 不产生内容事件
+- **AG-UI 端点** `POST /api/v1/agents/{id}/agui/run`（`AgUiController`，`@RequirePermission("agent:execute")`）：请求体为
+  AG-UI `RunAgentInput` 最小子集（threadId/runId/messages/state/forwardedProps），SSE 每条 `data:` 为 AG-UI 事件 JSON；
+  复用 `AgentService.executeAgentStream` 完整管线，无状态执行（客户端携带历史）
+- **OpenAI 兼容端点修复**：`ACTING_*` 过程信息映射到 `delta.reasoning_content`（此前静默丢弃），无法映射的事件显式 debug 日志；
+  `POST_ACTING` 归入 reasoning 系列
+- **前端**：`AgentChat.handleChunk` 显式分支（`FINAL`/`AGENT_RESULT` 落正文，`SUMMARY`/`HINT` 进思考区，`TOOL_RESULT`/`ALL`
+  忽略，未知事件不再进 `finalText`）
+- 测试：agent-core +19（翻译器 10、编码器 9），business-agent +8（AG-UI 服务 6、OpenAI 流映射 2；`ControllerPermissionTest`
+  将 `AgUiController` 纳入开放协议端点校验）；docs/zh/design/A1-事件信封与AG-UI适配设计方案.md
+
+#### B1 残余：审批等待与工具执行移出 boundedElastic
+
+- `ToolDefinitionToAgentToolAdapter` 的审批等待与工具执行改到专用虚拟线程调度器（`Thread.ofVirtual()` 每任务一虚拟线程，
+  named `tool-vthread-`）——此前两者占用 Reactor `boundedElastic`，人工审批等待（最长 120s）会把公共线程池耗尽，
+  饿死其它阻塞调用；前置段仍不计入工具执行超时，取消时中断等待
+- 测试：`ToolDefinitionToAgentToolAdapterApprovalTest` 新增审批等待与工具执行均在虚拟线程运行的断言；
+  `ContextPropagationTest` 新增虚拟线程上的上下文传播用例（framework 116 → 119）
+
+#### B2 EMAIL / Slack 通知通道
+
+- 新增 `EmailSender`（`lumina.notification.email.*`：enabled/host/port/username/password/from/starttls/ssl/timeouts；
+  `EMAIL` 类 webhook 的 url 为收件人邮箱；主题 `[Lumina] 标题`；30 封/分钟按收件人限频；未启用或未配置 SMTP 时记录失败原因）
+  与 `SlackSender`（Incoming Webhook，`{"text": ...}` mrkdwn，HTTP 200 且正文 `ok` 才成功，20 条/分钟限频）
+- `NotificationChannel` 新增 `EMAIL` / `SLACK`；`CreateWebhookDTO` 校验放宽 url 支持邮箱或 http(s) URL；
+  `WebhookDispatcher` / `WebhookServiceImpl.testWebhook` 路由与测试发送支持两种渠道
+- 配置：`lumina-standalone/src/main/resources/application.yml`、`nacos-config/lumina-business-base.yaml` 新增
+  `lumina.notification.email.*` 块；`.env.example` / `nacos-config/README.md` / `docs/zh/deployment/配置说明.md` 补充说明
+- 前端：webhook 订阅页新增 EMAIL / SLACK 渠道选项、按渠道切换 URL 占位与校验规则、i18n 中英文案
+- 测试：notification +17（`EmailSenderTest` 8、`SlackSenderTest` 6、`WebhookDispatcherTest` 3）
+
+#### B3 公开分享页 + iframe embed
+
+- **迁移 V63**（含持久化变更说明书）：新建 `lumina_agent_share`（share_token 唯一、agent_id/tenant_id、name、welcome_message、
+  enabled、expires_at、created_by、逻辑删除）；无种子/权限变更（管理复用 `agent:update`）
+- **管理端** `AgentShareController`（`/api/v1/agents/{agentId}/shares`，`agent:update`）：列表、创建（令牌 32 字节 SecureRandom
+  base64url 43 字符）、更新（启停/过期时间，`clearExpiresAt` 可清空）、删除、重置令牌；写操作 `@Audit module=agent_share`
+- **公开端** `PublicShareController`（`/api/v1/public/shares`，无权限注解，加入 `ControllerPermissionTest.EXEMPT`）：
+  `GET /{token}` 展示信息（不暴露内部 ID/配置/工具）、`POST /{token}/chat` SSE（响应头 `X-Conversation-Id`）；
+  安全模型：跳过租户插件按 token 查询后显式校验租户、Agent 启用且 `ACTIVE`、分享启用/未过期、租户状态可用；
+  匿名上下文（`userId=null`、角色 `PUBLIC`、无权限）；**强制 PLAN 会话模式**；只下发 `FINAL`/`ERROR` 分片；
+  匿名会话 `user_id=NULL` 且只能续聊同一 Agent 的匿名会话；按 分享+IP 限频（`lumina.share.rate-limit-per-minute`，默认 20）
+- **接入**：standalone 与 gateway 白名单加入 `/api/v1/public/shares/**`；`nacos-config/lumina-gateway.yaml` 新增
+  `lumina-agent-public-share-route`（`/api/v1/public/**`）；`WebMvcConfig` CORS 暴露 `X-Conversation-Id` 响应头
+- **前端**：公开页 `/share/:token`、嵌入页 `/embed/:token`（`basicRoutes`，`requiresAuth: false`，`permissions.test.ts`
+  的 `intentionallyOpen` 写明理由）；`public-share.ts` 匿名 API（不用带登录拦截器的 axios、不自动重试、
+  `PublicShareHttpError`）、`views/share/public-share.vue`（欢迎语、多轮、流式、新对话、失效态）；Agent 详情页新增
+  "公开分享"面板 `AgentSharePanel.vue`（列表/复制链接/iframe 嵌入代码弹窗/新建编辑/启停/重置令牌/删除）；
+  `nginx.conf` 为 `/embed/` 单独设置 `Content-Security-Policy: frame-ancestors *`（其它页面保持 `X-Frame-Options: SAMEORIGIN`）
+- 测试：business-agent +24（`AgentShareServiceImplTest` 10、`PublicShareServiceImplTest` 14），前端 +19
+  （API 5、`public-share` 视图 5、`AgentSharePanel` 7 及路由权限清单）
+
+#### D5 Agent 身份与注册表
+
+- **迁移 V64**（含持久化变更说明书）：`lumina_agent` 新增 owner_user_id / purpose / permission_scope / lifecycle_status /
+  lifecycle_reason / registered_at（存量默认 `ACTIVE`，`registered_at` 回填 create_time）；`lumina_audit_log` 新增 `agent_id`；
+  新建 `lumina_agent_credential`（短期可撤销凭据，SHA-256 唯一索引）
+- **生命周期**：`Agent.changeLifecycle` / `ensureExecutable` 领域方法实现状态机
+  `DRAFT→ACTIVE/RETIRED`、`ACTIVE→SUSPENDED/RETIRED`、`SUSPENDED→ACTIVE/RETIRED`、`RETIRED` 终态；
+  `buildExecutionConfig` 统一强制（同步/流式/多模态/异步/触发器/工作流），DRAFT/SUSPENDED/RETIRED 分别返回
+  `errCode` 20012/20013/20014，非法转换 20015；转为 SUSPENDED/RETIRED 时撤销全部凭据并清缓存
+- **权限范围**：`permission_scope` 非空时工具集与白名单取交集（`buildExecutionConfig`），空=不额外限制
+- **管理接口** `AgentIdentityController`：`GET/PUT /api/v1/agents/{agentId}/identity`（`agent:list`/`agent:update`）、
+  `GET/POST /api/v1/agents/{agentId}/credentials`、`POST /api/v1/agents/{agentId}/credentials/{credentialId}/revoke`
+  （`agent:update`，统一 `@Audit module=agent_identity`）；负责人校验同租户用户；新建 Agent 默认负责人=创建人
+- **短期凭据**：`sk-agent-<32 位 Base62>`（明文只返回一次，DB 存 SHA-256 + 前缀）；TTL 60~86400s（默认 3600）；
+  scope 仅 `agent:execute`；`ApiTokenServiceImpl.validateToken` 哈希未命中时回源 JOIN `lumina_agent` 校验（**不缓存**，
+  撤销/过期/停用/暂停/退役立即生效）；返回独立主体（`agentId` 非空、`userId` 为空、角色 `AGENT_CLIENT`）；
+  网关与单体过滤器注入 `X-Agent-Id`，`BaseContext` 新增 AGENT_ID（审计归因，注册 `AgentIdThreadLocalAccessor` 传播）
+  与 CALLER_AGENT_ID（最小权限边界：Agent 凭据只能调用自身绑定的 Agent，跨 Agent 调用 403）；
+  `PermissionCheckInterceptor` 接受 `userId==null && agentId!=null` 的已认证主体
+- **按 Agent 归因审计**：`AuditEvent` / `AuditLogDO` / `AuditLogVO` 增加 `agentId`，`AuditAspect` 读取 `BaseContext.getAgentId()`；
+  `GET /api/v1/audit-logs?agentId=` 过滤；前端审计页新增 Agent 列与 Agent ID 过滤
+- **前端**：Agent 详情页"Agent 身份"面板 `AgentIdentityPanel.vue`（身份/生命周期/负责人/用途/权限范围、生命周期操作带原因提示、
+  凭据列表、签发一次性明文弹窗、撤销）+ `agent-identity.ts` + 中英文 i18n；`agent.identity` 等 60+ 文案
+- **WAG 形状说明**：设计文档给出与 WAG（工作负载独立身份/短期凭据/受限 scope）的对应关系与刻意差异（不实现 OAuth 交换端点，
+  不绑定个人草案；撤销能力超出草案）
+- 测试：business-agent +24（`AgentLifecycleTest` 9、`AgentIdentityServiceImplTest` 8、`AgentCredentialServiceImplTest` 7），
+  base +8（`ApiTokenServiceImplAgentCredentialTest`），gateway +1、standalone +1、framework +1（agentId 传播），前端 +8
+- 设计文档：`docs/zh/design/D5-Agent身份与注册表设计方案.md`
+
+#### Q1 验收记录（单体模式真实进程，18:02–18:05）
+
+- 迁移 V63/V64 启动自动执行成功；`GET /api/v1/agents/{id}/identity` 返回默认 ACTIVE/registeredAt/owner=创建人；PUT 身份成功
+  （负责人不属于当前租户 400）；签发凭据 → `/v1/models` 200、`/v1/chat/completions` 调用其它 Agent 返回 403
+  "Agent 凭据只能调用自身绑定的 Agent"、调用自身进入执行管线（无 LLM Key 返回 500 并写审计）；凭据列表不含明文
+- 公开分享：创建成功（中文名/欢迎语/过期时间），匿名 `GET /api/v1/public/shares/{token}` 返回展示信息；匿名 `POST .../chat` 返回
+  `X-Conversation-Id` 且仅 `ERROR` 分片（无 LLM Key）；带 `conversationId` 续聊复用同一会话；停用 Agent 后凭据 `/v1/models` 401、
+  执行 403 `errCode=20013`、公开分享 `errCode=20071`、活跃凭据数变 0；重新激活后旧凭据仍 401（已撤销），新凭据可用，显式撤销后
+  立即 401；scope 超限 `errCode=20081`、TTL 越界 400；分享停用返回 20071，清空过期时间 `expiresAt=null`，重置令牌后旧 token
+  20070/新 token 200；退役 Agent 执行 403 `errCode=20014`，退役后恢复 400 `errCode=20015`
+- AG-UI：`POST /api/v1/agents/{id}/agui/run` 返回 SSE：`data:{"type":"RUN_STARTED",...}` → `data:{"type":"RUN_ERROR",...}`
+  （无 LLM Key 场景）；审计按 `agentId` 查到 4 条归因记录（公开分享 `public-share#1`、用户执行 `admin`、Agent 凭据执行
+  Agent 名称）
+- WEBHOOK：EMAIL 渠道创建成功（url=邮箱），非法邮箱被参数校验拒绝并提示
+- 数据清理：smoke Agent/凭据/分享/会话/审计/Webhook 与 Redis 限频键全部清除，验证无残留
+
+#### 汇总
+
+- 后端全量回归：1589 项通过（11 + 3 跳过，0 失败），前端 257 项通过（28 文件），`vue-tsc --noEmit` 与 `pnpm build` 通过
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

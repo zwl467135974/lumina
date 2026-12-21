@@ -98,3 +98,8 @@
 - Observation: request.ts 响应拦截器统一按 R 结构解包（res.code === 200 判断），文件下载（responseType: 'blob'）没有 code 字段会掉进业务错误分支直接报"请求失败"
 - Action: 下载需求必须在拦截器最前面加 `if (response.config.responseType === 'blob') return response` 直通分支，调用方用 `res.data as Blob` + URL.createObjectURL 触发下载；不要为绕过拦截器另建 axios 实例（会丢 token 注入）
 - Confidence: high
+
+## 2026-12-21 — 公开分享页 / 嵌入页 / 分享与身份管理面板（Q1 B3 + D5）
+- Observation: 公开页没有登录态，复用 `request.ts` 的 axios 实例会在 401 时清本地 Token 并跳 `/login`（分享 token 失效也会被误当登录失效）；`fetchEventSource` 的 `onopen` 能拿到 `X-Conversation-Id` 响应头（需后端 CORS `exposedHeaders` 才跨域可读）。iframe 嵌入被 `nginx.conf` 的 `X-Frame-Options: SAMEORIGIN` 拒绝——`/embed/` 必须单独 location 改 CSP `frame-ancestors *`（location 一旦写 add_header 就不再继承 server 级头）。Element Plus `el-input` 测试替身渲染 `<input>` 会把 textarea 也变成 input，多输入表单按 `findAll('input')` 下标取值要按实际渲染顺序；同文案按钮（"签发凭据"在页头与弹窗 footer 各一个）用 `findAll('button').find(text)` 会点到第一个。`defineExpose` 的 `computed` 在 VTU `wrapper.vm` 上自动解包，断言直接读值不再 `.value`
+- Action: 匿名 API 新建无拦截器的 `public-share.ts`（`fetch` + `fetchEventSource`，不自动重试，错误以 `PublicShareHttpError(status,message)` 抛出，视图同时处理非 2xx 与 body.code）；嵌入页单独 nginx location；管理面板/身份面板用 `usePermissionStore().hasPermission('agent:update')` 控制可编辑区，测试通过 `defineExpose` 暴露命令方法验证启停/重置/撤销/签发等交互，弹窗内按钮在 `.stub-dialog` 范围内查找
+- Confidence: high
