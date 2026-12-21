@@ -11,6 +11,8 @@ import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.ChatUsage;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.tool.Toolkit;
+import io.lumina.agent.event.AgentEventTranslator;
+import io.lumina.agent.event.StreamChunkProjector;
 import io.lumina.agent.model.AgentConfig;
 import io.lumina.agent.model.StreamChunk;
 import io.lumina.agent.model.StreamEventType;
@@ -223,8 +225,7 @@ public class PlanExecuteAgent {
 
         return Flux.concat(
                 Flux.just(progress),
-                executor.stream(List.of(userMsg), options)
-                        .map(this::eventToChunk)
+                projectEvents(executor.stream(List.of(userMsg), options))
                         .doOnNext(c -> {
                             if (c.content() != null && !c.content().isBlank()) {
                                 log.debug("Plan-Execute 流式: 子任务 {}/{} chunk type={}",
@@ -260,11 +261,10 @@ public class PlanExecuteAgent {
         Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(prompt.toString()).build();
         log.info("Plan-Execute 流式: Summarize 阶段开始");
 
-        return summarizer.stream(List.of(userMsg), options)
-                .map(this::eventToChunk)
+        return projectEvents(summarizer.stream(List.of(userMsg), options))
                 .map(c -> {
                     // Summarizer 的最后一个 chunk 标记为 FINAL + last
-                    if (StreamEventType.AGENT_RESULT.equals(c.type())) {
+                    if (StreamEventType.FINAL.equals(c.type()) && !c.last()) {
                         return new StreamChunk(StreamEventType.FINAL, c.content(), true);
                     }
                     return c;
@@ -283,10 +283,9 @@ public class PlanExecuteAgent {
                 .build();
 
         Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(userPrompt).build();
-        return agent.stream(List.of(userMsg), options)
-                .map(this::eventToChunk)
+        return projectEvents(agent.stream(List.of(userMsg), options))
                 .map(c -> {
-                    if (StreamEventType.AGENT_RESULT.equals(c.type())) {
+                    if (StreamEventType.FINAL.equals(c.type()) && !c.last()) {
                         return new StreamChunk(StreamEventType.FINAL, c.content(), true);
                     }
                     return c;
@@ -294,15 +293,12 @@ public class PlanExecuteAgent {
     }
 
     /**
-     * AgentScope Event → StreamChunk
+     * AgentScope Event → AgentEvent → 旧协议 StreamChunk（与 engine 共享同一翻译）
      */
-    private StreamChunk eventToChunk(Event event) {
-        String type = event.getType() != null ? event.getType().name() : "CHUNK";
-        String content = "";
-        if (event.getMessage() != null && event.getMessage().getTextContent() != null) {
-            content = event.getMessage().getTextContent();
-        }
-        return new StreamChunk(type, content, event.isLast());
+    private Flux<StreamChunk> projectEvents(Flux<Event> events) {
+        return events
+                .concatMapIterable(AgentEventTranslator::translate)
+                .mapNotNull(StreamChunkProjector::project);
     }
 
     /**

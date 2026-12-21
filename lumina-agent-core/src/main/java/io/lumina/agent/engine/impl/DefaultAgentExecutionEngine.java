@@ -2,6 +2,8 @@ package io.lumina.agent.engine.impl;
 
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.Event;
+import io.lumina.agent.event.AgentEventTranslator;
+import io.lumina.agent.event.StreamChunkProjector;
 import io.agentscope.core.agent.StreamOptions;
 import io.agentscope.core.message.Base64Source;
 import io.agentscope.core.message.ContentBlock;
@@ -844,22 +846,12 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     }
 
     /**
-     * 将 AgentScope Event 转换为 StreamChunk
+     * AgentScope Event → AgentEvent → 旧协议 StreamChunk（单一翻译点，AG-UI 通道共享同一翻译）
      */
-    private StreamChunk toStreamChunk(Event event) {
-        String type = event.getType() != null ? event.getType().name() : "CHUNK";
-        String content = "";
-        if (event.getMessage() != null && event.getMessage().getTextContent() != null) {
-            content = event.getMessage().getTextContent();
-        }
-
-        // FINAL/AGENT_RESULT 事件提取 token 用量（供流式路径统计成本）
-        ExecuteResult.TokenUsage tokenUsage = null;
-        if (type.equals(StreamEventType.FINAL) || type.equals(StreamEventType.AGENT_RESULT)) {
-            tokenUsage = extractTokenUsage(event.getMessage());
-        }
-
-        return new StreamChunk(type, content, event.isLast(), tokenUsage);
+    private Flux<StreamChunk> projectChunks(Flux<Event> events) {
+        return events
+                .concatMapIterable(AgentEventTranslator::translate)
+                .mapNotNull(StreamChunkProjector::project);
     }
 
     /** 上下文溢出的错误签名（跨 provider 的小集合，宁可漏判也不误重试无关错误） */
@@ -1296,14 +1288,12 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                         .includeReasoningChunk(true)
                         .includeActingChunk(true)
                         .build();
-                return agent.stream(msgs, options)
-                        .map(this::toStreamChunk)
+                return projectChunks(agent.stream(msgs, options))
                         .onErrorResume(e -> {
                             if (overflowRetryEnabled && isContextOverflow(e) && msgs.size() > 3) {
                                 log.warn("流式上下文溢出（{}），紧急压缩后重试", e.getMessage());
                                 ReActAgent retryAgent = createReActAgent(agentConfig);
-                                return retryAgent.stream(emergencyCompact(msgs), options)
-                                        .map(this::toStreamChunk);
+                                return projectChunks(retryAgent.stream(emergencyCompact(msgs), options));
                             }
                             return Flux.error(e);
                         });

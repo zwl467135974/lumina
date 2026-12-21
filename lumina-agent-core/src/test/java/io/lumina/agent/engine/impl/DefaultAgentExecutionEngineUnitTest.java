@@ -67,53 +67,53 @@ class DefaultAgentExecutionEngineUnitTest {
                 Mockito.mock(RagProperties.class));
     }
 
-    // ==================== toStreamChunk ====================
+    // ==================== AgentEvent 翻译与旧协议投影 ====================
 
     @Test
-    void toStreamChunkConvertsAgentResultEvent() throws Exception {
+    void agentResultEventProjectsToFinalChunk() {
         Msg msg = Mockito.mock(Msg.class);
         Mockito.when(msg.getTextContent()).thenReturn("最终回复");
         Event event = new Event(EventType.AGENT_RESULT, msg, true);
 
-        StreamChunk chunk = invokeToStreamChunk(event);
+        StreamChunk chunk = project(event);
 
-        assertThat(chunk.type()).isEqualTo("AGENT_RESULT");
+        assertThat(chunk.type()).isEqualTo("FINAL");
         assertThat(chunk.content()).isEqualTo("最终回复");
         assertThat(chunk.last()).isTrue();
     }
 
     @Test
-    void toStreamChunkConvertsReasoningEvent() throws Exception {
+    void reasoningEventProjectsToReasoningChunk() {
         Msg msg = Mockito.mock(Msg.class);
         Mockito.when(msg.getTextContent()).thenReturn("思考中...");
         Event event = new Event(EventType.REASONING, msg, false);
 
-        StreamChunk chunk = invokeToStreamChunk(event);
+        StreamChunk chunk = project(event);
 
-        assertThat(chunk.type()).isEqualTo("REASONING");
+        assertThat(chunk.type()).isEqualTo("REASONING_CHUNK");
         assertThat(chunk.content()).isEqualTo("思考中...");
         assertThat(chunk.last()).isFalse();
     }
 
     @Test
-    void toStreamChunkHandlesNullMessage() throws Exception {
+    void nullMessageReasoningEventProjectsToEmptyChunk() {
         Event event = new Event(EventType.REASONING, null, false);
 
-        StreamChunk chunk = invokeToStreamChunk(event);
+        StreamChunk chunk = project(event);
 
-        assertThat(chunk.type()).isEqualTo("REASONING");
+        assertThat(chunk.type()).isEqualTo("REASONING_CHUNK");
         assertThat(chunk.content()).isEmpty();
     }
 
     @Test
-    void toStreamChunkHandlesNullType() throws Exception {
+    void nullTypeEventProjectsToCustomChunk() {
         Msg msg = Mockito.mock(Msg.class);
         Mockito.when(msg.getTextContent()).thenReturn("内容");
         Event event = new Event(null, msg, false);
 
-        StreamChunk chunk = invokeToStreamChunk(event);
+        StreamChunk chunk = project(event);
 
-        // type 为 null 时回退为 "CHUNK"
+        // type 为 null 时归入 CUSTOM("CHUNK")，投影后类型为 CHUNK
         assertThat(chunk.type()).isEqualTo("CHUNK");
         assertThat(chunk.content()).isEqualTo("内容");
     }
@@ -362,10 +362,12 @@ class DefaultAgentExecutionEngineUnitTest {
 
     // ==================== 反射辅助方法 ====================
 
-    private StreamChunk invokeToStreamChunk(Event event) throws Exception {
-        Method method = DefaultAgentExecutionEngine.class.getDeclaredMethod("toStreamChunk", Event.class);
-        method.setAccessible(true);
-        return (StreamChunk) method.invoke(engine, event);
+    private StreamChunk project(Event event) {
+        return io.lumina.agent.event.AgentEventTranslator.translate(event).stream()
+                .map(io.lumina.agent.event.StreamChunkProjector::project)
+                .filter(java.util.Objects::nonNull)
+                .findFirst()
+                .orElse(null);
     }
 
     private ExecuteResult.TokenUsage invokeExtractTokenUsage(Msg response) throws Exception {

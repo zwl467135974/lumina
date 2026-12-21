@@ -205,8 +205,10 @@ public class OpenAiCompatServiceImpl implements OpenAiCompatService {
     /**
      * StreamChunk → OpenAI delta chunk
      *
-     * <p>FINAL/AGENT_RESULT → {@code delta.content}；REASONING 系列 → {@code delta.reasoning_content}；
-     * ERROR → 错误文本放入 content；其余类型（ACTING/RAG_SOURCES 等）跳过返回 null。
+     * <p>FINAL/AGENT_RESULT → {@code delta.content}；REASONING 系列与行动过程（ACTING/POST_ACTING）→
+     * {@code delta.reasoning_content}（DeepSeek R1 扩展，过程信息不污染正文）；ERROR → 错误文本放入 content。
+     * 其余过程事件（TOOL_RESULT / RAG_SOURCES / 审批卡片等 OpenAI 线格式无法表达）显式记 debug 日志后跳过，
+     * 不再静默丢弃。
      */
     private ChatCompletionChunk toDeltaChunk(StreamChunk chunk, String completionId, long created,
                                              String model, AtomicBoolean firstChunk) {
@@ -215,12 +217,16 @@ public class OpenAiCompatServiceImpl implements OpenAiCompatService {
 
         if (StreamEventType.FINAL.equals(type) || StreamEventType.AGENT_RESULT.equals(type)) {
             delta.setContent(chunk.content());
-        } else if (StreamEventType.REASONING_CHUNK.equals(type) || StreamEventType.REASONING.equals(type)) {
+        } else if (StreamEventType.REASONING_CHUNK.equals(type) || StreamEventType.REASONING.equals(type)
+                || StreamEventType.POST_REASONING.equals(type)) {
+            delta.setReasoningContent(chunk.content());
+        } else if (StreamEventType.ACTING_CHUNK.equals(type) || StreamEventType.ACTING.equals(type)
+                || StreamEventType.POST_ACTING.equals(type)) {
             delta.setReasoningContent(chunk.content());
         } else if (StreamEventType.ERROR.equals(type)) {
             delta.setContent("[ERROR] " + chunk.content());
         } else {
-            // ACTING/RAG_SOURCES/POST_* 等过程事件不映射
+            log.debug("OpenAI 兼容流忽略无法映射的事件: type={}", type);
             return null;
         }
 

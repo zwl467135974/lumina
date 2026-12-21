@@ -1,0 +1,251 @@
+package io.lumina.agent.event;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * AG-UI 1.0 事件编码器
+ *
+ * <p>有状态：一次 run 使用一个实例（非线程安全，流内顺序调用）。把 {@link AgentEvent} 编码为
+ * AG-UI 协议的 JSON 字符串（每行对应一个 SSE {@code data:} 载荷），并维护消息边界状态：
+ * 首个 {@code TEXT_MESSAGE_CONTENT} 自动补 {@code TEXT_MESSAGE_START}（角色 assistant），
+ * 首个 {@code REASONING_MESSAGE_CONTENT} 自动补 {@code REASONING_START} +
+ * {@code REASONING_MESSAGE_START}（角色 reasoning）；run 结束时闭合未结束的文本/推理消息再发
+ * {@code RUN_FINISHED}。因此最小合法序列为：
+ * {@code RUN_STARTED → TEXT_MESSAGE_START → TEXT_MESSAGE_CONTENT* → TEXT_MESSAGE_END → RUN_FINISHED}。
+ *
+ * <p>同一条流里重复出现的源消息 ID（如续跑段的最终结果）会映射为新的唯一 messageId，
+ * 保证 AG-UI 客户端按 messageId 聚合消息时不串消息。
+ *
+ * @author Lumina Team
+ * @since 3.15.0
+ */
+public final class AgUiEventEncoder {
+
+    private final ObjectMapper objectMapper;
+
+    /** 当前打开的文本消息：源 messageId → 输出的唯一 messageId */
+    private final Map<String, String> openTextMessages = new LinkedHashMap<>();
+
+    /** 当前打开的推理消息：源 messageId → 输出的唯一 messageId */
+    private final Map<String, String> openReasoningMessages = new LinkedHashMap<>();
+
+    private int messageSeq = 0;
+
+    public AgUiEventEncoder(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper.copy()
+                .setSerializationInclusion(JsonInclude.Include.NON_NULL);
+    }
+
+    /**
+     * run 开始事件
+     */
+    public List<String> start(String threadId, String runId) {
+        return List.of(encode(new AgentEvent.RunStarted(threadId, runId)));
+    }
+
+    /**
+     * run 正常结束：先闭合所有未结束的推理/文本消息，再发 RUN_FINISHED
+     */
+    public List<String> finish(String threadId, String runId) {
+        List<String> out = new ArrayList<>();
+        closeAllReasoning(out);
+        closeAllTextMessages(out);
+        out.add(encode(new AgentEvent.RunFinished(threadId, runId)));
+        return out;
+    }
+
+    /**
+     * run 异常结束：闭合未结束的消息后发 RUN_ERROR（不再发 RUN_FINISHED）
+     */
+    public List<String> error(String message, String code) {
+        List<String> out = new ArrayList<>();
+        closeAllReasoning(out);
+        closeAllTextMessages(out);
+        out.add(encode(new AgentEvent.RunError(message, code)));
+        return out;
+    }
+
+    /**
+     * 编码一个事件为 0..n 个 AG-UI JSON 载荷
+     */
+    public List<String> encodeAll(AgentEvent event) {
+        if (event == null) {
+            return List.of();
+        }
+        if (event instanceof AgentEvent.TextMessageStart start) {
+            return openTextMessage(start.messageId(), start.role());
+        }
+        if (event instanceof AgentEvent.TextMessageContent content) {
+            return textContent(content.messageId(), content.delta());
+        }
+        if (event instanceof AgentEvent.TextMessageEnd end) {
+            return endTextMessage(end.messageId());
+        }
+        if (event instanceof AgentEvent.ReasoningStart start) {
+            return openReasoningMessage(start.messageId());
+        }
+        if (event instanceof AgentEvent.ReasoningMessageStart start) {
+            return openReasoningMessage(start.messageId());
+        }
+        if (event instanceof AgentEvent.ReasoningMessageContent content) {
+            return reasoningContent(content.messageId(), content.delta());
+        }
+        if (event instanceof AgentEvent.ReasoningMessageEnd end) {
+            return endReasoningMessage(end.messageId());
+        }
+        if (event instanceof AgentEvent.ReasoningEnd end) {
+            return endReasoningMessage(end.messageId());
+        }
+        return List.of(encode(event));
+    }
+
+    private List<String> textContent(String sourceId, String delta) {
+        if (delta == null || delta.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(2);
+        String emittedId = openTextMessages.get(sourceId);
+        if (emittedId == null) {
+            // 顺序消息：新消息开始前闭合未结束的推理与其它文本消息
+            closeAllReasoning(out);
+            closeOtherTextMessages(out, sourceId);
+            emittedId = nextMessageId("msg");
+            openTextMessages.put(sourceId, emittedId);
+            out.add(encode(new AgentEvent.TextMessageStart(emittedId, "assistant")));
+        }
+        out.add(encode(new AgentEvent.TextMessageContent(emittedId, delta)));
+        return out;
+    }
+
+    private List<String> openTextMessage(String sourceId, String role) {
+        List<String> out = new ArrayList<>(2);
+        if (!openTextMessages.containsKey(sourceId)) {
+            closeAllReasoning(out);
+            closeOtherTextMessages(out, sourceId);
+            String emittedId = nextMessageId("msg");
+            openTextMessages.put(sourceId, emittedId);
+            out.add(encode(new AgentEvent.TextMessageStart(emittedId, role != null ? role : "assistant")));
+        }
+        return out;
+    }
+
+    private List<String> endTextMessage(String sourceId) {
+        String emittedId = openTextMessages.remove(sourceId);
+        if (emittedId == null) {
+            return List.of();
+        }
+        return List.of(encode(new AgentEvent.TextMessageEnd(emittedId)));
+    }
+
+    private List<String> reasoningContent(String sourceId, String delta) {
+        if (delta == null || delta.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(3);
+        String emittedId = openReasoningMessages.get(sourceId);
+        if (emittedId == null) {
+            closeAllTextMessages(out);
+            closeOtherReasoningMessages(out, sourceId);
+            emittedId = nextMessageId("rsn");
+            openReasoningMessages.put(sourceId, emittedId);
+            out.add(encode(new AgentEvent.ReasoningStart(emittedId)));
+            out.add(encode(new AgentEvent.ReasoningMessageStart(emittedId, "reasoning")));
+        }
+        out.add(encode(new AgentEvent.ReasoningMessageContent(emittedId, delta)));
+        return out;
+    }
+
+    private List<String> openReasoningMessage(String sourceId) {
+        List<String> out = new ArrayList<>(2);
+        if (!openReasoningMessages.containsKey(sourceId)) {
+            closeAllTextMessages(out);
+            closeOtherReasoningMessages(out, sourceId);
+            String emittedId = nextMessageId("rsn");
+            openReasoningMessages.put(sourceId, emittedId);
+            out.add(encode(new AgentEvent.ReasoningStart(emittedId)));
+            out.add(encode(new AgentEvent.ReasoningMessageStart(emittedId, "reasoning")));
+        }
+        return out;
+    }
+
+    private List<String> endReasoningMessage(String sourceId) {
+        String emittedId = openReasoningMessages.remove(sourceId);
+        if (emittedId == null) {
+            return List.of();
+        }
+        return List.of(
+                encode(new AgentEvent.ReasoningMessageEnd(emittedId)),
+                encode(new AgentEvent.ReasoningEnd(emittedId)));
+    }
+
+    private void closeOtherTextMessages(List<String> out, String keepSourceId) {
+        List<String> others = new ArrayList<>();
+        for (String sourceId : openTextMessages.keySet()) {
+            if (!sourceId.equals(keepSourceId)) {
+                others.add(sourceId);
+            }
+        }
+        for (String sourceId : others) {
+            String emittedId = openTextMessages.remove(sourceId);
+            if (emittedId != null) {
+                out.add(encode(new AgentEvent.TextMessageEnd(emittedId)));
+            }
+        }
+    }
+
+    private void closeOtherReasoningMessages(List<String> out, String keepSourceId) {
+        List<String> others = new ArrayList<>();
+        for (String sourceId : openReasoningMessages.keySet()) {
+            if (!sourceId.equals(keepSourceId)) {
+                others.add(sourceId);
+            }
+        }
+        for (String sourceId : others) {
+            String emittedId = openReasoningMessages.remove(sourceId);
+            if (emittedId != null) {
+                out.add(encode(new AgentEvent.ReasoningMessageEnd(emittedId)));
+                out.add(encode(new AgentEvent.ReasoningEnd(emittedId)));
+            }
+        }
+    }
+
+    private void closeAllTextMessages(List<String> out) {
+        for (String emittedId : openTextMessages.values()) {
+            out.add(encode(new AgentEvent.TextMessageEnd(emittedId)));
+        }
+        openTextMessages.clear();
+    }
+
+    private void closeAllReasoning(List<String> out) {
+        for (String emittedId : openReasoningMessages.values()) {
+            out.add(encode(new AgentEvent.ReasoningMessageEnd(emittedId)));
+            out.add(encode(new AgentEvent.ReasoningEnd(emittedId)));
+        }
+        openReasoningMessages.clear();
+    }
+
+    private String nextMessageId(String prefix) {
+        messageSeq++;
+        return prefix + "-" + messageSeq;
+    }
+
+    /**
+     * 单个 AgentEvent → AG-UI JSON（附加 type 字段）
+     */
+    private String encode(AgentEvent event) {
+        ObjectNode node = objectMapper.valueToTree(event);
+        node.put("type", event.type());
+        try {
+            return objectMapper.writeValueAsString(node);
+        } catch (Exception e) {
+            throw new IllegalStateException("AG-UI 事件编码失败: " + event.type(), e);
+        }
+    }
+}

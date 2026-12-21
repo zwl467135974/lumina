@@ -699,8 +699,21 @@ const handleChunk = (chunk: StreamChunk) => {
       }
       break
     }
-    default:
+    case 'FINAL':
+    case 'AGENT_RESULT':
       finalText.value += content
+      break
+    case 'SUMMARY':
+    case 'HINT':
+      // 过程信息（上下文摘要/提示）归入思考区，不污染最终回答
+      reasoningText.value += content
+      break
+    case 'TOOL_RESULT':
+    case 'ALL':
+      // 工具结果等过程事件不进正文（调试面板仍可见）
+      break
+    default:
+      // 未知/自定义事件（可能携带 JSON 载荷）一律不落正文，避免事件载荷混进回答
       break
   }
   scrollToBottom()

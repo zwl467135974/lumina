@@ -27,6 +27,9 @@ public final class StreamEventType {
     public static final String FINAL = "FINAL";
     public static final String AGENT_RESULT = "AGENT_RESULT";
 
+    /** 工具执行结果（过程事件，不进正文；content 为工具输出文本） */
+    public static final String TOOL_RESULT = "TOOL_RESULT";
+
     /** RAG 检索来源（含文档名、相似度分数、文本片段） */
     public static final String RAG_SOURCES = "RAG_SOURCES";
 
