@@ -6,6 +6,64 @@
 
 ## [Unreleased]
 
+### 安全：身份快照 v2（会话撤销即时生效，Redis 不可读时 fail-closed）
+
+- **每个请求确认会话仍然有效**：签名与有效期通过之后，网关（微服务）与单体过滤器读取同一份 Redis 数据、使用同一段判定规则（`lumina-common` 的 `IdentityRevocationPolicy`），一次 `MGET` 取齐黑名单、身份快照、租户状态。下发给业务服务的角色、权限以身份快照为准，不再使用签发时写进 JWT 的副本
+- **身份快照**（`user:identity:{userId}`，JSON：角色、权限、启用状态、会话下限 `minIat`；TTL = JWT 有效期 + 24 小时）：登录写入并保留已有 `minIat`；角色 / 权限 / 账号变更**提交后**只刷新受影响用户的快照（按角色、按权限反查用户，三条 SQL 批量取数）；刷新失败退而清除快照（要求重新登录），不留下过期权限
+- **即时生效**（取代此前的"权限缓存最长 30 分钟"）：停用账号（401 `errCode=1006`）、删除用户、重置密码、自助修改密码、强制下线（401 `errCode=1005`）——撤销在事务内完成，撤销失败则操作一并失败；角色 / 权限调整提交后下一个请求即生效；强制下线此前只移除在线列表、Token 仍然有效，现已真正撤销会话
+- **租户状态**（`tenant:state:{tenantId}`）：停用或到期后该租户全部用户的会话与 API Token 立即被拒（403，`errCode` 13003 / 13005），重新启用或续期后恢复；启动时全量同步一次（`TenantStateInitializer`），登录时续期
+- **API Token**：校验路径每次补一次账号启用 / 租户可用判断；账号停用、删除时同时清掉该用户全部 Token 的校验缓存（5 分钟缓存窗口内也即时失效）
+- **Redis 不可读时 fail-closed**：新增 `lumina.security.revocation.fail-mode`（默认 `closed`，环境变量 `LUMINA_REVOCATION_FAIL_MODE`）。`closed` 时无法确认撤销状态即拒绝并返回 503（`errCode=503`）；`open` 才退回只信 JWT claims 的旧行为。网关与业务服务各读一份同名配置
+- **前端**：HTTP 502 / 503 / 504 只提示"服务暂不可用"且不清 Token、不跳登录页（此前只认 401，503 会落入通用错误）；401 / 403 / 409 优先展示服务端 `msg`（"账号已被停用""租户已禁用""请求正在处理中"）；修改密码成功后清本地会话并回登录页（服务端已撤销当前会话）
+- **清理**：删除从未被使用的旧权限缓存（`user:permissions:` / `role:permissions:` / `user:permissions` 系列方法与 `user:perms:` 快照），`RedisCacheManager` 新增身份快照、租户状态、批量 `multiGet` 与字符串编码的黑名单；黑名单写入改为字符串编解码以便与快照一次取齐
+- **升级提示**：旧 Token 没有身份快照，升级后首次请求返回 401（`errCode=1005`）要求重新登录一次；Redis 数据丢失后同理（fail-closed，不降级信任 JWT claims）
+- 新增用例：common 26（撤销判定 18、快照编解码 8），framework 5（fail-mode 绑定 3、提交后执行 2），base 60（身份服务 30、租户状态 8、在线用户 6、认证 4、用户 9、角色 1、权限 2），gateway 10（JWT 过滤器按快照下发身份、会话失效各码、503 fail-closed / fail-open、单次往返），standalone 12（过滤器首次有测试：身份注入、降级、401 / 403 / 503、身份头剥离、API Token 分支），前端 9（`resolveHttpError` 8、`clearSession` 与登出容错 1）
+
+### 安全：租户登录企业级（租户编码 / 子域名、启停与到期即时生效）
+
+- **登录按租户识别**：`LoginDTO` 新增 `tenantCode`（大小写不敏感；`PLATFORM` 为平台租户保留编码）。识别顺序：显式编码 → 访问域名（`lumina.tenant.login.base-domain`，`acme.app.example.com` → 租户 `ACME`，只认一级子域名）→ 兼容 `tenantId` → 平台租户（`allow-platform-login` 默认 true，系统管理员无需填写编码）→ 拒绝（`errCode=13007`）。`require-code=true` 时上述默认不再生效
+- **登录页配置接口**：`GET /api/v1/base/auth/login-config`（白名单，无需登录）返回租户字段呈现方式（`hidden` / `optional` / `required`）与按域名识别出的租户；前端登录页据此显示"租户编码"字段（记住上次填写，留空为平台账号），`hidden` 时提示"正在登录到 XX"
+- **登录与每次请求都校验租户状态**：租户停用 / 到期不能登录（13003 / 13005）；已登录会话由每次请求的租户状态判断即时拒绝（见上一节）
+- **启停独立成接口**：`PUT /api/v1/base/tenants/{id}/status`（`system:tenant:update`，写审计；前端租户页此前调用的就是这个接口，服务端一直没有实现）。平台租户、当前登录所在的租户不能停用（400）；重复设置幂等；提交后刷新租户状态缓存
+- **资料更新不再能顺手改状态或编码**：`updateTenant` 只更新名称、联系人、电话、邮箱、过期时间；`expireTime` 必须晚于当前时间（过去的时间等于立即停用，必须走启停接口）；`permanent: true` 清除过期时间（`updateById` 跳过 null 字段，显式 `set null` 写入——真进程冒烟发现并修复）；创建租户时编码统一转大写、校验字符集并拒绝平台保留编码；平台租户与当前登录租户不能删除
+- **统一租户编码规则**：字母、数字、下划线、连字符，2–50 位，存储大写，登录查找大小写不敏感（`UPPER(tenant_code)`）；前端租户表单补上过期时间字段与"永久"展示
+- 新增用例：base 26（租户登录服务 17：识别顺序各分支、域名解析各形态、登录页配置；租户服务 9：编码规范化与保留码、资料更新、过期时间设置 / 清除 / 校验、启停与保护、幂等），前端 7（登录页租户字段：hidden / optional / required、记住与清除、校验、配置读取失败兜底）
+- **真实进程验证（单体模式）**：73 项 HTTP 断言全过——登录页配置、按编码登录 / 未知编码 / 无编码、角色增删即时生效（同一 Token 403 ↔ 200）、强制下线、停用账号、自助改密与管理员重置密码、API Token 与租户停用、租户到期（403 13005）与续期恢复、平台租户与当前租户保护、过期时间落库与清除、登出
+
+### 可靠性：执行请求幂等（不再自动重试 POST 流 + 服务端 Idempotency-Key 护栏）
+
+- **问题**：前端 `fetchEventSource` 对 POST 流在错误时按退避自动重连最多 5 次，每次都重新执行 Agent（重复扣费、重复写会话、重复触发工具）；服务端没有任何幂等保护
+- **前端**：`streamExecuteAgent` / `streamExecuteMultimodalAgent` 改为不做任何自动重试——连接被拒或中途断开只回调一次 `onError` 并停止（`onerror` 必须 throw 才能让库停止重连）；HTTP 错误解析服务端 `R.msg`（401 / 403 / 409 / 503 的具体原因直接展示）；主动中断不报错也不触发 `onClose`。对话页失败处提供显式"重试"按钮：重试是一次新的发送动作，带新的幂等键，不重复插入用户消息，重试进行中不可再点。任务进度流（只读 GET）保留自动重连，但 4xx 立即停止、最多 5 次
+- **服务端**（`IdempotencyGuard`）：控制台六个执行入口（同步、多模态、流式、多模态流式、对话、异步提交）读取 `Idempotency-Key` 请求头，按 `幂等键 + 操作域 + 租户 + 用户` 用 Redis SET NX 占用 30 分钟窗口；重复到达返回 409（`errCode=1007`），不会触达 Agent，对话端点不会多建会话。不传该头的调用方不受影响；空任务校验先于占键；Redis 故障时异常上抛（不放行）
+- 新增用例：business-agent 16（护栏 7、控制器六个入口的先后顺序与重复拒绝 9），前端 17（流函数 12：幂等头、不重试、错误体解析、中断、关闭、多模态 JSON、进度流；对话页重试 3；请求键格式 2），framework 6（SSE 异常解析器）
+- **SSE 端点上的业务错误**（`EventStreamExceptionResolver`，真进程冒烟发现）：`GlobalExceptionHandler` 按"HTTP 200 + R JSON"返回，但 `produces = text/event-stream` 的端点客户端只发 `Accept: text/event-stream`，JSON 响应过不了内容协商，业务异常（含 409 重复提交、404 Agent 不存在、403 无权限）变成没有可读消息的 HTTP 500。现对只接受事件流的请求直接按错误码对应的 HTTP 状态写出 `R` JSON，前端 SSE 客户端在 `onopen` 阶段拿到状态码与 `msg`；接受 JSON 的普通接口不受影响
+- **真实进程验证**：单体模式启动后对同一 `Idempotency-Key` 连续发送 `POST /api/v1/agents/{id}/execute/stream`——第一次 HTTP 404（Agent 不存在，说明已越过护栏进入业务），同键第二次 HTTP 409 / `errCode=1007`「请求正在处理中，请勿重复提交」，换新键后重新进入业务；`POST /api/v1/agents/{id}/chat` 同键第二次返回 `code=409` / `errCode=1007`
+
+### 工具审批：审批职责分离（配置审批人后发起人不能自批）
+
+- **单一条规则**（`ToolApprovalService.canDecide`）：持有 `agent:tool-approval` 的用户始终可以决定；配置了 `lumina.agent.tool.security.approver-user-ids` 时，只有名单里的审批人可以决定——**发起人即使是租户管理员也不能批自己的调用**（"发起人自审"在企业里通常不被接受）；未配置审批人名单时保持发起人本人或持权限者可决定
+- **两端一致**：决定端点（`PUT /api/v1/agents/tools/approvals/{approvalId}`）的授权与通知 / 确认卡上的 `canDecide` 字段用同一个规则计算，按钮显隐与服务端校验不会对不上；越权返回 403
+- 新增用例：business-agent 5（决定端点 4：配置审批人后发起人不能自批、名单内审批人无需权限即可决定、发起人同时在名单内可决定、持权限者不在名单内也可决定；确认卡 `canDecide` 1）
+
+### 可靠性：RocketMQ 消费者启动韧性 + 异步任务投递回退
+
+- **问题**：starter 2.3.0 在 `postProcessAfterInitialization` 里同步创建并启动消费容器，启动时 broker / name-server 不可用直接让整个应用启动失败；启动成功后 broker 中途宕机则消费者可能"活着但不消费"，没有任何信号；异步任务投递 MQ 的异常未捕获，任务停在 `QUEUED`
+- **替代后处理器**（`ResilientRocketMQMessageListenerBeanPostProcessor`，继承 starter 的实现）：以 starter 的 bean 名注册（`RocketMQListenerConfiguration` 检测到同名 bean 定义后不再注册它自己的后处理器）；消费者启动失败时记录错误、应用照常启动，监听器进入后台重试（10 秒起步、每次 +10 秒、60 秒封顶；上下文刷新完成前不并发修改 bean 定义）。仅在配置了 `rocketmq.name-server` 且未排除 `RocketMQAutoConfiguration` 时启用（单体模式与测试配置不介入）
+- **可观测**：健康检查 `rocketmqConsumers`（全部运行 `UP`，有重试中为自定义状态 `DEGRADED` 并列出消费者组、尝试次数、最后错误；不是 `DOWN`，`/actuator/health` 聚合仍为 `UP`，避免探针在 broker 故障时把全部实例重启或摘流）；指标 `lumina_rocketmq_consumer_retrying`
+- **异步任务回退**：`AgentTaskServiceImpl.dispatchTask` 投递失败时记录错误并回退本地线程池执行
+- 新增用例：framework 16（启动状态 4、健康指示器 4 含聚合验证、配置条件 3、后处理器 5），business-agent 2（MQ 投递成功走 MQ、失败回退本地）
+
+### 修复
+
+- **单体 fat jar 启动失败**（`lumina-agent-core/pom.xml`）：`dashscope-sdk-java` 传递依赖带入 `slf4j-simple`，与 Spring Boot 的 Logback 两个 SLF4J 实现并存，`java -jar` 启动报 `LoggerFactory is not a Logback LoggerContext`。排除该依赖，日志实现由应用决定
+- **在线用户列表不清理失效记录**（`OnlineUserServiceImpl`）：在线记录没有过期机制，被删除、被强制下线（未走登出）的用户永远显示在线。读取时把登录时间早于一个 Token 有效期的记录视为已下线并清除；删除用户时移除在线记录
+- **租户"改为永久有效"未落库**（`TenantServiceImpl`）：MyBatis-Plus `updateById` 默认跳过 null 字段，清除过期时间必须显式 `set null`（真进程冒烟发现）
+- **停用保护**：不能停用当前登录的账号与系统管理员；创建租户时编码统一大写
+
+### 已知问题（未在本版本修改）
+
+- `JacksonConfig` 为 `ObjectMapper` 注册的自定义 `JavaTimeModule`（`yyyy-MM-dd HH:mm:ss`）与 builder 自动注册的同名模块冲突被 Jackson 忽略，接口日期时间实际以 ISO-8601 收发。修正属于全局格式变更，需单独评估；新增字段按约定使用 `@JsonFormat`
+
 ### 工具审批可用化（路线图 B1 批次 1：后端通路）
 
 - **只读性在工具源头声明**（`@AgentTool.readOnly`，`EnhancedToolManager` 扫描时写入 `ToolDefinition.readOnlyHint`）：修复 v3.13 的前置缺陷——默认只读名单 `readonly-tools` 写的是分类名（`util.search` / `util.time` / `util.math`），分类器比对的却是工具名，出厂配置下没有任何内置工具可判定为只读。现标注 10 个无副作用的内置工具：`util.loadSkill`、`util.getArtifact`、`util.getCurrentTime`、`util.webSearch`、`util.calculate`、`a2a.getAgentCard`、`base.getUser`、`base.getCurrentUserContext`、`base.hasPermission`、`base.listTools`；`util.httpRequest`、`a2a.callAgent`、`code.execute` 不标
@@ -17,7 +75,7 @@
 - **审批超时默认值**：`approval-timeout-seconds` 由 30 调为 120 秒（人工确认需要看清确认卡）
 - **参数预览脱敏**（`ToolParamsPreview`）：审批记录保存脱敏后的参数预览——键名包含 authorization / api-key / password / secret，或以 token 结尾的值一律掩码，截断到 500 字符；参数不是合法 JSON 时不回显原文
 - **可观测**：新增指标 `tool.approval.total`（标签：工具名、结果 approved / rejected / timeout / unavailable）与 `tool.approval.wait.duration`（审批等待时长）；每次审批结束输出结构化日志（approvalId、工具、会话、发起人、结果、等待毫秒数）。指标故障不影响审批结果
-- **默认策略未变**：`enabled` 仍为 false、`approval-tools` 仍为空，出厂状态下管线仍不执行。确认卡、通知里的操作按钮、默认策略分别在批次 2–4 交付；设计方案见 `docs/zh/design/B1-工具审批可用化设计方案.md`
+- **默认策略**：批次 1 交付时 `enabled` 仍为 false、`approval-tools` 仍为空，出厂状态下管线不执行；同一版本内的批次 4 把默认策略改为"非只读操作需要确认"，见下方批次 4。设计方案见 `docs/zh/design/B1-工具审批可用化设计方案.md`
 - 新增 50 个用例：agent-core 12 个（出厂配置只读判定回归、真实扫描路径、参数预览脱敏、两段执行的超时与取消语义），business-agent 38 个（决定端点授权矩阵、登记与等待、跨实例决定、超时与中断、Redis 不可用、审批指标、V60 迁移）；另有 3 个已有用例改用真实工具名
 
 ### 工具审批可用化（路线图 B1 批次 2：通知里的批准 / 拒绝）
@@ -27,8 +85,82 @@
 - **通知里可以直接批准或拒绝**：通知弹层（`AppHeader.vue`）和通知中心页对 `refType = TOOL_APPROVAL` 的条目渲染"批准 / 拒绝"按钮（新组件 `ToolApprovalActions`），处理过的显示结果标签；处理完毕后通知静默标记已读。返回 false（已被处理或已超时）时给出提示；越权由全局拦截器提示，按钮保留可重试
 - **审批端点迁到 `/api/v1/agents/tools/approvals/{approvalId}`**：v3.11 的原路径 `/agents/tools/approvals` 不在 `/api` 前缀下——不在网关路由（`/api/v1/agents/**`）和前端开发代理（`/api`）的范围内，也不经过初始化登录上下文的拦截器，服务层拿不到租户与用户，从未通过界面或网关调用成功过。旧路径不保留
 - **行为变化**：通知弹层的正文支持换行（`white-space: pre-line`），多行通知不再挤成一行
-- **尚未做的验证**：设计里批次 2 的验收标准是全栈跑通"触发审批 → 通知弹层点批准 → 工具执行"。这需要模型真实调用工具，当前环境没有可用的模型密钥，没有做；全栈验证留到批次 3 与确认卡一并做
+- **尚未做的验证**：设计里批次 2 的验收标准是全栈跑通"触发审批 → 通知弹层点批准 → 工具执行"。这需要模型真实调用工具，当前环境没有可用的模型密钥，没有做；已有用例覆盖的是 HTTP 接线与全链路集成（审批端口 → 通知落库 → 决定 → 等待方放行）
 - 新增 18 个用例：后端 8 个（通知文案与接收人 3 个、HTTP 接线 3 个——路径、登录上下文、参数，全链路 2 个——审批端口 → 通知落库 → 决定 → 等待方放行），前端 10 个（操作按钮 7 个、通知中心页 3 个）
+
+### 工具审批可用化（路线图 B1 批次 3：对话内的确认卡）
+
+- **确认卡**：Agent 需要人工确认时，对话流里推送 `TOOL_APPROVAL_REQUIRED`，聊天页在回复位置渲染确认卡（`ToolApprovalCard.vue`）：工具名、原因、可展开的参数摘要（已脱敏）、剩余秒数、批准 / 拒绝按钮。没有决定权限的人只看到"等待审批人处理"。批准或拒绝后卡片转为结果态并留在本次对话里，切换会话时清空
+- **结果事件**：`TOOL_APPROVAL_RESULT` 携带结论（批准 / 拒绝 / 超时 / 未能送达审批）与等待时长。只有在确认卡确实送达（该会话有流在订阅）时才推送
+- **接入方式**：新增 `ConversationStreamBridge`，按会话持有流的通道，流式入口把引擎的流与它合并；同一会话再次发送时新流接管旧通道。OpenAI 兼容接口对这两个事件不做映射，行为不变
+- **会话模式开关**：聊天输入区新增规划 / 执行 / 自动三段选择，默认"执行"，随请求带上 `sessionMode`。"自动"只对持有 `agent:tool-approval` 的用户显示，切换前弹确认；刷新页面回到默认，不沿用上一次的选择
+- **边界**：决定提交时审批已被别处处理或已超时，卡片显示"已在别处处理，等待执行结果"，不猜结论，以流里的结果事件为准；审批事件载荷不是合法 JSON 时不建卡，也不会拼进回答
+- **修复**：同一会话的新流接管旧流后，旧流关闭时不再连带关闭新流的通道（写测试时发现）
+- **尚未做的验证**：设计里的验收标准是全链路——模型真实调用工具 → 聊天页出现确认卡 → 批准后工具执行、回复继续，并截图核验。这需要可用的模型密钥，当前环境没有；已有用例覆盖的是通道接管、事件发布时机与前端的事件处理
+- 新增 50 个用例：后端 10 个（通道桥接 7、审批端口的事件发布 3），前端 40 个（事件解析 12、确认卡 15、对话组件 13）
+
+### 工具审批可用化（路线图 B1 批次 4：默认策略）
+
+- **行为变化：非只读操作默认需要确认**。出厂配置下，控制台里 Agent 调用"会修改数据或对外发起请求"的工具（`util.httpRequest`、`a2a.callAgent`、未标注只读的 MCP 工具、写文件的代码执行）时会停下来等用户确认，120 秒内未确认按拒绝处理；可证明只读的工具直接执行。此前出厂状态下安全管线整个不执行（`enabled=false`），任何工具都直接运行
+- **生效范围**：控制台的同步、多模态、流式、多模态流式、对话五个端点——请求不带 `sessionMode` 时按"执行"处理。OpenAI 兼容接口、A2A、异步任务、工作流没有人在环，不带会话模式，行为与此前一致（只有 `approval-tools` 名单生效）。管理员如需这些入口也确认，打开 `external-ask-non-readonly`，确认经通知完成
+- **三种会话模式的服务端语义**：规划——非只读调用直接拒绝；执行（默认）——非只读调用转确认；自动——全部直接执行。自动模式只对持有 `agent:tool-approval` 的用户生效，其他用户请求时服务端降级为"执行"并记录告警，不依赖前端隐藏选项
+- **实现**：新增拦截器 `NonReadOnlyApprovalInterceptor`（排在会话模式拦截器之后，只产出"转确认"，不产出拒绝）。默认值变更：`lumina.agent.tool.security.enabled`、`readonly-auto-approve` 由 false 改为 true；新增 `ask-non-readonly`（默认 true）、`external-ask-non-readonly`（默认 false）。两份出厂配置模板（单体 `application.yml`、Nacos 的 `lumina-agent-service.yaml`）补了这一段
+- **回退**：只想关掉默认确认、保留名单策略，设 `ask-non-readonly: false`；设 `enabled: false` 则整个管线不执行，会话模式也随之失效。配置项说明见 `docs/zh/deployment/配置说明.md` 的"工具安全与审批配置"
+- **顺带修复**：同步多模态端点 `POST /api/v1/agents/{id}/execute/multimodal` 此前一直丢弃请求体里的 `sessionMode`，现与其他端点一致
+- **已知限制**（设计方案第八节）：等待确认的请求占用一个线程；浏览器类 MCP 工具没有只读标注，执行模式下每次都会弹确认，可切到"自动"，或由管理员把它们加入 `readonly-tools`
+- **真实进程验证（单体模式）**：启动 standalone 后用租户 1 的两个临时用户走 HTTP——普通用户不传 `sessionMode` 时服务端日志为 `mode=BUILD`，传 YOLO 时降级为 BUILD 并告警；租户管理员（经 V60 回填持有 `agent:tool-approval`）传 YOLO 时为 `mode=YOLO`，传 PLAN 时为 `mode=PLAN`；流式端点不传模式时同样为 BUILD；普通用户创建 Agent 返回 403，租户管理员成功。模型调用之前的整条链路走通
+- **尚未做的验证**：出厂配置下的全链路验收（执行模式弹确认卡、自动模式不弹、规划只放行只读、OpenAI 兼容行为不变）需要模型真实调用工具，当前环境没有可用的模型密钥。已做的替代验证：三个内置拦截器加默认分类器真实组装成整条管线的 13 个用例；真实 Spring 上下文里的装配 6 个用例（默认值绑定、拦截器收集与顺序、审批端口）；两份配置模板按 Spring Boot 绑定规则与代码字段对账 3 个用例
+- 新增 51 个用例：agent-core 26（拦截器五条规则与边界 13、默认策略整条管线 13），business-agent 25（控制台端点默认模式 10、服务层归一化与自动模式降级 6、上下文装配 6、配置模板 3）
+
+### 安全修复：权限注解此前只在 base 模块生效
+
+- **权限校验覆盖全部模块**（`WebMvcConfig`）：`PermissionCheckInterceptor` 此前只拦 `/api/v1/base/**`，agent 模块 22 个 Controller 上声明的 `@RequirePermission`（137 个端点）从未被执行——任何已登录的租户用户都能调用模型供应商管理、MCP 服务注册 / 注销、技能 URL 导入、模型定价等接口。v3.6 的"Controller 权限注解"只补了注解，拦截范围没有跟着改，当时的两个测试也只断言"注解存在"。现拦截 `/api/**`。新增开关 `lumina.security.permission-check.scope`：`all`（默认）/ `base-only`（回到 v3.15 之前的行为，升级后如需临时回退可用），写错值启动即失败
+- **行为变化**：注解声明的权限开始真正生效。种子租户的普通用户（`TENANT_USER`，只有查看与执行权限）不再能进入技能管理、分享中心、预算管理、知识库管理、知识沉淀、A/B 测试、定时触发器、工具监控、MCP 管理、模型管理、推理追踪；能进入的页面里，页面内的写操作仍按类级别的页面权限放行（按钮级权限见下方"尚未做"）。超级管理员不受影响。升级前请确认各租户的角色授权符合预期，不合适时用 `base-only` 回退
+- **注解修正**（不改的话，校验一生效就挡住正常使用）：① `GET /api/v1/tools`（Agent 表单的工具列表）由 `monitor` 改为 `agent:list`——它是配置参考数据，不是监控数据，否则租户管理员打不开 Agent 表单的工具选择；② Agent 的 13 个执行类端点、会话、语音、工具用量另接受 `agent:execute`——这是 API Token 的默认 scope，此前按 `agent:list` 声明，Token 调不通执行接口；管理类端点不因执行权限放开；③ `GET /api/v1/base/menus` 去掉 `system:menu:list`、`GET /api/v1/audit-logs` 改用 `system:audit`——`system:menu:list` 与 `system:audit:list` 在权限表里并不存在，前者让所有租户角色取菜单时拿到 403，侧边栏只剩仪表盘
+- **权限回填**（迁移 V61）：① 给存量 `TENANT_ADMIN` 补 `agent:trigger` / `ab-test` / `ab-test:view`——V34、V41 只授给了 SUPER_ADMIN，但 A/B 实验与定时触发器两张表都带 `tenant_id`、页面也在租户端；② 给"一个权限都没有"的 `TENANT_USER` 补 V17 的 14 个基础权限——通过接口创建的租户，其普通用户角色原本没有任何权限，校验生效后会连 Agent 列表都打不开；已手动配置过的角色不动。只增不改、可重复执行；回滚条件见迁移头部说明书。回填的权限在用户的权限缓存（最长 30 分钟）到期或重新登录后生效
+- **新建租户的默认角色**（`TenantServiceImpl.createDefaultRolesForTenant`）：`TENANT_USER` 此前不授任何权限，现授同一套基础权限（常量 `TENANT_USER_BASIC_PERMISSIONS`，与 V17 / V61 保持一致）；`TENANT_ADMIN` 仍授全部权限
+- **前端按权限显隐**：19 个页面路由补上 `meta.permissions`，与后端页面权限一致（此前只有 8 个路由有权限，没权限的用户能打开页面但每个请求都 403）；侧边栏随菜单接口恢复为按权限过滤。知识库页面的"知识库管理 / 知识沉淀"页签与审核按钮、任务页的"沉淀"按钮、Agent 列表的"创建 / 编辑 / 导出角色包"按钮按权限显隐
+- **同一版本内完成的后续**：① 页面内写操作的按钮级权限与 ③ base 模块 17 个缺失的权限码，见下方"权限模型对齐"；④ 微服务模式下 Agent 服务没有身份链，见下方"微服务模式"一节，已下沉到 framework 并真实运行验证。**仍然保留**：② 没有任何角色的用户会被所有带注解的接口拒绝（此前能访问），需由管理员分配角色
+- 新增 58 个用例：base 17 个（拦截范围与开关 7 个、base 模块之外端点的拒绝与放行 6 个、菜单端点对租户角色可用 3 个、新建租户的权限授予 1 个）；business-agent 15 个（扫描全部 Controller 的端点权限声明——替代原手工清单，清单漏了后来新增的 7 个 Controller；注解的权限码必须存在于权限表；真实应用上下文里的接线——租户用户对 8 个平台级端点被拒、API Token 只凭执行权限进不了管理端点、菜单端点人人可用；审批端点的拒绝；V61 迁移）；前端 26 个（路由权限与后端一致 22 个、知识库页签显隐 2 个、Agent 列表按钮显隐 2 个）
+### 安全：权限模型对齐（按钮级权限与缺失的权限码）
+
+- **写操作细化到按钮级**：此前写操作按类级别的页面权限放行——能看 Prompt 列表就能改、能删。现 Controller 的写端点改为方法级注解，要求对应的写权限（base 模块 38 个端点、agent 模块 74 个端点带方法级注解）。`ControllerPermissionTest` 重写为扫描全部端点：每个非豁免端点都声明权限，每个写端点声明的都是写级权限
+- **权限回填**（迁移 V62）：权限表补 29 个按钮权限，并授予已持有对应父菜单权限的角色。其中 17 个是注解在用、表里却没有的码（`system:dict*`、`system:online:*`、`system:permission:*`、`system:role:query`、`system:tenant:query`、`system:user:query`、`system:user:reset`）——这些端点此前实际只有超级管理员可用，角色管理里勾不到；12 个是业务写权限（`prompt:update` / `prompt:delete`、`workflow:update` / `workflow:publish` / `workflow:delete`、`knowledge-base:delete`、`evaluation:delete`、`budget:delete`、`ab-test:create` / `ab-test:run`、`monitor:mcp:manage`、`monitor:tools:clear`）。只增不改、可重复执行；回滚条件见迁移头部说明书。回填的权限在用户的权限缓存（最长 30 分钟）到期或重新登录后生效
+- **行为变化**：普通用户（`TENANT_USER`）不再能新建 / 修改 / 删除 Agent、Prompt、工作流、评估数据集等——V17 定义它只有查看与执行权限，此前是写权限码缺失才放开的。种子租户的 `TENANT_ADMIN` 拿到它已有菜单下的写权限，拿不到本来就没有的菜单（字典、在线用户、租户等）下的新码
+- **前端**：系统管理页此前用的是不带 `system:` 前缀的旧权限码（`user:view` 等），与后端和权限表都对不上，有权限的用户反而被挡在外面；现统一为后端在用的码。18 个页面的新建 / 编辑 / 删除 / 导入等按钮按权限显隐
+- **两段测试接成闭环**：前端用到的每个权限码都有后端注解在用（`permission-codes.test.ts`，通过常量引用的也算在内；由服务层规则在用的 `agent:tool-approval` 单独列出并确认存在于迁移脚本），后端注解声明的每个码都存在于权限表（`PermissionCodeExistenceTest`）——任一侧改了权限码，另一侧不一致时测试失败
+- 新增用例：后端 5 个（V62 迁移 4、权限码存在性 1），`ControllerPermissionTest` 重写为 6 个；前端 8 个（权限码对账 5、路由清单完整性 3）
+
+### 安全修复：微服务模式下 Agent 服务没有租户隔离与权限校验
+
+- **问题**：租户隔离与权限校验的拦截器、`@RequirePermission` / `@RequireRole` 注解、租户行级处理器都写在 base 模块里，而微服务模式下 Agent 服务的镜像不含 base（依赖是 test scope）。真实运行验证的结果：直接请求 Agent 服务端口，带租户 9411 的身份头能读到租户 0 的 Agent；不带任何身份请求 OpenAI 兼容接口返回 200
+- **下沉到 framework**（`IdentityWebAutoConfiguration`）：拦截器与注解移入 `lumina-framework`，由自动配置装配，base 与 agent 两个服务都生效，单体模式行为不变。base 里未使用的 `TenantLineInterceptor`（与 MyBatis-Plus 的 `TenantLineInnerInterceptor` 重名的死代码）一并删除
+- **OpenAI 兼容与 A2A 接口纳入身份链**：此前拦截器只拦 `/api/**`，`/v1/**` 完全不经过。现在未认证返回 401，没有 `agent:execute` 返回 403，错误按 OpenAI 的格式返回并带真实的 HTTP 状态码（此前业务异常在这些接口上是 HTTP 200）。API Token（默认 scope 即 `agent:execute`）照常可用
+- **没有身份时不再落到 403**：`PermissionCheckInterceptor` 在超级管理员放行之前先判断登录状态，未认证返回 401
+- **真实三进程验证**（网关 18080、base 18082、agent 18081）：登录与身份注入、伪造的身份头被剥离、只读角色创建被拒（`agent:create`、`model:list`、`system:user:list` 均 403）、API Token 调 `/v1/models` 返回 200、错误或缺失的 Token 返回 401、登出后立即 401；直连 agent 服务时按身份头过滤租户、跨租户 404
+- 新增用例：framework 30 个（拦截器注册与顺序 4、网关信任 4、HTTP 层的拒绝与放行 7、租户行级 8、自动配置与拦截器顺序 7，其中一部分从 base 迁来）；business-agent 14 个（Agent 服务自己的上下文里 `/v1/**` 的认证与权限 5、微服务模式装配 5、网关信任令牌 3、网关路由对账 1）
+
+### 修复：非系统租户的用户无法登录
+
+- **问题**（`AuthServiceImpl.issueLogin`）：登录发生在身份建立之前，线程上没有租户上下文，租户行过滤器按系统租户（0）过滤，非系统租户的用户因此查不到自己的角色，被拒以"用户没有有效的角色"。账号密码登录、OAuth2 登录、按用户 ID 登录三条路径共用这一段。这个问题在本次改动之前就存在（这一段登录逻辑与租户行过滤器此前未改动），是在真实进程里用租户 1 的租户管理员与普通用户做冒烟验证时发现并复现的，修复后同一进程里两个用户均登录成功
+- **修复**：装载角色与权限期间按用户所属租户过滤，结束后恢复原上下文
+- **仍然保留的缺口**：前端登录页不带 `tenantId`（默认系统租户 0），所以界面上目前只能登录系统租户的用户；非系统租户登录需要先决定租户的识别方式（租户编码输入框、二级域名等），属于产品决策。接口层面（请求体带 `tenantId`）已可用
+- 新增 2 个用例（装载期间按用户租户过滤且结束后不留下上下文、装载失败时同样恢复）
+
+### 安全修复：网关
+
+- **登出后 Token 仍可用、权限快照读不到**（`JwtAuthenticationGatewayFilterFactory`）：黑名单检查与权限快照读取在网关的事件循环线程上调用 `block()`，每个请求都抛"blocking not supported"并被吞掉，结果是黑名单永远"降级放行"、权限快照永远读不到，一直按 JWT 里的权限放行。现改为非阻塞链路；Redis 不可用时仍降级放行（签名与过期校验已经通过）
+- **合法 API Token 收到 HTTP 200 加错误体**（`ApiTokenAuthGlobalFilter`）：`switchIfEmpty` 的参数被立即求值，校验通过的请求也会先写一份 401 响应体再继续转发。现改为延迟求值
+- **网关路由缺失**：技能管理、Agent 模板、推理追踪、模型定价四类端点不在路由表里（不在 `/api/v1/agents/**` 之内），微服务模式下前端对应页面全部 404。已补 4 条路由，并新增 `GatewayRouteCoverageTest` 把路由表与三个业务模块的全部端点逐一对账
+- **部署修复**：`deploy/k8s/02-services.yaml` 里 base 与 agent 的端口写反；Helm 的 Secret 键名 `JWT_SECRET` 与应用读取的 `LUMINA_JWT_SECRET` 不一致，经 Helm 部署时 JWT 密钥配置从未生效
+- 新增用例 13 个（网关全部 37 个通过）：网关令牌过滤器 4、API Token 校验 4、`WebClient` 调用 2、JWT 过滤器的非阻塞链路 3
+
+### 网关信任令牌（微服务模式）
+
+- 身份头（`X-User-Id` 等）可以伪造，能直连服务端口的人可以自称任何用户、任何角色。`lumina.security.gateway.token`（环境变量 `LUMINA_GATEWAY_TOKEN`）：网关在认证通过时附带内部令牌（`X-Lumina-Gateway-Token`），服务端拒绝不带令牌的直连请求（401）
+- **默认强制**（同一版本内收紧）：`lumina.security.gateway.required` 默认 `true`，令牌未配置、留空或短于 32 个字符时网关与业务服务**拒绝启动**；`previous-tokens` 支持不停机轮转（只配旧令牌没有当前令牌同样拒绝启动）。部署模板自带令牌：docker-compose 缺 `.env` 即报错，Helm 首次安装自动生成 48 位随机令牌并沿用 Secret 已有值，k8s 清单需替换占位值
+- docker-compose 里 base 与 agent 的端口改为只绑定本机回环；k8s 与 Helm 模板补了对应环境变量
+- 新增用例：framework 9（属性绑定与校验 8、轮转期旧令牌 1），gateway 1（未配置令牌且未显式关闭时拒绝启动）
 
 ### 安全修复
 

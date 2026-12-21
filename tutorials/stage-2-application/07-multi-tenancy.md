@@ -78,17 +78,19 @@ public class BaseContext {
 
 JWT 过滤器解析 Token 后，把 tenant_id 注入 HTTP 头 → 租户拦截器从头读到 BaseContext。
 
+> v3.15 起这套机制（`TenantIsolationInterceptor`、`TenantLineHandlerImpl`、`MyBatisPlusConfig`）都在 **`lumina-framework`** 模块。以前它们只在 base 模块，而微服务模式下 Agent 服务的运行时依赖里没有 base——Agent 服务的 SQL 不带任何租户条件。下沉之后每个业务服务自动获得隔离。
+
 ### 2. TenantLineHandlerImpl——告诉拦截器当前租户是谁
 
 ```java
-// 文件：lumina-business-base/.../handler/TenantLineHandlerImpl.java
+// 文件：lumina-framework/.../mybatis/TenantLineHandlerImpl.java
 @Override
 public Expression getTenantId() {
     Long tenantId = BaseContext.getTenantId();   // ← 从 ThreadLocal 取
     if (tenantId == null) {
-        throw new IllegalStateException("无法获取当前租户 ID");
+        return new LongValue(0);    // 没有上下文（后台任务、异步线程）→ 按系统租户过滤，而不是放弃过滤
     }
-    return new LongValue(tenantId);    // 返回给 MyBatis-Plus，用于拼 SQL
+    return new LongValue(tenantId); // 返回给 MyBatis-Plus，用于拼 SQL
 }
 
 @Override
@@ -98,8 +100,11 @@ public String getTenantIdColumn() {
 
 @Override
 public boolean ignoreTable(String tableName) {
-    // 哪些表不需要加 tenant_id（系统表、全局表）
-    return ALWAYS_IGNORE.contains(tableName);
+    if (ALWAYS_IGNORE.stream().anyMatch(tableName::equalsIgnoreCase)) {
+        return true;       // 全局表（租户 / 权限 / 字典 / 审计）不加 tenant_id
+    }
+    // 其余表：启动时检测到有 tenant_id 列的才隔离，见下文
+    return !tablesWithTenantId.contains(tableName.toLowerCase());
 }
 ```
 
@@ -121,13 +126,19 @@ public boolean ignoreTable(String tableName) {
 // 文件：TenantLineHandlerImpl.java
 @PostConstruct
 public void detectTenantTables() {
-    // 查 information_schema，找出所有有 tenant_id 列的表
-    List<String> tables = jdbcTemplate.queryForList(
-        "SELECT table_name FROM information_schema.columns " +
-        "WHERE column_name = 'tenant_id'", String.class);
-
-    this.tenantTables = new HashSet<>(tables);
-    // 检测失败 → fail-closed（拒绝启动，不是放行所有表）
+    // 查 information_schema，找出当前库里所有有 tenant_id 列的表
+    Set<String> detected = new HashSet<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(DETECT_SQL);
+         ResultSet rs = ps.executeQuery()) {
+        while (rs.next()) {
+            detected.add(rs.getString(1).toLowerCase());
+        }
+        tablesWithTenantId = detected;
+    } catch (Exception e) {
+        // 检测失败 → fail-closed（退化为全拦截：除 ALWAYS_IGNORE 外全部加租户条件，不是放行所有表）
+        tablesWithTenantId = null;
+    }
 }
 ```
 
@@ -141,33 +152,37 @@ public void detectTenantTables() {
 
 ```java
 public boolean ignoreTable(String tableName) {
-    // 如果表在"已知有 tenant_id"的列表里 → 不忽略（要隔离）
-    if (tenantTables.contains(tableName)) {
-        return false;
-    }
-    // 如果在显式忽略列表（系统表）→ 忽略
-    if (ALWAYS_IGNORE.contains(tableName)) {
+    // 在显式忽略列表（系统表 / 全局表）→ 忽略
+    if (ALWAYS_IGNORE 匹配) {
         return true;
     }
-    // 未知表 → fail-closed：默认不忽略（当有 tenant_id 处理）
-    return false;    // ← 宁可错杀不可放过
+    // 检测未完成或检测失败 → fail-closed：不忽略任何表（当作有 tenant_id 处理）
+    if (tablesWithTenantId == null) {
+        return false;    // ← 宁可错杀不可放过
+    }
+    // 启动时确认有 tenant_id 列 → 隔离；确认没有 → 忽略
+    return !tablesWithTenantId.contains(tableName.toLowerCase());
 }
 ```
 
-**fail-closed** = 遇到不确定的情况时**拒绝**而不是放行。如果一张新表不确定有没有 tenant_id，默认当作需要隔离——宁可查询失败（报错）也不能泄露数据。
+**fail-closed** = 遇到不确定的情况时**拒绝**而不是放行。拿不到"哪些表有 tenant_id"这份清单时，默认所有表都需要隔离——宁可查询失败（报错）也不能泄露数据。
 
 ---
 
 ## 顺序陷阱：多租户必须在分页之前
 
 ```java
-// 文件：MybatisPlusTenantConfig.java
+// 文件：MybatisPlusConfig.java（lumina-framework）
 @Bean
-public MybatisPlusInterceptor mybatisPlusInterceptor(...) {
+public MybatisPlusInterceptor mybatisPlusInterceptor(@Autowired(required = false) TenantLineHandler tenantLineHandler) {
     MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
 
-    // ⚠️ 多租户拦截器必须先加！
-    interceptor.addInnerInterceptor(tenantInterceptor);
+    // ⚠️ 多租户拦截器必须先加！没有数据源的服务拿不到 handler，就跳过这一段
+    if (tenantLineHandler != null) {
+        TenantLineInnerInterceptor tenantInterceptor = new TenantLineInnerInterceptor();
+        tenantInterceptor.setTenantLineHandler(tenantLineHandler);
+        interceptor.addInnerInterceptor(tenantInterceptor);
+    }
 
     // 分页拦截器后加
     interceptor.addInnerInterceptor(paginationInterceptor);
@@ -175,6 +190,8 @@ public MybatisPlusInterceptor mybatisPlusInterceptor(...) {
     return interceptor;
 }
 ```
+
+`TenantLineHandlerImpl` 这个 Bean 由 framework 的 `TenantLineAutoConfiguration` 在有数据源时注册，不需要各服务自己声明。
 
 **为什么？** 分页拦截器会执行 `SELECT COUNT(*)` 重写，如果此时租户条件还没加进去，COUNT 的 WHERE 和实际查询不一致 → 参数索引错乱报错。Lumina 踩过这个坑，注释特意记录了。
 
@@ -200,8 +217,8 @@ MyBatis 拦截器：从 BaseContext 取 tenant_id → 改写 SQL
 
 ## 动手试试
 
-1. **打开 `TenantLineHandlerImpl.java`**：看 `getTenantId()` 怎么从 BaseContext 取
-2. **打开 `MybatisPlusTenantConfig.java`**：确认租户拦截器在分页拦截器之前
+1. **打开 `TenantLineHandlerImpl.java`**（`lumina-framework` 的 `mybatis` 包）：看 `getTenantId()` 怎么从 BaseContext 取
+2. **打开 `MyBatisPlusConfig.java`**（`lumina-framework` 的 `config` 包）：确认租户拦截器在分页拦截器之前
 3. **在数据库里手动插入一条 tenant_id=999 的数据**：用 admin（tenant_id=0）登录，确认查不到那条数据
 
 ---

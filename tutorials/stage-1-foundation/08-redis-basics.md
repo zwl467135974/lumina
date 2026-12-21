@@ -105,44 +105,42 @@ public class RedisCacheManager {
     private final RedissonClient redissonClient;    // ← 底层还是 Redisson
 
     // ==================== 缓存 Key 前缀 ====================
-    private static final String USER_PERMISSIONS_KEY_PREFIX = "user:permissions:";
-    private static final String TOKEN_BLACKLIST_KEY_PREFIX = "token:blacklist:";
+    // 键名统一定义在 lumina-common 的 IdentityCacheKeys（网关与单体过滤器读同一批键）
+    private static final String TOKEN_BLACKLIST_KEY_PREFIX = IdentityCacheKeys.TOKEN_BLACKLIST_PREFIX;
 
-    // ==================== 缓存过期时间 ====================
-    private static final Duration USER_PERMISSIONS_TTL = Duration.ofMinutes(30);
-
-    // 缓存用户权限
-    public void cacheUserPermissions(Long userId, Set<String> permissions) {
-        String key = USER_PERMISSIONS_KEY_PREFIX + userId;
-        RBucket<Set<String>> bucket = redissonClient.getBucket(key);
-        bucket.set(permissions, USER_PERMISSIONS_TTL);          // ← 带 TTL
+    // ==================== 身份快照（认证链路每个请求读取） ====================
+    // 角色、权限、启用状态、会话下限（minIat）的 JSON；TTL = Token 有效期 + 余量
+    public void cacheIdentitySnapshot(Long userId, String json, Duration ttl) {
+        RBucket<String> bucket = redissonClient.getBucket(IdentityCacheKeys.userIdentity(userId), StringCodec.INSTANCE);
+        bucket.set(json, ttl);                                    // ← 带 TTL
     }
 
-    // 读取用户权限
-    public Set<String> getUserPermissions(Long userId) {
-        String key = USER_PERMISSIONS_KEY_PREFIX + userId;
-        return redissonClient.getBucket(key).get();
+    // 读取身份快照（不存在返回 null）
+    public String getIdentitySnapshot(Long userId) {
+        RBucket<String> bucket = redissonClient.getBucket(IdentityCacheKeys.userIdentity(userId), StringCodec.INSTANCE);
+        return bucket.get();
     }
 
-    // 删除用户权限缓存（权限变更时调用）
-    public void evictUserPermissions(Long userId) {
-        String key = USER_PERMISSIONS_KEY_PREFIX + userId;
-        redissonClient.getBucket(key).delete();
+    // 删除身份快照（用户被删除、或权限刷新失败时调用）
+    public void evictIdentitySnapshot(Long userId) {
+        redissonClient.getBucket(IdentityCacheKeys.userIdentity(userId)).delete();
     }
 }
 ```
 
-业务代码这样用：
+业务代码这样用（`UserIdentityServiceImpl` 的简化版）：
 ```java
-// 查权限时先查 Redis 缓存
-Set<String> perms = redisCacheManager.getUserPermissions(userId);
-if (perms == null) {
-    // 缓存没有，查数据库
-    perms = permissionMapper.selectByUserId(userId);
-    // 写入缓存
-    redisCacheManager.cacheUserPermissions(userId, perms);
-}
+// 变更后刷新快照：事务提交后以数据库为准重新读取角色权限并写入
+AfterCommitExecutor.execute(() -> {
+    UserIdentitySnapshot snapshot = loadFromDatabase(userId);   // 查用户 + 角色 + 权限
+    redisCacheManager.cacheIdentitySnapshot(userId,
+            IdentitySnapshotCodec.write(snapshot), snapshotTtl);
+});
 ```
+
+> 这里特意把"权限变更后怎么办"设计成**写穿**（提交后主动刷新），而不是"下次查不到再从数据库回填"：
+> 认证链路的读取方是网关，网关卡没有数据库连接，只能看到快照不存在就拒绝请求（要求重新登录）。
+> 如果只做过期删除，权限调整要等到用户重新登录才生效。
 
 ---
 
@@ -214,8 +212,8 @@ if (count == 1) {
 2. **Lumina 为什么禁止直接用 RedissonClient，必须走 RedisCacheManager？**
    <details><summary>答案</summary>统一 Key 前缀管理、统一 TTL 策略、可替换底层客户端、方便单元测试 Mock。</details>
 
-3. **`cacheUserPermissions` 设了 30 分钟 TTL，30 分钟后会发生什么？**
-   <details><summary>答案</summary>Redis 自动删除这个 Key。下次查权限时缓存命中不了（返回 null），业务代码再从数据库查并重新写入缓存。</details>
+3. **身份快照的 TTL 设成了 Token 有效期 + 24 小时，为什么不短一点？如果它先过期会发生什么？**
+   <details><summary>答案</summary>认证链路把快照当作"会话仍然有效的凭证"：快照不存在就按会话失效处理（401，要求重新登录）。如果快照先于 Token 过期，一个签名、有效期都正常的 Token 会被拒——所以 TTL 取 Token 有效期加上余量，宁可多留一天。Redis 数据丢失时同理：用户重新登录一次即可重建快照。</details>
 
 ---
 

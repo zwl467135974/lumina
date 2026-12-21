@@ -856,7 +856,7 @@ npm install
 Agent 核心能力代际升级，机制移植自 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)、架构不变：
 
 - 🧠 **上下文工程** — Token 估算 + 输入侧预算（默认 16000，替换硬编码 20 条窗口）；两级压缩（免模型确定性修剪 + 8 段 LLM 检查点摘要，KV 前缀对齐 + 收缩硬保证）；溢出紧急压缩自愈（同步/流式）
-- 🔐 **工具安全管线**（开源竞品空白） — 拦截器链 → 高危工具人工审批（allow-once，通知渠道，fail-closed）→ 单调守卫（拒绝不可被任何策略翻转）；配置名单 deny-tools/approval-tools，默认关闭
+- 🔐 **工具安全管线**（开源竞品空白） — 拦截器链 → 非只读操作人工确认（默认开启：会话内确认卡 + 通知渠道，allow-once，fail-closed；可证明只读的工具直接执行）→ 单调守卫（拒绝不可被任何策略翻转）；配置名单 deny-tools / approval-tools。回退到只按名单确认：`lumina.agent.tool.security.ask-non-readonly=false`
 - 🩹 **失败恢复** — SSE 中断合成闭合（半截回复落库 + 标记，消除孤儿消息）；流式反思记忆修复；异步任务真取消（中断执行线程，停止 Token 消耗）；服务重启遗留任务标记 INTERRUPTED（结果未知 ≠ 失败）
 - 📦 **工具结果外存化** — 超大结果全文存档（V51），模型只看预览 + `util.getArtifact` 按需取回
 - 🧩 **技能系统渐进披露**（V52） — 租户级技能库：系统提示只注入目录（名称+描述，几百 token），模型按需 `util.loadSkill` 加载全文；每次重读不缓存，改了立即生效；内容过注入检测（fail-closed）
@@ -887,7 +887,7 @@ Agent 核心能力代际升级，机制移植自 [DeepSeek Harness](https://gith
 合并消化 DeepSeek Harness 与 ZCode 两个上游的机制设计（[v3.13 路线图](docs/zh/roadmap/v3.13路线图.md)）：
 
 - 🚦 **工具只读分级与自动放行** ✅ — 可证明只读的调用免审批（MCP 注解映射 + `code.execute` 静态启发式 + 名单通配），判不定 fail-closed 走既有审批；映射 ZCode argv 分层方法论
-- 🎚 **会话模式 plan / build / yolo** ✅ — 运行时级策略（管线层强制，非提示词约定）：PLAN 模式写操作构造性阻断且理由对模型可见，YOLO 跳过审批但 DENY/守卫仍生效，映射企业「方案→审批→执行」
+- 🎚 **会话模式 plan / build / yolo** ✅ — 运行时级策略（管线层强制，非提示词约定）：PLAN 模式写操作构造性阻断且理由对模型可见，BUILD（控制台默认）非只读调用转人工确认，YOLO 跳过确认但 DENY/守卫仍生效且仅对持有 `agent:tool-approval` 的用户开放（服务端校验），映射企业「方案→审批→执行」
 - 📄 **输入侧上下文外存** ✅ — 超阈值历史消息（粘贴代码块/长文档/大结果）全文存档留预览 + artifactId、`util.getArtifact` 按需水合，长会话不再逐轮为同一大消息付费；存档失败保留原文（宁可贵不失真），A5 spill 的输入侧镜像（双上游验证）
 - 🪝 **`phase(title)` 进度钩子** ✅ — 自主编排节点第 5 个桥接函数：纯展示性阶段声明，SSE 推送 `AUTONOMY_PHASE` 事件、执行日志落 `PHASE` 进度行，为审批投影与执行面板提供数据源（双上游验证）
 - 🌐 **Playwright 浏览器接入** ✅ — 官方 `@playwright/mcp` 复用 MCP stdio 通道（引擎零改动）：配置模板 + `browser-control` 技能资产（走导入体检）+ 接入指南（安全边界/动态注册/验收链路），本地实测可用（双上游验证）

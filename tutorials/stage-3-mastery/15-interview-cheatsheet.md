@@ -37,7 +37,7 @@
 | 12 | 逻辑删除 | @TableLogic，DELETE 变 UPDATE | LlmProviderDO.deleted |
 | 13 | 自动填充 | @TableField(fill=INSERT) + MetaObjectHandler | createTime/updateTime |
 | 14 | 多租户拦截器原理 | JSqlParser 解析 SQL 追加 tenant_id | TenantLineHandlerImpl |
-| 15 | 拦截器顺序 | 多租户→分页，反了报错 | MybatisPlusTenantConfig |
+| 15 | 拦截器顺序 | 多租户→分页，反了报错 | MyBatisPlusConfig（framework） |
 
 ---
 

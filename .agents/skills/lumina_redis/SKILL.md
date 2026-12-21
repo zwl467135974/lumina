@@ -21,7 +21,7 @@ lumina-framework/src/main/java/io/lumina/framework/cache/RedisCacheManager.java
 
 | 方法 | 用途 | 示例 |
 |------|------|------|
-| `set(key, value, ttl)` | KV 缓存 | 权限缓存、配置缓存 |
+| `set(key, value, ttl)` | KV 缓存 | 配置缓存 |
 | `get(key)` | KV 读取 | |
 | `delete(key)` | KV 删除 | |
 | `exists(key)` | 判断存在 | |
@@ -31,7 +31,9 @@ lumina-framework/src/main/java/io/lumina/framework/cache/RedisCacheManager.java
 | `zRemove(key, member)` | ZSET 删除 | 强制下线 |
 | `zRange(key)` | ZSET 查询 | 在线用户列表 |
 | `zScore(key, member)` | ZSET 分数 | 登录时间 |
-| `cacheUserPermissions(userId, perms)` | 业务专用 | 权限缓存 |
+| `cacheIdentitySnapshot(userId, json, ttl)` | 业务专用 | 身份快照（角色、权限、启用状态、会话下限），网关与单体共读；见 `lumina-common` 的 `UserIdentitySnapshot` |
+| `getIdentitySnapshot(userId)` / `evictIdentitySnapshot(userId)` | 业务专用 | 读 / 删身份快照；`multiGet(keys)` 一次取齐黑名单、快照、租户状态 |
+| `cacheTenantState(tenantId, json)` / `getTenantState(tenantId)` / `evictTenantState(tenantId)` | 业务专用 | 租户状态（启用、到期），停用 / 到期即时生效 |
 | `addTokenToBlacklist(token, ttl)` | 业务专用 | Token 黑名单 |
 
 ## 正确用法

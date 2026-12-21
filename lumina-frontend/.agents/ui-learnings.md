@@ -8,6 +8,22 @@
 - Action: Always use `--lumina-*` tokens, never hardcode hex. EP components auto-inherit via remapping.
 - Confidence: high
 
+## 2026-12-21 — 登录页租户字段、HTTP 503 与"不自动重试"的流式请求
+
+- Observation: `@microsoft/fetch-event-source` 在 `onerror` 不 throw 时按退避自动重连（最多 5 次），对 POST 流就是重复执行；`onopen` 非 2xx 时 `response` 已被消耗，要 `response.text()` 再 `JSON.parse` 取后端 `R.msg` 才有可读提示。给 `el-input` 做对象替身时，`size="large"` / `prefix-icon` 等未声明的属性会透传到原生 `<input>`，触发 "Failed setting prop size" 警告。`request.ts` 拦截器此前只认 401：503（会话撤销存储不可用，fail-closed）落进 default 分支被误当普通错误处理。登录页的 `formRules` 里租户字段是否必填取决于异步拿到的 `login-config`，不能写成静态 `required`
+- Action: 执行类 POST 流统一走 `openStream`：`onerror` 一律 `cb.onError` 后 `throw`（主动 `abort` 除外）、`onclose` 在 aborted 时不回调；失败保留一次发送记录，由对话页的显式"重试"按钮重新发送（新的 `requestId`，不重复插入用户消息）。HTTP 错误判定抽成纯函数 `resolveHttpError(status, body)` 单测：502/503/504 不登出、401 必登出、其余优先展示服务端 `msg`。替身 `el-input` 把 `size`/`prefixIcon`/`placeholder` 声明成 props；校验规则用 `validator` 读响应式状态。流函数测试 mock `@microsoft/fetch-event-source` 抓住 `init` 直接调用 `onopen/onerror/onclose/onmessage`
+- Confidence: high
+
+## 2026-12-21 — 按权限显隐（页签 / 按钮 / 路由）与对应测试
+- Observation: `v-permission` 是在 `mounted` 时把 DOM 节点移除，用在 `el-tab-pane` 上页签头仍会注册进 `el-tabs`。后端接口按权限返回 403 时，路由没有 `meta.permissions` 的话用户能打开页面但满屏报错——后端注解一改，前端路由权限必须对齐
+- Action: 按钮用 `v-permission`；页签 / 区块用 `computed(() => permissionStore.hasPermission('x'))` 配 `v-if`，对应的接口调用也用它短路。测试里 `setActivePinia(createPinia())` 后 `usePermissionStore().setPermissions([...])`，并注册真实指令 `directives: { permission }`；只验证页签时给 `el-tabs` 写 `{ template: '<div><slot /></div>' }` 替身、`el-tab-pane` 写只渲染 `name` 的替身。路由集合的类型用 `@/types/router` 的 `AppRouteRecordRaw`，不是 vue-router 的 `RouteRecordRaw`（与项目里可选的 `redirect` 不兼容，vue-tsc 报 TS2322）
+- Confidence: high
+
+## 2026-12-21 — 对话内的审批卡（ToolApprovalCard / AgentChat）与对应测试
+- Observation: `AgentChat.handleChunk` 的 `default` 分支把未知事件当正文追加，新事件的 JSON 载荷会直接显示成回答。`stream-events.ts` 是无依赖的纯模块，而 `agent.ts` 依赖 axios 实例——解析函数放在 `agent.ts` 里的话，组件测试没法在整体 mock `agent.ts` 的同时用真实解析器。VTU 的 `findComponent('.selector')` 返回 `WrapperLike`，`.vm` 过不了 vue-tsc；`findComponent({ name })` 对 `global.stubs` 里的对象替身匹配不到。会话模式是受控开关（`:model-value` + `@update:model-value`），确认框被取消时不会自动回弹。决定接口返回 false 只表示"已被别处处理或已超时"，卡片不能据此显示"已超时"
+- Action: 事件载荷类型与解析函数放 `stream-events.ts`，`agent.ts` 只留网络函数；组件从 `stream-events` 导入解析器，测试把 `agent.ts` 整体 mock 成"抓住回调"的桩（`vi.hoisted` 持有回调），再逐片喂事件。取替身实例写小助手 `stubOf(wrapper, selector)`（内部 `as VueWrapper`），用 `vm.$emit('update:modelValue', v)` 触发；带 `methods: { clear: vi.fn() }` 的替身给被父组件调方法的组件（如 `LumUploader.clear`）。"自动"（YOLO）切换前 `ElMessageBox.confirm`，取消则不改状态，且不落 localStorage。卡片加 `handled` 态（已在别处处理，等待执行结果），流里的结果事件优先于本地状态与倒计时；决定进行中忽略重复点击
+- Confidence: high
+
 ## 2026-07-08 — BOM Encoding Issue
 - Observation: PowerShell `Set-Content` corrupts Chinese characters in `.vue` files, causing vue-tsc parse failures ("Could not find declaration file for module")
 - Action: Use `[System.IO.File]::WriteAllBytes` with UTF8 encoding for bulk file edits, or use the Edit tool instead of PowerShell

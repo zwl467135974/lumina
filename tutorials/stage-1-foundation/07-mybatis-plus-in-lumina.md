@@ -96,16 +96,18 @@ public class LuminaMetaObjectHandler implements MetaObjectHandler {
 Lumina 注册了分页拦截器，它会在 SQL 执行前**自动改写 SQL**：
 
 ```java
-// 文件：lumina-modules/lumina-business-base/.../config/MybatisPlusTenantConfig.java
-@Bean(name = "mybatisPlusInterceptor")
-@Primary
-public MybatisPlusInterceptor mybatisPlusInterceptor(TenantLineHandlerImpl tenantLineHandler) {
+// 文件：lumina-framework/.../config/MyBatisPlusConfig.java
+@Bean
+public MybatisPlusInterceptor mybatisPlusInterceptor(@Autowired(required = false) TenantLineHandler tenantLineHandler) {
     MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
 
-    // 多租户拦截器（后面讲）
-    TenantLineInnerInterceptor tenantInterceptor = new TenantLineInnerInterceptor();
-    tenantInterceptor.setTenantLineHandler(tenantLineHandler);
-    interceptor.addInnerInterceptor(tenantInterceptor);
+    // 多租户拦截器（后面讲）。handler 由 framework 的 TenantLineAutoConfiguration 在有数据源时注册，
+    // 所以这里按"可选"注入：没有数据源的服务不会加这一段
+    if (tenantLineHandler != null) {
+        TenantLineInnerInterceptor tenantInterceptor = new TenantLineInnerInterceptor();
+        tenantInterceptor.setTenantLineHandler(tenantLineHandler);
+        interceptor.addInnerInterceptor(tenantInterceptor);
+    }
 
     // 分页拦截器 ← 就是它让 selectPage 生效
     PaginationInnerInterceptor paginationInterceptor = new PaginationInnerInterceptor(DbType.MYSQL);
@@ -125,7 +127,7 @@ public MybatisPlusInterceptor mybatisPlusInterceptor(TenantLineHandlerImpl tenan
 2. SELECT * FROM agent WHERE tenant_id = 1 AND deleted = 0 LIMIT 10 → 取第一页
 ```
 
-> ⚠️ **注意第 28-29 行的注释**：**多租户拦截器必须在分页拦截器之前**！否则分页 count 重写时会与租户条件冲突，触发 `Parameter index out of range`。这是 Lumina 踩过的坑，注释特意记录了。
+> ⚠️ **注意方法里"多租户拦截器"那段的注释**：**多租户拦截器必须在分页拦截器之前**！否则分页 count 重写时会与租户条件冲突，触发 `Parameter index out of range`。这是 Lumina 踩过的坑，注释特意记录了（`MyBatisPlusInterceptorOrderTest` 守住这个顺序）。
 
 ---
 
@@ -209,7 +211,7 @@ MySQL 数据库
 
 ## 动手试试
 
-1. **打开 `MybatisPlusTenantConfig.java`**：找到注释说的"多租户→分页顺序"注意事项
+1. **打开 `MyBatisPlusConfig.java`**（`lumina-framework` 的 `config` 包）：找到注释说的"多租户→分页顺序"注意事项
 2. **打开任意 DO 文件**（如 `AgentDO.java`）：找 `@TableField(fill = ...)` 标注的字段
 3. **思考**：如果没有自动填充，你在 `createAgent()` 方法里要手动写几行 set？
 

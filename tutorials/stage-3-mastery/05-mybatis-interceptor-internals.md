@@ -72,12 +72,12 @@ JSqlParser 解析成 AST（抽象语法树）:
 ## TenantLineHandler 的三个核心方法
 
 ```java
-// 文件：TenantLineHandlerImpl.java
+// 文件：lumina-framework/.../mybatis/TenantLineHandlerImpl.java（v3.15 起在 framework，所有业务服务共用）
 @Override
 public Expression getTenantId() {
     Long tenantId = BaseContext.getTenantId();    // ← 从 ThreadLocal 取当前租户
     if (tenantId == null) {
-        throw new IllegalStateException("无法获取租户 ID");    // fail-closed
+        return new LongValue(0);    // 没有上下文（后台任务、异步线程）→ 按系统租户过滤，而不是放弃过滤
     }
     return new LongValue(tenantId);
 }
@@ -89,10 +89,10 @@ public String getTenantIdColumn() {
 
 @Override
 public boolean ignoreTable(String tableName) {
-    // 哪些表不加 tenant_id
-    if (ALWAYS_IGNORE.contains(tableName)) return true;     // 系统表
-    if (tenantTables.contains(tableName)) return false;     // 确认有 tenant_id 的表
-    return false;    // fail-closed：未知表默认隔离
+    if (ALWAYS_IGNORE.stream().anyMatch(tableName::equalsIgnoreCase)) return true;  // 系统表 / 全局表
+    Set<String> detected = tablesWithTenantId;
+    if (detected == null) return false;    // fail-closed：检测结果未就绪或检测失败 → 一律隔离
+    return !detected.contains(tableName.toLowerCase());  // 启动时确认没有 tenant_id 列的表才跳过
 }
 ```
 
@@ -101,17 +101,20 @@ public boolean ignoreTable(String tableName) {
 ## 启动时自动检测哪些表有 tenant_id
 
 ```java
-// 文件：TenantLineHandlerImpl.java:54-70
+// 文件：TenantLineHandlerImpl.java
 @PostConstruct
 public void detectTenantTables() {
-    // 查 information_schema
-    List<String> tables = jdbcTemplate.queryForList(
-        "SELECT table_name FROM information_schema.columns " +
-        "WHERE column_name = 'tenant_id' AND table_schema = DATABASE()",
-        String.class
-    );
-    this.tenantTables = new HashSet<>(tables);
-    log.info("检测到 {} 张含 tenant_id 的表", tables.size());
+    Set<String> detected = new HashSet<>();
+    try (Connection conn = dataSource.getConnection();
+         PreparedStatement ps = conn.prepareStatement(DETECT_SQL);
+         ResultSet rs = ps.executeQuery()) {   // information_schema.columns，限定 table_schema = DATABASE()
+        while (rs.next()) {
+            detected.add(rs.getString(1).toLowerCase());
+        }
+        tablesWithTenantId = detected;
+    } catch (Exception e) {
+        tablesWithTenantId = null;   // 检测失败 → 退化为全拦截模式
+    }
 }
 ```
 
@@ -122,8 +125,8 @@ public void detectTenantTables() {
 ## 拦截器顺序为什么重要
 
 ```java
-// 文件：MybatisPlusTenantConfig.java:28-29
-// 注释：多租户 → 分页，顺序不能反
+// 文件：lumina-framework/.../config/MyBatisPlusConfig.java
+// 注释：多租户 → 分页，顺序不能反（MyBatisPlusInterceptorOrderTest 守住这个顺序）
 interceptor.addInnerInterceptor(tenantInterceptor);    // 先加多租户
 interceptor.addInnerInterceptor(paginationInterceptor); // 后加分页
 ```

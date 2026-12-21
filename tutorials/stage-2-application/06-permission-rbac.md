@@ -135,6 +135,10 @@ private void checkPermission(RequirePermission rp) {
 }
 ```
 
+> **拦截范围**：拦截器由 framework 的 `IdentityWebAutoConfiguration` 注册（v3.15 起从 base 下沉，所有业务服务自动获得），覆盖 `/api/**` 与 `/v1/**`——所有模块里带注解的端点都会被校验。没有身份（未经网关 / JWT 过滤器认证的直连请求）按 401 拒绝。此前它只拦 `/api/v1/base/**`，agent 模块 Controller 上的注解写了也不生效，任何登录用户都能调。需要临时回退时设 `lumina.security.permission-check.scope=base-only`。
+>
+> 两个容易踩的坑：注解里的权限码必须是 `lumina_permission` 里真实存在的——写一个表里没有的码，等于只有超级管理员能访问，角色管理里谁也勾不到；接口需要的权限变了，前端路由的 `meta.permissions` 要跟着对齐，否则用户能打开页面却每个请求都 403。
+
 ### AND vs OR 逻辑
 
 ```java
@@ -213,9 +217,9 @@ JWT 过滤器解析 Token
   ↓
 注入到 HTTP 头：X-Permissions=agent:list,budget:list,...
   ↓
-PermissionCheckInterceptor 读头 → 写入 BaseContext
+TenantIsolationInterceptor 读头 → 写入 BaseContext
   ↓
-@RequirePermission 从 BaseContext 校验
+PermissionCheckInterceptor 从 BaseContext 校验 @RequirePermission
 ```
 
 权限数据存在 `lumina_permission` 表，通过 `lumina_role_permission` 关联到角色，通过 `lumina_user_role` 关联到用户。Flyway V17 迁移脚本初始化了所有模块的权限种子数据。

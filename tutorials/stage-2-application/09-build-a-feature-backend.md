@@ -350,7 +350,7 @@ public class AnnouncementServiceImpl implements AnnouncementService {
 ```java
 package io.lumina.base.api.controller;
 
-import io.lumina.base.annotation.RequirePermission;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.base.api.dto.AnnouncementDTO;
 import io.lumina.base.api.vo.AnnouncementVO;
 import io.lumina.base.service.AnnouncementService;
