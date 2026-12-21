@@ -69,6 +69,9 @@ public class ApiTokenAuthGlobalFilter implements GlobalFilter, Ordered {
 
         String cleartext = authHeader.substring(7);
 
+        // 以"是否发出元素"区分两种结果：校验通过并已转发（true）/ Token 无效（空）。
+        // chain.filter 正常完成时不发任何元素，直接对它 switchIfEmpty 会在转发成功之后
+        // 再把 401 错误体写进响应——旧写法让有效 Token 的每个响应都带着 "Invalid API key"
         return apiTokenValidationClient.validate(cleartext)
                 .flatMap(user -> {
                     // 注入身份头（客户端伪造的身份头已由 JwtAuthentication 过滤器统一剥离）
@@ -80,9 +83,11 @@ public class ApiTokenAuthGlobalFilter implements GlobalFilter, Ordered {
                             .header("X-Permissions", user.getScopes() != null ? user.getScopes() : "")
                             .build();
                     log.debug("API Token 认证成功: userId={}, path={}", user.getUserId(), path);
-                    return chain.filter(exchange.mutate().request(authenticatedRequest).build());
+                    return chain.filter(exchange.mutate().request(authenticatedRequest).build()).thenReturn(true);
                 })
-                .switchIfEmpty(unauthorized(exchange, "Invalid or expired API key."));
+                .switchIfEmpty(Mono.defer(() ->
+                        unauthorized(exchange, "Invalid or expired API key.").thenReturn(false)))
+                .then();
     }
 
     /**

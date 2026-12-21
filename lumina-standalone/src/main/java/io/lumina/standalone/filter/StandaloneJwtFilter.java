@@ -3,9 +3,12 @@ package io.lumina.standalone.filter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lumina.base.api.vo.apitoken.ApiTokenUserVO;
 import io.lumina.base.service.ApiTokenService;
+import io.lumina.base.service.UserIdentityService;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.core.LoginUser;
 import io.lumina.common.core.R;
+import io.lumina.common.identity.IdentityDecision;
+import io.lumina.common.identity.IdentityRevocationPolicy;
 import io.lumina.common.util.JwtUtil;
 import io.lumina.standalone.config.WhitelistConfig;
 import jakarta.servlet.FilterChain;
@@ -14,9 +17,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -38,8 +39,9 @@ import java.util.Set;
  *   <li>入口先剥离客户端携带的身份头（X-User-Id 等），防止伪造身份透传到下游拦截器</li>
  *   <li>白名单路径直接放行</li>
  *   <li>校验 Authorization: Bearer Token（签名 + 过期时间）</li>
- *   <li>Redis 黑名单检查（Token 是否已登出/撤销）</li>
- *   <li>解析 claims，将用户信息注回 X-User-Id 等请求头，
+ *   <li>校验会话仍然有效：登出黑名单、身份快照（账号启用、会话下限）、租户状态——
+ *       与网关读取同一份 Redis 数据、共用同一段判定规则</li>
+ *   <li>将权威身份（角色、权限取自身份快照）注回 X-User-Id 等请求头，
  *       交由 TenantIsolationInterceptor 初始化 BaseContext</li>
  * </ol>
  *
@@ -49,9 +51,6 @@ import java.util.Set;
 @Slf4j
 public class StandaloneJwtFilter extends OncePerRequestFilter {
 
-    private static final String TOKEN_BLACKLIST_KEY_PREFIX = "token:blacklist:";
-    private static final String PERM_SNAPSHOT_KEY_PREFIX = "user:perms:";
-
     private static final String[] TRUSTED_IDENTITY_HEADERS = {
             "X-User-Id", "X-Username", "X-Tenant-Id", "X-Roles", "X-Permissions"
     };
@@ -60,7 +59,7 @@ public class StandaloneJwtFilter extends OncePerRequestFilter {
 
     private final WhitelistConfig whitelistConfig;
 
-    private final StringRedisTemplate stringRedisTemplate;
+    private final UserIdentityService userIdentityService;
 
     private final ObjectMapper objectMapper;
 
@@ -69,19 +68,19 @@ public class StandaloneJwtFilter extends OncePerRequestFilter {
 
     public StandaloneJwtFilter(JwtUtil jwtUtil,
                                WhitelistConfig whitelistConfig,
-                               StringRedisTemplate stringRedisTemplate,
+                               UserIdentityService userIdentityService,
                                ObjectMapper objectMapper) {
-        this(jwtUtil, whitelistConfig, stringRedisTemplate, objectMapper, null);
+        this(jwtUtil, whitelistConfig, userIdentityService, objectMapper, null);
     }
 
     public StandaloneJwtFilter(JwtUtil jwtUtil,
                                WhitelistConfig whitelistConfig,
-                               StringRedisTemplate stringRedisTemplate,
+                               UserIdentityService userIdentityService,
                                ObjectMapper objectMapper,
                                ApiTokenService apiTokenService) {
         this.jwtUtil = jwtUtil;
         this.whitelistConfig = whitelistConfig;
-        this.stringRedisTemplate = stringRedisTemplate;
+        this.userIdentityService = userIdentityService;
         this.objectMapper = objectMapper;
         this.apiTokenService = apiTokenService;
     }
@@ -106,7 +105,7 @@ public class StandaloneJwtFilter extends OncePerRequestFilter {
 
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
             log.warn("缺少或无效的 Authorization header: path={}", path);
-            rejectUnauthorized(response, "缺少或无效的 Authorization header");
+            reject(response, ErrorCode.TOKEN_MISSING, ErrorCode.TOKEN_MISSING.getMessage());
             return;
         }
 
@@ -114,18 +113,18 @@ public class StandaloneJwtFilter extends OncePerRequestFilter {
         String token = authHeader.substring(7);
 
         // API Token 分支：OpenAI 兼容端点（/v1/**）用 sk- 前缀的 API Token 认证
-        // 委托给 ApiTokenService 校验，校验通过后注入与 JWT 路径一致的身份头
+        // 委托给 ApiTokenService 校验（含账号停用、租户停用/到期的即时判断），校验通过后注入与 JWT 路径一致的身份头
         if (token.startsWith("sk-")) {
             if (apiTokenService == null) {
                 log.warn("API Token 认证未启用（ApiTokenService 未配置）: path={}", path);
-                rejectUnauthorized(response, "API Token 认证未启用");
+                reject(response, ErrorCode.TOKEN_INVALID, "API Token 认证未启用");
                 return;
             }
             try {
                 ApiTokenUserVO tokenUser = apiTokenService.validateToken(token);
                 if (tokenUser == null) {
-                    log.warn("API Token 校验失败或已过期: path={}", path);
-                    rejectUnauthorized(response, "无效或已过期的 API Token");
+                    log.warn("API Token 校验失败、已过期或当前不可用: path={}", path);
+                    reject(response, ErrorCode.TOKEN_INVALID, "无效、已过期或当前不可用的 API Token");
                     return;
                 }
                 wrapped.setIdentityHeader("X-User-Id", String.valueOf(tokenUser.getUserId()));
@@ -142,96 +141,99 @@ public class StandaloneJwtFilter extends OncePerRequestFilter {
                 return;
             } catch (Exception e) {
                 log.error("API Token 处理失败: path={}", path, e);
-                rejectUnauthorized(response, "API Token 处理失败");
+                reject(response, ErrorCode.TOKEN_INVALID, "API Token 处理失败");
                 return;
             }
         }
 
         try {
-            // 验证 token
+            // 验证 token（签名 + 有效期）
             if (!jwtUtil.validateToken(token)) {
                 log.warn("Token 验证失败: path={}", path);
-                rejectUnauthorized(response, "Token 验证失败");
-                return;
-            }
-
-            // 检查 Token 是否在黑名单中（已登出 / 已撤销）
-            if (isTokenBlacklisted(token)) {
-                log.warn("Token 已在黑名单中: path={}", path);
-                rejectUnauthorized(response, "Token 已失效");
+                reject(response, ErrorCode.TOKEN_INVALID, ErrorCode.TOKEN_INVALID.getMessage());
                 return;
             }
 
             // 解析 token 获取用户信息
             LoginUser loginUser = jwtUtil.parseTokenToLoginUser(token);
+            if (loginUser == null) {
+                reject(response, ErrorCode.TOKEN_INVALID, ErrorCode.TOKEN_INVALID.getMessage());
+                return;
+            }
+            loginUser.setToken(token);
 
-            // 权限实时缓存：优先 Redis 快照，未命中回退 JWT claims
-            String permissionsStr = resolvePermissions(loginUser);
+            // 会话是否仍然有效：登出、账号停用、强制下线、改密码、租户停用/到期都在这里即时生效
+            IdentityDecision decision = userIdentityService.authenticate(loginUser);
+            if (!decision.isAllowed()) {
+                log.warn("请求被拒绝: status={}, reason={}, userId={}, path={}",
+                        decision.getStatus(), decision.getReason(), loginUser.getUserId(), path);
+                reject(response, decision);
+                return;
+            }
 
-            // 将用户信息注回请求 header，交由 TenantIsolationInterceptor 初始化 BaseContext
+            // 将权威身份注回请求头，交由 TenantIsolationInterceptor 初始化 BaseContext
             wrapped.setIdentityHeader("X-User-Id", String.valueOf(loginUser.getUserId()));
-            wrapped.setIdentityHeader("X-Username", loginUser.getUsername());
-            wrapped.setIdentityHeader("X-Tenant-Id",
-                    loginUser.getTenantId() != null ? String.valueOf(loginUser.getTenantId()) : "0");
-            wrapped.setIdentityHeader("X-Roles",
-                    loginUser.getRoles() != null ? String.join(",", loginUser.getRoles()) : "");
-            wrapped.setIdentityHeader("X-Permissions", permissionsStr);
+            wrapped.setIdentityHeader("X-Username", usernameOf(loginUser, decision));
+            wrapped.setIdentityHeader("X-Tenant-Id", String.valueOf(tenantIdOf(loginUser)));
+            wrapped.setIdentityHeader("X-Roles", String.join(",", rolesOf(loginUser, decision)));
+            wrapped.setIdentityHeader("X-Permissions", String.join(",", permissionsOf(loginUser, decision)));
 
             log.debug("JWT 认证成功: username={}, path={}", loginUser.getUsername(), path);
 
         } catch (Exception e) {
             log.error("Token 处理失败: path={}", path, e);
-            rejectUnauthorized(response, "Token 处理失败");
+            reject(response, ErrorCode.TOKEN_INVALID, "Token 处理失败");
             return;
         }
 
         filterChain.doFilter(wrapped, response);
     }
 
-    private boolean isTokenBlacklisted(String token) {
-        try {
-            Boolean exists = stringRedisTemplate.hasKey(TOKEN_BLACKLIST_KEY_PREFIX + token);
-            return Boolean.TRUE.equals(exists);
-        } catch (Exception e) {
-            log.warn("Token 黑名单检查失败，降级放行: {}", e.getMessage());
-            return false;
+    /**
+     * 降级放行（fail-open）时没有身份快照，只能使用 JWT 自带的 claims
+     */
+    private static String usernameOf(LoginUser loginUser, IdentityDecision decision) {
+        if (decision.getIdentity() != null && decision.getIdentity().getUsername() != null) {
+            return decision.getIdentity().getUsername();
         }
+        return loginUser.getUsername() != null ? loginUser.getUsername() : "";
+    }
+
+    private static long tenantIdOf(LoginUser loginUser) {
+        return loginUser.getTenantId() != null ? loginUser.getTenantId() : IdentityRevocationPolicy.PLATFORM_TENANT_ID;
+    }
+
+    private static String[] rolesOf(LoginUser loginUser, IdentityDecision decision) {
+        if (decision.getIdentity() != null) {
+            return decision.getIdentity().getRoles().toArray(new String[0]);
+        }
+        return loginUser.getRoles() != null ? loginUser.getRoles() : new String[0];
+    }
+
+    private static String[] permissionsOf(LoginUser loginUser, IdentityDecision decision) {
+        if (decision.getIdentity() != null) {
+            return decision.getIdentity().getPermissions().toArray(new String[0]);
+        }
+        return loginUser.getPermissions() != null ? loginUser.getPermissions() : new String[0];
     }
 
     /**
-     * 解析用户权限：优先读 Redis 快照（实时），未命中回退 JWT claims（不写 Redis）
+     * 写出统一错误体：HTTP 状态码取自错误码（会话失效 401、租户停用 403、存储不可用 503）
      */
-    private String resolvePermissions(LoginUser loginUser) {
-        String jwtPerms = loginUser.getPermissions() != null
-                ? String.join(",", loginUser.getPermissions()) : "";
-
-        if (loginUser.getUserId() == null) {
-            return jwtPerms;
-        }
-
-        String key = PERM_SNAPSHOT_KEY_PREFIX + loginUser.getUserId();
-        try {
-            String cached = stringRedisTemplate.opsForValue().get(key);
-            if (cached != null) {
-                return cached;
-            }
-        } catch (Exception e) {
-            log.warn("权限快照读取失败，降级 JWT claims: userId={}, error={}",
-                    loginUser.getUserId(), e.getMessage());
-        }
-
-        return jwtPerms;
+    private void reject(HttpServletResponse response, IdentityDecision decision) throws IOException {
+        ErrorCode errorCode = decision.getErrorCode() != null ? decision.getErrorCode() : ErrorCode.UNAUTHORIZED;
+        reject(response, errorCode, errorCode.getMessage());
     }
 
     /**
-     * 返回 401 统一响应体
+     * 返回错误码对应的统一响应体
      */
-    private void rejectUnauthorized(HttpServletResponse response, String message) throws IOException {
-        response.setStatus(HttpStatus.UNAUTHORIZED.value());
+    private void reject(HttpServletResponse response, ErrorCode errorCode, String message) throws IOException {
+        response.setStatus(errorCode.getHttpStatus());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        R<Void> body = new R<>(HttpStatus.UNAUTHORIZED.value(), message, null);
-        body.setErrCode(ErrorCode.UNAUTHORIZED.getCode());
+        R<Void> body = new R<>(errorCode.getHttpStatus(), message, null);
+        body.setErrCode(errorCode.getCode());
         response.getWriter().write(objectMapper.writeValueAsString(body));
     }
 

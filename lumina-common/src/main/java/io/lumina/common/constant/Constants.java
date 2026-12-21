@@ -83,6 +83,12 @@ public class Constants {
      */
     public static final Integer STATUS_INACTIVE = 0;
 
+    /**
+     * 网关转发请求时附带的内部令牌头：业务服务配置了 lumina.security.gateway.token 后，
+     * 只接受带正确令牌的请求，防止直连服务端口伪造身份头
+     */
+    public static final String GATEWAY_TOKEN_HEADER = "X-Lumina-Gateway-Token";
+
     private Constants() {
         throw new UnsupportedOperationException("Constant class cannot be instantiated");
     }

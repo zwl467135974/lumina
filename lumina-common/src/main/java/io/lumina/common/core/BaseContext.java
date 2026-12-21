@@ -227,7 +227,7 @@ public class BaseContext {
     // ==================== 会话模式（v3.13 plan/build/yolo） ====================
 
     /**
-     * 会话 ID 绑定的执行模式（PLAN/BUILD/YOLO），未设置时为 null（等价 BUILD 行为）
+     * 会话 ID 绑定的执行模式（PLAN/BUILD/YOLO）；未设置（null）表示非交互入口，默认确认规则不生效
      */
     private static final ThreadLocal<String> SESSION_MODE = new ThreadLocal<>();
 
@@ -235,8 +235,9 @@ public class BaseContext {
      * 设置会话执行模式（Agent 执行入口调用，工具安全管线通过 {@link #getSessionMode()} 读取）
      *
      * <p>取值：{@code PLAN}（只读约束：非可证明只读的工具调用被构造性阻断）、
-     * {@code BUILD}（默认：审批管线语义不变）、{@code YOLO}（跳过人工审批，
-     * 但平台 DENY 与单调守卫仍然生效）。
+     * {@code BUILD}（交互入口默认：非只读调用需人工确认）、{@code YOLO}（跳过人工审批，
+     * 但平台 DENY 与单调守卫仍然生效）；未设置表示非交互入口（OpenAI 兼容、A2A、
+     * 异步任务、工作流），默认确认规则不生效，只有名单策略。
      *
      * @param sessionMode 会话模式（null 等同未设置）
      */

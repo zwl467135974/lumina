@@ -7,6 +7,7 @@ import io.lumina.base.infrastructure.mapper.PermissionMapper;
 import io.lumina.base.infrastructure.mapper.RoleMapper;
 import io.lumina.base.infrastructure.mapper.RolePermissionMapper;
 import io.lumina.base.infrastructure.mapper.UserRoleMapper;
+import io.lumina.base.service.UserIdentityService;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.exception.BusinessException;
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -46,6 +48,9 @@ class RoleServiceImplTest {
 
     @Mock
     private PermissionMapper permissionMapper;
+
+    @Mock
+    private UserIdentityService userIdentityService;
 
     @AfterEach
     void tearDown() {
@@ -79,6 +84,24 @@ class RoleServiceImplTest {
 
         assertThatThrownBy(() -> roleService.createRole(dto))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void updatingARoleRefreshesTheSnapshotsOfItsMembers() {
+        BaseContext.setTenantId(1L);
+        UpdateRoleDTO dto = new UpdateRoleDTO();
+        dto.setRoleId(10L);
+        dto.setRoleName("新名称");
+        RoleDO role = new RoleDO();
+        role.setRoleId(10L);
+        role.setTenantId(1L);
+        when(roleMapper.selectById(10L)).thenReturn(role);
+        when(roleMapper.updateById(role)).thenReturn(1);
+
+        assertThat(roleService.updateRole(dto)).isTrue();
+
+        // 只刷新持有该角色的用户，而不是让所有人重新登录
+        verify(userIdentityService).refreshByRoleAfterCommit(10L);
     }
 
     @Test

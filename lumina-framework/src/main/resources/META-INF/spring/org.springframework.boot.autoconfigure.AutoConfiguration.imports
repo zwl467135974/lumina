@@ -6,3 +6,5 @@ io.lumina.framework.config.SpringDocConfig
 io.lumina.framework.cache.RedisCacheManager
 io.lumina.framework.context.ContextPropagationAutoConfiguration
 io.lumina.framework.web.LogWebMvcAutoConfiguration
+io.lumina.framework.mybatis.TenantLineAutoConfiguration
+io.lumina.framework.web.IdentityWebAutoConfiguration

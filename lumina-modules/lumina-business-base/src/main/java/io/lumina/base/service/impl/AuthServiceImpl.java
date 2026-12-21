@@ -10,7 +10,10 @@ import io.lumina.base.infrastructure.mapper.UserMapper;
 import io.lumina.base.infrastructure.mapper.RoleMapper;
 import io.lumina.base.infrastructure.mapper.PermissionMapper;
 import io.lumina.base.service.AuthService;
+import io.lumina.base.service.TenantLoginService;
 import io.lumina.base.service.OnlineUserService;
+import io.lumina.base.service.UserIdentityService;
+import io.lumina.common.core.BaseContext;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.core.R;
 import io.lumina.common.exception.BusinessException;
@@ -48,12 +51,15 @@ public class AuthServiceImpl implements AuthService {
 
     private final OnlineUserService onlineUserService;
 
+    private final UserIdentityService userIdentityService;
+
+    private final TenantLoginService tenantLoginService;
+
     @Override
     public LoginVO login(LoginDTO loginDTO) {
-        log.info("用户登录请求: tenantId={}, username={}", loginDTO.getTenantId(), loginDTO.getUsername());
-
-        // 1. 确定租户 ID（默认为 0，即系统租户）
-        Long tenantId = loginDTO.getTenantId() != null ? loginDTO.getTenantId() : 0L;
+        // 1. 识别租户：租户编码 → 访问域名 → 平台租户（默认），规则见 TenantLoginService
+        Long tenantId = tenantLoginService.resolveTenant(loginDTO.getTenantCode(), loginDTO.getTenantId());
+        log.info("用户登录请求: tenantId={}, username={}", tenantId, loginDTO.getUsername());
 
         // 2. 查询用户（支持租户隔离）
         UserDO userDO = userMapper.selectByTenantIdAndUsername(tenantId, loginDTO.getUsername());
@@ -90,8 +96,25 @@ public class AuthServiceImpl implements AuthService {
 
     /**
      * 装载角色/权限并签发 JWT（账号密码登录与 OAuth2 三方登录共用）
+     *
+     * <p>登录发生在身份建立之前，线程上没有租户上下文，租户行过滤器会按系统租户（0）过滤——
+     * 非系统租户的用户因此查不到自己的角色，被拒以"用户没有有效的角色"。装载期间按用户所属
+     * 租户过滤，结束后恢复原上下文。
      */
     private LoginVO issueLogin(UserDO userDO) {
+        // 租户停用或到期后其用户不能再登录（平台租户不受约束）
+        userIdentityService.requireUsableTenant(userDO.getTenantId());
+
+        Long outerTenantId = BaseContext.getTenantId();
+        BaseContext.setTenantId(userDO.getTenantId());
+        try {
+            return loadRolesAndIssue(userDO);
+        } finally {
+            BaseContext.setTenantId(outerTenantId);
+        }
+    }
+
+    private LoginVO loadRolesAndIssue(UserDO userDO) {
         // 1. 转换为领域模型
         User user = toDomain(userDO);
 
@@ -134,9 +157,8 @@ public class AuthServiceImpl implements AuthService {
 
         String token = jwtUtil.generateToken(user.getUsername(), claims);
 
-        // 5. 缓存权限快照（供 Gateway 实时读取）
-        redisCacheManager.cachePermissionSnapshot(user.getUserId(),
-                String.join(",", user.getPermissionCodes()));
+        // 5. 建立身份快照：网关与单体过滤器每个请求以它为准（角色、权限、启用状态、会话下限）
+        userIdentityService.recordLogin(user.getUserId(), user.getRoleCodes(), user.getPermissionCodes());
 
         // 6. 记录在线用户
         onlineUserService.recordLogin(user.getUserId(), user.getUsername());

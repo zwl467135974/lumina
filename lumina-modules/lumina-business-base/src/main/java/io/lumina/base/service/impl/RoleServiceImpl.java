@@ -16,10 +16,10 @@ import io.lumina.base.infrastructure.mapper.RoleMapper;
 import io.lumina.base.infrastructure.mapper.RolePermissionMapper;
 import io.lumina.base.infrastructure.mapper.UserRoleMapper;
 import io.lumina.base.service.RoleService;
+import io.lumina.base.service.UserIdentityService;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.exception.BusinessException;
-import io.lumina.framework.cache.RedisCacheManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
@@ -45,7 +45,7 @@ public class RoleServiceImpl implements RoleService {
     private final RolePermissionMapper rolePermissionMapper;
     private final UserRoleMapper userRoleMapper;
     private final PermissionMapper permissionMapper;
-    private final RedisCacheManager redisCacheManager;
+    private final UserIdentityService userIdentityService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -127,7 +127,7 @@ public class RoleServiceImpl implements RoleService {
         // 5. 更新
         int result = roleMapper.updateById(roleDO);
 
-        redisCacheManager.evictAllPermissionSnapshots();
+        userIdentityService.refreshByRoleAfterCommit(dto.getRoleId());
 
         log.info("角色更新成功: roleId={}", dto.getRoleId());
         return result > 0;
@@ -170,7 +170,7 @@ public class RoleServiceImpl implements RoleService {
         // 6. 逻辑删除角色
         int result = roleMapper.deleteById(roleId);
 
-        redisCacheManager.evictAllPermissionSnapshots();
+        userIdentityService.refreshByRoleAfterCommit(roleId);
 
         log.info("角色删除成功: roleId={}", roleId);
         return result > 0;
@@ -291,7 +291,7 @@ public class RoleServiceImpl implements RoleService {
         }
         rolePermissionMapper.insertBatch(rpDOs);
 
-        redisCacheManager.evictAllPermissionSnapshots();
+        userIdentityService.refreshByRoleAfterCommit(dto.getRoleId());
 
         log.info("权限分配成功: roleId={}", dto.getRoleId());
         return true;

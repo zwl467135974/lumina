@@ -1,11 +1,13 @@
 package io.lumina.gateway.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import io.lumina.common.constant.Constants;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 
@@ -37,9 +39,14 @@ public class ApiTokenValidationClient {
 
     private final WebClient webClient;
 
+    /** 与下游服务共享的内部令牌；base 配置了校验后，不带令牌的内部调用会被当成直连请求拒绝 */
+    private final String gatewayToken;
+
     public ApiTokenValidationClient(WebClient.Builder loadBalancedWebClientBuilder,
-                                    @Value("${lumina.api-token.base-service:http://lumina-business-base}") String baseServiceUrl) {
+                                    @Value("${lumina.api-token.base-service:http://lumina-business-base}") String baseServiceUrl,
+                                    @Value("${lumina.security.gateway.token:}") String gatewayToken) {
         this.webClient = loadBalancedWebClientBuilder.baseUrl(baseServiceUrl).build();
+        this.gatewayToken = gatewayToken;
     }
 
     /**
@@ -49,10 +56,15 @@ public class ApiTokenValidationClient {
      * @return 关联用户信息；无效/过期/调用失败时返回空 Mono（fail-closed）
      */
     public Mono<ApiTokenUser> validate(String cleartext) {
-        return webClient.post()
+        WebClient.RequestHeadersSpec<?> request = webClient.post()
                 .uri(VALIDATE_URI)
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(Map.of("token", cleartext))
+                .bodyValue(Map.of("token", cleartext));
+        if (StringUtils.hasText(gatewayToken)) {
+            // 这是网关自己发起的调用，不经过 GatewayTokenGlobalFilter，需要手动带上内部令牌
+            request = request.header(Constants.GATEWAY_TOKEN_HEADER, gatewayToken);
+        }
+        return request
                 .retrieve()
                 .bodyToMono(ValidateResponse.class)
                 .timeout(VALIDATE_TIMEOUT)

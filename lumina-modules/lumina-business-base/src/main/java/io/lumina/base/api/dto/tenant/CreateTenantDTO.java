@@ -2,6 +2,7 @@ package io.lumina.base.api.dto.tenant;
 
 import io.lumina.common.core.BaseDTO;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -21,6 +22,7 @@ public class CreateTenantDTO extends BaseDTO {
      */
     @NotBlank(message = "租户编码不能为空")
     @Size(min = 2, max = 50, message = "租户编码长度必须在2-50之间")
+    @Pattern(regexp = "^[A-Za-z0-9_-]+$", message = "租户编码只能包含字母、数字、下划线和连字符")
     private String tenantCode;
 
     /**

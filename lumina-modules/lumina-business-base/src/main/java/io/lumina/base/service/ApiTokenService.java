@@ -46,6 +46,13 @@ public interface ApiTokenService {
     void revokeToken(Long id);
 
     /**
+     * 清除某用户全部 API Token 的校验缓存（账号停用、删除后调用，立即生效）
+     *
+     * @param userId 用户 ID
+     */
+    void evictCachesForUser(Long userId);
+
+    /**
      * 查询当前用户的 Token 列表（不含哈希与明文）
      *
      * @param userId 用户 ID

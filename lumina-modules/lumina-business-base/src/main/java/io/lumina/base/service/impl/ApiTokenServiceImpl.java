@@ -9,9 +9,11 @@ import io.lumina.base.infrastructure.entity.UserDO;
 import io.lumina.base.infrastructure.mapper.ApiTokenMapper;
 import io.lumina.base.infrastructure.mapper.UserMapper;
 import io.lumina.base.service.ApiTokenService;
+import io.lumina.base.service.UserIdentityService;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.exception.BusinessException;
+import io.lumina.common.identity.IdentityDecision;
 import io.lumina.framework.cache.RedisCacheManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -89,6 +91,8 @@ public class ApiTokenServiceImpl implements ApiTokenService {
 
     private final RedisCacheManager redisCacheManager;
 
+    private final UserIdentityService userIdentityService;
+
     /**
      * 异步更新 last_used_at 用线程池（复用审计线程池，写失败不影响主流程）
      */
@@ -143,6 +147,11 @@ public class ApiTokenServiceImpl implements ApiTokenService {
                 redisCacheManager.delete(cacheKey);
                 return null;
             }
+            // 缓存窗口内账号可能已被停用、租户可能已停用或到期：每次校验都补一次即时判断
+            if (accessDenied(cached)) {
+                redisCacheManager.delete(cacheKey);
+                return null;
+            }
             return cached;
         }
 
@@ -165,6 +174,10 @@ public class ApiTokenServiceImpl implements ApiTokenService {
         userVO.setScopes(tokenDO.getScopes());
         userVO.setRoles(DEFAULT_TOKEN_ROLE);
         userVO.setExpiresAt(tokenDO.getExpiresAt());
+
+        if (accessDenied(userVO)) {
+            return null;
+        }
 
         redisCacheManager.set(cacheKey, userVO, TOKEN_CACHE_TTL);
 
@@ -208,6 +221,30 @@ public class ApiTokenServiceImpl implements ApiTokenService {
         return apiTokenMapper.selectList(wrapper).stream()
                 .map(this::toVO)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    public void evictCachesForUser(Long userId) {
+        List<ApiTokenDO> tokens = apiTokenMapper.selectList(new LambdaQueryWrapper<ApiTokenDO>()
+                .eq(ApiTokenDO::getUserId, userId));
+        for (ApiTokenDO token : tokens) {
+            redisCacheManager.delete(TOKEN_CACHE_KEY_PREFIX + token.getTokenHash());
+        }
+        log.info("清除用户 API Token 校验缓存: userId={}, count={}", userId, tokens.size());
+    }
+
+    /**
+     * 账号或租户当前不可用
+     */
+    private boolean accessDenied(ApiTokenUserVO userVO) {
+        IdentityDecision decision = userIdentityService.checkApiTokenAccess(
+                userVO.getUserId(), userVO.getTenantId());
+        if (decision == null) {
+            return false;
+        }
+        log.warn("API Token 访问被拒绝: userId={}, tenantId={}, reason={}",
+                userVO.getUserId(), userVO.getTenantId(), decision.getReason());
+        return true;
     }
 
     /**

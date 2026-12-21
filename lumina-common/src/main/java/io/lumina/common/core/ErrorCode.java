@@ -44,12 +44,17 @@ public enum ErrorCode {
     CONFLICT(409, 409, "资源冲突"),
     TOO_MANY_REQUESTS(429, 429, "请求过于频繁"),
     INTERNAL_ERROR(500, 500, "系统内部错误"),
+    SERVICE_UNAVAILABLE(503, 503, "服务暂不可用，请稍后重试"),
 
     // ==================== 认证 1000-1999 ====================
     TOKEN_INVALID(401, 1001, "Token 无效或已过期"),
     TOKEN_MISSING(401, 1002, "未提供有效的 Token"),
     LOGIN_FAILED(400, 1003, "用户名或密码错误"),
     REFRESH_TOKEN_INVALID(401, 1004, "刷新令牌无效"),
+    SESSION_REVOKED(401, 1005, "会话已失效，请重新登录"),
+    SESSION_ACCOUNT_DISABLED(401, 1006, "账号已被停用"),
+    /** 与 {@link #CONFLICT} 同状态码，供幂等护栏区分"重复提交"与其它冲突 */
+    DUPLICATE_REQUEST(409, 1007, "请求正在处理中，请勿重复提交"),
 
     // ==================== 用户 10000-10999 ====================
     USER_NOT_FOUND(404, 10001, "用户不存在"),
@@ -81,6 +86,9 @@ public enum ErrorCode {
     TENANT_ALREADY_EXISTS(409, 13002, "租户已存在"),
     TENANT_DISABLED(403, 13003, "租户已禁用"),
     TENANT_IN_USE(409, 13004, "租户下存在用户，无法删除"),
+    TENANT_EXPIRED(403, 13005, "租户已到期"),
+    TENANT_CODE_INVALID(400, 13006, "租户编码不合法"),
+    TENANT_NOT_IDENTIFIED(400, 13007, "无法识别租户，请填写租户编码"),
 
     // ==================== 字典 14000-14999 ====================
     DICT_TYPE_NOT_FOUND(404, 14001, "字典类型不存在"),

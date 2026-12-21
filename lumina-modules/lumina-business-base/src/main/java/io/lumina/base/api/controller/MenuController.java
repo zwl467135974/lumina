@@ -1,6 +1,5 @@
 package io.lumina.base.api.controller;
 
-import io.lumina.base.annotation.RequirePermission;
 import io.lumina.base.api.vo.permission.PermissionVO;
 import io.lumina.base.service.PermissionService;
 import io.lumina.common.core.BaseContext;
@@ -41,9 +40,11 @@ public class MenuController {
 
     /**
      * 获取当前用户的菜单树
+     *
+     * <p>不设权限注解：任何已登录用户都可以取自己的菜单，方法内部已按用户权限过滤。
+     * 此前标注的 {@code system:menu:list} 在权限表中并不存在，非超级管理员一律 403，侧边栏只剩仪表盘。
      */
     @GetMapping
-    @RequirePermission("system:menu:list")
     @Operation(summary = "获取当前用户菜单", description = "从权限表查询菜单类型记录，按用户权限过滤")
     public R<List<MenuVO>> getCurrentUserMenus() {
         List<PermissionVO> allMenus = permissionService.listAllPermissions().stream()

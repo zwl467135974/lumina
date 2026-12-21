@@ -15,12 +15,14 @@ import io.lumina.base.infrastructure.entity.UserRoleDO;
 import io.lumina.base.infrastructure.mapper.RoleMapper;
 import io.lumina.base.infrastructure.mapper.UserMapper;
 import io.lumina.base.infrastructure.mapper.UserRoleMapper;
+import io.lumina.base.service.ApiTokenService;
+import io.lumina.base.service.OnlineUserService;
+import io.lumina.base.service.UserIdentityService;
 import io.lumina.base.service.UserService;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.exception.BusinessException;
 import io.lumina.common.util.PasswordUtil;
-import io.lumina.framework.cache.RedisCacheManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
@@ -45,7 +47,11 @@ public class UserServiceImpl implements UserService {
     private final UserMapper userMapper;
     private final RoleMapper roleMapper;
     private final UserRoleMapper userRoleMapper;
-    private final RedisCacheManager redisCacheManager;
+    private final UserIdentityService userIdentityService;
+
+    private final ApiTokenService apiTokenService;
+
+    private final OnlineUserService onlineUserService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -105,7 +111,18 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权限操作此用户");
         }
 
-        // 3. 更新字段
+        // 3. 停用保护：不能停用当前登录的账号，也不能停用系统管理员
+        Integer previousStatus = userDO.getStatus();
+        if (dto.getStatus() != null && dto.getStatus() == 0) {
+            if (dto.getUserId().equals(BaseContext.getUserId())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "不能停用当前登录的账号");
+            }
+            if (userDO.getTenantId() == 0 && "admin".equals(userDO.getUsername())) {
+                throw new BusinessException(ErrorCode.USER_IS_ADMIN, "不能停用系统管理员");
+            }
+        }
+
+        // 4. 更新字段
         if (dto.getNickname() != null) {
             userDO.setNickname(dto.getNickname());
         }
@@ -122,8 +139,21 @@ public class UserServiceImpl implements UserService {
             userDO.setStatus(dto.getStatus());
         }
 
-        // 4. 更新
+        boolean statusChanged = dto.getStatus() != null && !dto.getStatus().equals(previousStatus);
+
+        // 5. 停用即撤销会话：在事务内执行，撤销失败则停用一并失败
+        if (statusChanged && dto.getStatus() == 0) {
+            userIdentityService.revokeSessions(dto.getUserId());
+        }
+
+        // 6. 更新
         int result = userMapper.updateById(userDO);
+
+        if (statusChanged) {
+            // 提交后刷新身份快照（启用状态），并清掉该用户 API Token 的校验缓存
+            userIdentityService.refreshAfterCommit(dto.getUserId());
+            apiTokenService.evictCachesForUser(dto.getUserId());
+        }
 
         log.info("用户更新成功: userId={}", dto.getUserId());
         return result > 0;
@@ -150,8 +180,22 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException(ErrorCode.USER_IS_ADMIN, "不能删除系统管理员");
         }
 
-        // 4. 逻辑删除（deleteById 自动处理 @TableLogic 字段，updateById 会忽略逻辑删除字段）
+        // 4. 撤销会话并清除 API Token 校验缓存（事务内：失败则删除一并失败）
+        userIdentityService.revokeSessions(userId);
+        apiTokenService.evictCachesForUser(userId);
+
+        // 5. 逻辑删除（deleteById 自动处理 @TableLogic 字段，updateById 会忽略逻辑删除字段）
         int result = userMapper.deleteById(userId);
+
+        // 6. 提交后清除身份快照：之后该用户的任何 Token 都无法通过认证
+        userIdentityService.purgeAfterCommit(userId);
+
+        // 7. 移除在线记录（展示用，失败不影响删除）
+        try {
+            onlineUserService.recordLogout(userId);
+        } catch (Exception e) {
+            log.warn("移除在线记录失败（不影响删除用户）: userId={}, error={}", userId, e.getMessage());
+        }
 
         log.info("用户删除成功: userId={}", userId);
         return result > 0;
@@ -310,7 +354,7 @@ public class UserServiceImpl implements UserService {
         }
         userRoleMapper.insertBatch(userRoleDOs);
 
-        redisCacheManager.evictPermissionSnapshot(dto.getUserId());
+        userIdentityService.refreshAfterCommit(dto.getUserId());
 
         log.info("角色分配成功: userId={}", dto.getUserId());
         return true;
@@ -336,6 +380,9 @@ public class UserServiceImpl implements UserService {
         if (!userDO.getTenantId().equals(BaseContext.getTenantId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权限操作此用户");
         }
+
+        // 重置密码后原有会话全部失效（事务内撤销：撤销失败则重置一并失败）
+        userIdentityService.revokeSessions(dto.getUserId());
 
         // 4. 更新密码
         userDO.setPassword(PasswordUtil.hash(dto.getNewPassword()));
@@ -371,6 +418,9 @@ public class UserServiceImpl implements UserService {
         if (dto.getOldPassword().equals(dto.getNewPassword())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "新密码不能与当前密码相同");
         }
+
+        // 修改密码后全部会话（含当前会话）失效，前端提示重新登录
+        userIdentityService.revokeSessions(userId);
 
         // 5. 更新密码
         userDO.setPassword(PasswordUtil.hash(dto.getNewPassword()));

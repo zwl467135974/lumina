@@ -16,6 +16,10 @@ public class Tenant implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
+    /** 租户编码规则：字母、数字、下划线、连字符，长度 2-50（创建时统一转成大写后再校验） */
+    public static final java.util.regex.Pattern CODE_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Z0-9_-]{2,50}$");
+
     /**
      * 租户 ID
      */
@@ -122,10 +126,16 @@ public class Tenant implements Serializable {
         if (tenantCode == null || tenantCode.trim().isEmpty()) {
             throw new IllegalArgumentException("租户编码不能为空");
         }
-        String codeRegex = "^[A-Z0-9_]+$";
-        if (!tenantCode.matches(codeRegex)) {
-            throw new IllegalArgumentException("租户编码只能包含大写字母、数字和下划线");
+        if (!CODE_PATTERN.matcher(normalizeCode(tenantCode)).matches()) {
+            throw new IllegalArgumentException("租户编码只能包含字母、数字、下划线和连字符，长度 2-50");
         }
+    }
+
+    /**
+     * 规范化租户编码：去掉首尾空白并转成大写。编码是登录标识（登录时大小写不敏感）与子域名标签
+     */
+    public static String normalizeCode(String tenantCode) {
+        return tenantCode == null ? null : tenantCode.trim().toUpperCase(java.util.Locale.ROOT);
     }
 
     /**

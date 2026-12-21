@@ -1,5 +1,6 @@
 package io.lumina.base.api.dto.tenant;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import io.lumina.common.core.BaseDTO;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -47,12 +48,13 @@ public class UpdateTenantDTO extends BaseDTO {
     private String email;
 
     /**
-     * 状态（0-禁用，1-启用）
+     * 过期时间（必须晚于当前时间）。不传表示保持不变
      */
-    private Integer status;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+    private LocalDateTime expireTime;
 
     /**
-     * 过期时间（NULL表示永久）
+     * 是否设为永久有效（清除过期时间）；与 expireTime 不能同时提供
      */
-    private LocalDateTime expireTime;
+    private Boolean permanent;
 }

@@ -54,6 +54,13 @@ public class JwtUtil implements InitializingBean {
     }
 
     /**
+     * Token 有效期（毫秒，来自配置）。身份快照等与会话生命周期相关的缓存据此设定 TTL
+     */
+    public long getExpirationTime() {
+        return expirationTime;
+    }
+
+    /**
      * 生成密钥
      */
     private SecretKey getSignKey() {

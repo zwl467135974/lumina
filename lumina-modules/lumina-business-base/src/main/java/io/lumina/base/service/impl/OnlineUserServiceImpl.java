@@ -2,8 +2,8 @@ package io.lumina.base.service.impl;
 
 import io.lumina.base.api.vo.user.OnlineUserVO;
 import io.lumina.base.service.OnlineUserService;
-import io.lumina.common.core.ErrorCode;
-import io.lumina.common.exception.BusinessException;
+import io.lumina.base.service.UserIdentityService;
+import io.lumina.common.util.JwtUtil;
 import io.lumina.framework.cache.RedisCacheManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,12 +34,20 @@ public class OnlineUserServiceImpl implements OnlineUserService {
 
     private final RedisCacheManager redisCacheManager;
 
+    private final UserIdentityService userIdentityService;
+
+    private final JwtUtil jwtUtil;
+
     @Override
     public List<OnlineUserVO> listOnline(String username) {
         Collection<String> members = redisCacheManager.zRange(ONLINE_KEY);
         if (members == null || members.isEmpty()) {
             return List.of();
         }
+
+        // 在线记录没有逐成员的过期时间：登录时间早于一个 Token 有效期的会话必然已失效，读取时顺手清掉，
+        // 否则被删除、被强制下线（未走登出）的用户会永远显示为在线
+        long staleBefore = System.currentTimeMillis() - jwtUtil.getExpirationTime();
 
         List<OnlineUserVO> result = new ArrayList<>();
         for (String entry : members) {
@@ -55,11 +63,16 @@ public class OnlineUserServiceImpl implements OnlineUserService {
             }
             String uname = parts[1];
 
+            Double score = redisCacheManager.zScore(ONLINE_KEY, entry);
+            if (score != null && score.longValue() < staleBefore) {
+                redisCacheManager.zRemove(ONLINE_KEY, entry);
+                continue;
+            }
+
             if (StringUtils.hasText(username) && !uname.toLowerCase().contains(username.toLowerCase())) {
                 continue;
             }
 
-            Double score = redisCacheManager.zScore(ONLINE_KEY, entry);
             LocalDateTime loginTime = null;
             if (score != null) {
                 loginTime = LocalDateTime.ofInstant(
@@ -77,20 +90,22 @@ public class OnlineUserServiceImpl implements OnlineUserService {
 
     @Override
     public void forceLogout(Long userId) {
-        Collection<String> members = redisCacheManager.zRange(ONLINE_KEY);
-        boolean found = false;
-        if (members != null) {
-            for (String entry : members) {
-                if (entry.startsWith(userId + ":")) {
-                    redisCacheManager.zRemove(ONLINE_KEY, entry);
-                    found = true;
-                    break;
+        // 先撤销会话：只从在线列表里移除并不能让 Token 失效。用户不存在时抛 USER_NOT_FOUND
+        userIdentityService.revokeSessions(userId);
+
+        // 再移除在线记录（展示用，失败不影响下线结果）
+        try {
+            Collection<String> members = redisCacheManager.zRange(ONLINE_KEY);
+            if (members != null) {
+                for (String entry : members) {
+                    if (entry.startsWith(userId + ":")) {
+                        redisCacheManager.zRemove(ONLINE_KEY, entry);
+                        break;
+                    }
                 }
             }
-        }
-        if (!found) {
-            log.warn("强制下线失败，用户不在线: userId={}", userId);
-            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+        } catch (Exception e) {
+            log.warn("移除在线记录失败（不影响强制下线）: userId={}, error={}", userId, e.getMessage());
         }
         log.info("强制下线用户: userId={}", userId);
     }

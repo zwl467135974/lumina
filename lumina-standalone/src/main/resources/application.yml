@@ -109,6 +109,37 @@ lumina:
     secret-key: ${LUMINA_JWT_SECRET:dev-only-secret-please-change-for-production-use-at-least-32-chars-standalone}
     expiration: 604800000
 
+  # 权限校验范围（framework 的 IdentityWebAutoConfiguration 读取）：all = 校验 /api/** 与 /v1/** 上的
+  # @RequirePermission（默认）；base-only = 只校验 /api/v1/base/**（v3.15 之前的行为，升级后如需临时回退可用）
+  security:
+    permission-check:
+      scope: ${LUMINA_PERMISSION_CHECK_SCOPE:all}
+    # 网关信任仅用于微服务模式（服务只接受带网关令牌的请求）。单体模式由 StandaloneJwtFilter 就地认证、
+    # 并在入口剥离客户端携带的身份头，没有这条信任通道——显式关闭强制校验（默认 required=true 会让
+    # 未配置令牌的服务拒绝启动），令牌恒为空，即使环境里设了 LUMINA_GATEWAY_TOKEN 也不会拒收请求
+    gateway:
+      required: false
+      token: ""
+    # 会话撤销校验：每个请求都到 Redis 确认 Token 没有被撤销（登出、停用、强制下线、改密码、
+    # 租户停用/到期）。Redis 不可读时：closed（默认）拒绝并返回 503——撤销保证不因基础设施故障而失效；
+    # open 退回只信 JWT claims 的旧行为（签发后 7 天内停用、改权限都不生效），仅在明确接受时使用。
+    revocation:
+      fail-mode: ${LUMINA_REVOCATION_FAIL_MODE:closed}
+
+  # 租户登录（base）：登录时按 租户编码 → 访问域名 → 平台租户 的顺序识别租户
+  tenant:
+    login:
+      # 平台租户（系统管理员所在，tenant_id=0）的保留编码：登录时输入它即登录平台租户，租户不能占用
+      platform-tenant-code: PLATFORM
+      # 未提供编码也未识别出租户时，默认登录平台租户（系统管理员无需填写编码）
+      allow-platform-login: ${LUMINA_TENANT_ALLOW_PLATFORM_LOGIN:true}
+      # true = 必须提供租户编码（或经访问域名识别），上面的默认不再生效
+      require-code: ${LUMINA_TENANT_REQUIRE_CODE:false}
+      # 多租户子域名基域（如 app.example.com）：acme.app.example.com 识别为租户 ACME，登录页据此隐藏租户字段。
+      # 留空不启用。只在网关/反向代理会正确写入 X-Forwarded-Host 时才配置
+      base-domain: ${LUMINA_TENANT_BASE_DOMAIN:}
+
+
   # CORS（framework WebMvcConfig 读取）
   cors:
     allowed-origins: ${LUMINA_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
@@ -118,6 +149,8 @@ lumina:
     paths:
       - /api/v1/auth/login
       - /api/v1/base/auth/login
+      # 登录页配置（租户字段呈现方式），无需登录
+      - /api/v1/base/auth/login-config
       - /api/v1/base/auth/oauth2/**
       - /actuator/health
       - /actuator/info
@@ -203,6 +236,21 @@ lumina:
       vertex-ai: ${LLM_VERTEX_AI:false}           # true 启用 Vertex AI 模式
       project-id: ${LLM_PROJECT_ID:}              # GCP 项目 ID
       location: ${LLM_LOCATION:us-central1}       # GCP 区域
+    # 工具安全管线（拦截器链 → 审批 → 单调守卫，fail-closed）。
+    # 默认策略：有人在环的调用里，非"可证明只读"的工具（会修改数据或对外发起请求）必须人工确认，
+    # 只读工具直接执行；OpenAI 兼容、A2A、异步任务、工作流不带会话模式，默认不确认，行为不变。
+    # 回退到"只按名单确认"的旧策略：ask-non-readonly=false（或整个管线 enabled=false）。
+    tool:
+      security:
+        enabled: ${LUMINA_TOOL_SECURITY_ENABLED:true}
+        ask-non-readonly: ${LUMINA_TOOL_ASK_NON_READONLY:true}           # BUILD 会话模式下非只读调用转人工确认
+        external-ask-non-readonly: ${LUMINA_TOOL_EXTERNAL_ASK:false}     # 非交互入口是否也确认（需经通知审批）
+        readonly-auto-approve: ${LUMINA_TOOL_READONLY_AUTO_APPROVE:true}  # 可证明只读的工具免确认
+        approval-timeout-seconds: ${LUMINA_TOOL_APPROVAL_TIMEOUT:120}     # 等待确认的时限，超时按拒绝处理
+        # deny-tools: []          # 平台禁用的工具（命中即拒绝），如 ["util.httpRequest"]
+        # approval-tools: []      # 无论是否只读都需确认的工具，如 ["code.execute"]
+        # approver-user-ids: []   # 审批人用户 ID；留空通知发起人
+        # readonly-tools: []      # 给无法改源码的第三方工具补标只读，支持前缀通配 mcp__x__get*
 
   # 语音（默认 DashScope：paraformer 识别 + cosyvoice 合成；可切 openai 兼容平台如硅基流动）
   speech:

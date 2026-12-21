@@ -6,7 +6,7 @@ import io.lumina.base.api.dto.dict.UpdateDictItemDTO;
 import io.lumina.base.api.dto.dict.UpdateDictTypeDTO;
 import io.lumina.base.api.vo.dict.DictItemVO;
 import io.lumina.base.api.vo.dict.DictTypeVO;
-import io.lumina.base.annotation.RequirePermission;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.base.service.DictService;
 import io.lumina.common.core.R;
 import io.lumina.framework.audit.annotation.Audit;

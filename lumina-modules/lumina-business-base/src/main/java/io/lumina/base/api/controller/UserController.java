@@ -8,7 +8,7 @@ import io.lumina.base.api.dto.user.ResetPasswordDTO;
 import io.lumina.base.api.dto.user.UpdateUserDTO;
 import io.lumina.base.api.dto.user.UserQueryDTO;
 import io.lumina.base.api.vo.user.UserVO;
-import io.lumina.base.annotation.RequirePermission;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.base.service.UserService;
 import io.lumina.common.core.R;
 import io.lumina.common.core.BaseContext;

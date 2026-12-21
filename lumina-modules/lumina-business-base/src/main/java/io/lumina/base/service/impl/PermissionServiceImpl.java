@@ -9,9 +9,9 @@ import io.lumina.base.infrastructure.entity.RolePermissionDO;
 import io.lumina.base.infrastructure.mapper.PermissionMapper;
 import io.lumina.base.infrastructure.mapper.RolePermissionMapper;
 import io.lumina.base.service.PermissionService;
+import io.lumina.base.service.UserIdentityService;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.exception.BusinessException;
-import io.lumina.framework.cache.RedisCacheManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
@@ -29,7 +29,7 @@ public class PermissionServiceImpl implements PermissionService {
 
     private final PermissionMapper permissionMapper;
     private final RolePermissionMapper rolePermissionMapper;
-    private final RedisCacheManager redisCacheManager;
+    private final UserIdentityService userIdentityService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -91,7 +91,7 @@ public class PermissionServiceImpl implements PermissionService {
 
         int result = permissionMapper.updateById(permissionDO);
         log.info("权限更新成功: permissionId={}", dto.getPermissionId());
-        redisCacheManager.evictAllPermissionSnapshots();
+        userIdentityService.refreshByPermissionAfterCommit(dto.getPermissionId());
         return result > 0;
     }
 
@@ -109,7 +109,7 @@ public class PermissionServiceImpl implements PermissionService {
         int result = permissionMapper.deleteById(permissionId);
 
         log.info("权限删除成功: permissionId={}", permissionId);
-        redisCacheManager.evictAllPermissionSnapshots();
+        userIdentityService.refreshByPermissionAfterCommit(permissionId);
         return result > 0;
     }
 

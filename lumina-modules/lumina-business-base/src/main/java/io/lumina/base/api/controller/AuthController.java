@@ -1,8 +1,11 @@
 package io.lumina.base.api.controller;
 
 import io.lumina.base.api.dto.LoginDTO;
+import io.lumina.base.api.vo.LoginConfigVO;
 import io.lumina.base.api.vo.LoginVO;
 import io.lumina.base.service.AuthService;
+import io.lumina.base.service.TenantLoginService;
+import io.lumina.base.service.UserIdentityService;
 import io.lumina.common.core.R;
 import io.lumina.common.core.LoginUser;
 import io.lumina.common.util.JwtUtil;
@@ -38,6 +41,19 @@ public class AuthController {
     private final AuthService authService;
 
     private final JwtUtil jwtUtil;
+
+    private final TenantLoginService tenantLoginService;
+
+    private final UserIdentityService userIdentityService;
+
+    /**
+     * 登录页配置（无需登录）：租户字段的呈现方式、按访问域名识别出的租户
+     */
+    @GetMapping("/login-config")
+    @Operation(summary = "登录页配置", description = "返回登录页如何呈现租户字段；按访问域名识别出租户时无需填写")
+    public R<LoginConfigVO> loginConfig() {
+        return R.success(tenantLoginService.loginConfig());
+    }
 
     /**
      * 用户登录
@@ -84,6 +100,9 @@ public class AuthController {
         // 验证并解析 token
         try {
             LoginUser loginUser = jwtUtil.parseTokenToLoginUser(token);
+            loginUser.setToken(token);
+            // 角色、权限以身份快照为准：JWT 里的只是签发时的副本，之后的权限调整在这里即时反映到前端菜单
+            userIdentityService.applyCurrentIdentity(loginUser);
 
             return R.success(loginUser);
         } catch (Exception e) {

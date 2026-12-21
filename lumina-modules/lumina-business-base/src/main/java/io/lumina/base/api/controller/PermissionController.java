@@ -3,7 +3,7 @@ package io.lumina.base.api.controller;
 import io.lumina.base.api.dto.permission.CreatePermissionDTO;
 import io.lumina.base.api.dto.permission.UpdatePermissionDTO;
 import io.lumina.base.api.vo.permission.PermissionVO;
-import io.lumina.base.annotation.RequirePermission;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.base.service.PermissionService;
 import io.lumina.common.core.R;
 import io.lumina.framework.audit.annotation.Audit;
@@ -34,9 +34,12 @@ public class PermissionController {
 
     /**
      * 获取权限树
+     *
+     * <p>权限树同时是"给角色分配权限"对话框的数据来源，所以持有分配权限（{@code system:role:assign}）
+     * 的角色管理员也必须能取到它，不必另外持有权限管理菜单。
      */
     @GetMapping("/tree")
-    @RequirePermission("system:permission:list")
+    @RequirePermission({"system:permission:tree", "system:role:assign"})
     public R<List<PermissionVO>> getPermissionTree() {
         log.info("查询权限树");
         List<PermissionVO> tree = permissionService.getPermissionTree();

@@ -4,6 +4,9 @@ import io.lumina.base.api.dto.permission.CreatePermissionDTO;
 import io.lumina.base.api.vo.permission.PermissionVO;
 import io.lumina.base.infrastructure.entity.PermissionDO;
 import io.lumina.base.infrastructure.mapper.PermissionMapper;
+import io.lumina.base.infrastructure.mapper.RolePermissionMapper;
+import io.lumina.base.api.dto.permission.UpdatePermissionDTO;
+import io.lumina.base.service.UserIdentityService;
 import io.lumina.common.exception.BusinessException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -17,6 +20,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -35,6 +39,12 @@ class PermissionServiceImplTest {
 
     @Mock
     private PermissionMapper permissionMapper;
+
+    @Mock
+    private RolePermissionMapper rolePermissionMapper;
+
+    @Mock
+    private UserIdentityService userIdentityService;
 
     @Test
     void createPermissionSuccess() {
@@ -66,9 +76,31 @@ class PermissionServiceImplTest {
     }
 
     @Test
+    void disablingAPermissionRefreshesEveryoneWhoWasGrantedIt() {
+        UpdatePermissionDTO dto = new UpdatePermissionDTO();
+        dto.setPermissionId(7L);
+        dto.setStatus(0);
+        when(permissionMapper.selectById(7L)).thenReturn(new PermissionDO());
+        when(permissionMapper.updateById(any(PermissionDO.class))).thenReturn(1);
+
+        assertThat(permissionService.updatePermission(dto)).isTrue();
+
+        verify(userIdentityService).refreshByPermissionAfterCommit(7L);
+    }
+
+    @Test
+    void deletingAPermissionRefreshesEveryoneWhoWasGrantedIt() {
+        when(permissionMapper.selectById(7L)).thenReturn(new PermissionDO());
+        when(permissionMapper.deleteById(7L)).thenReturn(1);
+
+        assertThat(permissionService.deletePermission(7L)).isTrue();
+
+        verify(userIdentityService).refreshByPermissionAfterCommit(7L);
+    }
+
+    @Test
     void updatePermissionNotFoundThrows() {
-        io.lumina.base.api.dto.permission.UpdatePermissionDTO dto =
-                new io.lumina.base.api.dto.permission.UpdatePermissionDTO();
+        UpdatePermissionDTO dto = new UpdatePermissionDTO();
         dto.setPermissionId(99L);
 
         when(permissionMapper.selectById(99L)).thenReturn(null);

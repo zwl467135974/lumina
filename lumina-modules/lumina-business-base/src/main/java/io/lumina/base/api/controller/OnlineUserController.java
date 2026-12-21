@@ -1,6 +1,6 @@
 package io.lumina.base.api.controller;
 
-import io.lumina.base.annotation.RequirePermission;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.base.api.vo.user.OnlineUserVO;
 import io.lumina.base.service.OnlineUserService;
 import io.lumina.common.core.R;

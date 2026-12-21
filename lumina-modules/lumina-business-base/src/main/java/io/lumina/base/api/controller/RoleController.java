@@ -6,7 +6,7 @@ import io.lumina.base.api.dto.role.CreateRoleDTO;
 import io.lumina.base.api.dto.role.RoleQueryDTO;
 import io.lumina.base.api.dto.role.UpdateRoleDTO;
 import io.lumina.base.api.vo.role.RoleVO;
-import io.lumina.base.annotation.RequirePermission;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.base.service.RoleService;
 import io.lumina.common.core.R;
 import io.lumina.framework.audit.annotation.Audit;

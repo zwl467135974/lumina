@@ -9,18 +9,20 @@ import org.redisson.api.RKeys;
 import org.redisson.api.RList;
 import org.redisson.api.RScoredSortedSet;
 import org.redisson.api.RedissonClient;
+import io.lumina.common.identity.IdentityCacheKeys;
 import org.redisson.client.codec.StringCodec;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
  * Redis 缓存管理器
- * 用于管理用户权限、角色权限、Token 黑名单等缓存
+ * 用于管理身份快照、租户状态、Token 黑名单、在线用户等缓存
  *
  * @author Lumina Framework
  * @since 1.0.0
@@ -33,116 +35,11 @@ public class RedisCacheManager {
     private final RedissonClient redissonClient;
 
     // ==================== 缓存 Key 前缀 ====================
-    private static final String USER_PERMISSIONS_KEY_PREFIX = "user:permissions:";
-    private static final String ROLE_PERMISSIONS_KEY_PREFIX = "role:permissions:";
-    private static final String TOKEN_BLACKLIST_KEY_PREFIX = "token:blacklist:";
-    private static final String PERM_SNAPSHOT_KEY_PREFIX = "user:perms:";
+    private static final String TOKEN_BLACKLIST_KEY_PREFIX = IdentityCacheKeys.TOKEN_BLACKLIST_PREFIX;
 
     // ==================== 缓存过期时间 ====================
-    private static final Duration USER_PERMISSIONS_TTL = Duration.ofMinutes(30);
-    private static final Duration ROLE_PERMISSIONS_TTL = Duration.ofHours(1);
-    private static final Duration PERM_SNAPSHOT_TTL = Duration.ofHours(2);
-
-    // ==================== 用户权限缓存 ====================
-
-    /**
-     * 缓存用户权限列表
-     *
-     * @param userId 用户ID
-     * @param permissions 权限代码集合
-     */
-    public void cacheUserPermissions(Long userId, Set<String> permissions) {
-        String key = USER_PERMISSIONS_KEY_PREFIX + userId;
-        RBucket<Set<String>> bucket = redissonClient.getBucket(key);
-        bucket.set(permissions, USER_PERMISSIONS_TTL);
-        log.debug("缓存用户权限: userId={}, permissions={}", userId, permissions);
-    }
-
-    /**
-     * 获取用户权限缓存
-     *
-     * @param userId 用户ID
-     * @return 权限代码集合，如果缓存不存在返回 null
-     */
-    public Set<String> getUserPermissions(Long userId) {
-        String key = USER_PERMISSIONS_KEY_PREFIX + userId;
-        RBucket<Set<String>> bucket = redissonClient.getBucket(key);
-        Set<String> permissions = bucket.get();
-        log.debug("获取用户权限缓存: userId={}, hit={}", userId, permissions != null);
-        return permissions;
-    }
-
-    /**
-     * 删除用户权限缓存
-     *
-     * @param userId 用户ID
-     */
-    public void evictUserPermissions(Long userId) {
-        String key = USER_PERMISSIONS_KEY_PREFIX + userId;
-        redissonClient.getBucket(key).delete();
-        log.debug("删除用户权限缓存: userId={}", userId);
-    }
-
-    /**
-     * 批量删除用户权限缓存
-     *
-     * @param userIds 用户ID集合
-     */
-    public void evictUserPermissionsBatch(Collection<Long> userIds) {
-        userIds.forEach(this::evictUserPermissions);
-        log.debug("批量删除用户权限缓存: count={}", userIds.size());
-    }
-
-    // ==================== 角色权限缓存 ====================
-
-    /**
-     * 缓存角色权限列表
-     *
-     * @param roleId 角色ID
-     * @param permissions 权限代码集合
-     */
-    public void cacheRolePermissions(Long roleId, Set<String> permissions) {
-        String key = ROLE_PERMISSIONS_KEY_PREFIX + roleId;
-        RBucket<Set<String>> bucket = redissonClient.getBucket(key);
-        bucket.set(permissions, ROLE_PERMISSIONS_TTL);
-        log.debug("缓存角色权限: roleId={}, permissions={}", roleId, permissions);
-    }
-
-    /**
-     * 获取角色权限缓存
-     *
-     * @param roleId 角色ID
-     * @return 权限代码集合，如果缓存不存在返回 null
-     */
-    public Set<String> getRolePermissions(Long roleId) {
-        String key = ROLE_PERMISSIONS_KEY_PREFIX + roleId;
-        RBucket<Set<String>> bucket = redissonClient.getBucket(key);
-        Set<String> permissions = bucket.get();
-        log.debug("获取角色权限缓存: roleId={}, hit={}", roleId, permissions != null);
-        return permissions;
-    }
-
-    /**
-     * 删除角色权限缓存
-     *
-     * @param roleId 角色ID
-     */
-    public void evictRolePermissions(Long roleId) {
-        String key = ROLE_PERMISSIONS_KEY_PREFIX + roleId;
-        redissonClient.getBucket(key).delete();
-        log.debug("删除角色权限缓存: roleId={}", roleId);
-    }
-
-    /**
-     * 批量删除角色权限缓存
-     *
-     * @param roleIds 角色ID集合
-     */
-    public void evictRolePermissionsBatch(Collection<Long> roleIds) {
-        roleIds.forEach(this::evictRolePermissions);
-        log.debug("批量删除角色权限缓存: count={}", roleIds.size());
-    }
-
+    /** 租户状态缓存：远长于任何 Token 的有效期，登录与租户变更时续期 */
+    private static final Duration TENANT_STATE_TTL = Duration.ofDays(30);
     // ==================== Token 黑名单 ====================
 
     /**
@@ -153,8 +50,9 @@ public class RedisCacheManager {
      */
     public void addTokenToBlacklist(String token, long ttl) {
         String key = TOKEN_BLACKLIST_KEY_PREFIX + token;
-        RBucket<Boolean> bucket = redissonClient.getBucket(key);
-        bucket.set(true, ttl, TimeUnit.SECONDS);
+        // 字符串编解码：认证链路用 multiGet 把黑名单与身份快照、租户状态一次取齐
+        RBucket<String> bucket = redissonClient.getBucket(key, StringCodec.INSTANCE);
+        bucket.set("true", ttl, TimeUnit.SECONDS);
         log.debug("Token 加入黑名单: ttl={}s", ttl);
     }
 
@@ -166,9 +64,8 @@ public class RedisCacheManager {
      */
     public boolean isTokenBlacklisted(String token) {
         String key = TOKEN_BLACKLIST_KEY_PREFIX + token;
-        RBucket<Boolean> bucket = redissonClient.getBucket(key);
-        Boolean blacklisted = bucket.get();
-        boolean result = Boolean.TRUE.equals(blacklisted);
+        RBucket<String> bucket = redissonClient.getBucket(key, StringCodec.INSTANCE);
+        boolean result = bucket.get() != null;
         log.debug("检查 Token 黑名单: blacklisted={}", result);
         return result;
     }
@@ -180,43 +77,118 @@ public class RedisCacheManager {
      */
     public void removeTokenFromBlacklist(String token) {
         String key = TOKEN_BLACKLIST_KEY_PREFIX + token;
-        redissonClient.getBucket(key).delete();
+        redissonClient.getBucket(key, StringCodec.INSTANCE).delete();
         log.debug("从黑名单移除 Token");
     }
 
-    // ==================== 权限快照缓存（Gateway 实时读取） ====================
+    // ==================== 身份快照（认证链路每个请求读取） ====================
 
     /**
-     * 缓存用户权限快照（逗号分隔字符串，与 Gateway StringRedisTemplate 兼容）
+     * 写入用户身份快照（角色、权限、启用状态、会话下限的 JSON）
      *
-     * @param userId      用户ID
-     * @param permissions 权限代码逗号分隔字符串
+     * <p>网关用 StringRedisTemplate 读取同一份内容，所以固定用字符串编解码。
+     *
+     * @param userId 用户ID
+     * @param json   快照 JSON
+     * @param ttl    不短于 Token 有效期：快照先于 Token 过期，仍然有效的会话会被要求重新登录
      */
-    public void cachePermissionSnapshot(Long userId, String permissions) {
-        String key = PERM_SNAPSHOT_KEY_PREFIX + userId;
-        RBucket<String> bucket = redissonClient.getBucket(key, StringCodec.INSTANCE);
-        bucket.set(permissions, PERM_SNAPSHOT_TTL);
-        log.debug("缓存权限快照: userId={}", userId);
+    public void cacheIdentitySnapshot(Long userId, String json, Duration ttl) {
+        redissonClient.getBucket(IdentityCacheKeys.userIdentity(userId), StringCodec.INSTANCE).set(json, ttl);
+        log.debug("缓存身份快照: userId={}", userId);
     }
 
     /**
-     * 删除用户权限快照
+     * 读取用户身份快照 JSON
+     *
+     * @return 快照 JSON；不存在返回 null
+     */
+    public String getIdentitySnapshot(Long userId) {
+        RBucket<String> bucket = redissonClient.getBucket(IdentityCacheKeys.userIdentity(userId), StringCodec.INSTANCE);
+        return bucket.get();
+    }
+
+    /**
+     * 批量读取字符串缓存（一次往返）：认证链路用它同时取黑名单、身份快照与租户状态
+     *
+     * @param keys 缓存键
+     * @return 与 keys 顺序一一对应，不存在的键为 null
+     */
+    public List<String> multiGet(List<String> keys) {
+        if (keys == null || keys.isEmpty()) {
+            return List.of();
+        }
+        Map<String, Object> values = redissonClient.getBuckets(StringCodec.INSTANCE)
+                .get(keys.toArray(new String[0]));
+        List<String> result = new ArrayList<>();
+        for (String key : keys) {
+            Object value = values.get(key);
+            result.add(value != null ? String.valueOf(value) : null);
+        }
+        return result;
+    }
+
+    /**
+     * 删除用户身份快照（用户被删除后不再允许任何会话）
      *
      * @param userId 用户ID
      */
-    public void evictPermissionSnapshot(Long userId) {
-        String key = PERM_SNAPSHOT_KEY_PREFIX + userId;
-        redissonClient.getBucket(key).delete();
-        log.debug("删除权限快照: userId={}", userId);
+    public void evictIdentitySnapshot(Long userId) {
+        redissonClient.getBucket(IdentityCacheKeys.userIdentity(userId)).delete();
+        log.debug("删除身份快照: userId={}", userId);
     }
 
     /**
-     * 删除所有用户权限快照（角色/权限变更时使用）
+     * 删除全部身份快照：之后所有已签发的 Token 都会被拒绝，用户需要重新登录。
+     * 只在明确需要"全员下线"时使用
      */
-    public void evictAllPermissionSnapshots() {
+    public void evictAllIdentitySnapshots() {
         RKeys keys = redissonClient.getKeys();
-        long deleted = keys.deleteByPattern(PERM_SNAPSHOT_KEY_PREFIX + "*");
-        log.debug("批量删除权限快照: count={}", deleted);
+        long deleted = keys.deleteByPattern(IdentityCacheKeys.USER_IDENTITY_PREFIX + "*");
+        log.warn("批量删除身份快照: count={}（所有用户需要重新登录）", deleted);
+    }
+
+    // ==================== 租户状态（停用 / 到期即时生效） ====================
+
+    /**
+     * 写入租户状态（JSON）
+     *
+     * @param tenantId 租户ID
+     * @param json     状态 JSON
+     * @param ttl      过期时间
+     */
+    public void cacheTenantState(Long tenantId, String json, Duration ttl) {
+        redissonClient.getBucket(IdentityCacheKeys.tenantState(tenantId), StringCodec.INSTANCE).set(json, ttl);
+        log.debug("缓存租户状态: tenantId={}", tenantId);
+    }
+
+    /**
+     * 写入租户状态（使用默认有效期）
+     *
+     * @param tenantId 租户ID
+     * @param json     状态 JSON
+     */
+    public void cacheTenantState(Long tenantId, String json) {
+        cacheTenantState(tenantId, json, TENANT_STATE_TTL);
+    }
+
+    /**
+     * 读取租户状态 JSON
+     *
+     * @return 状态 JSON；不存在返回 null
+     */
+    public String getTenantState(Long tenantId) {
+        RBucket<String> bucket = redissonClient.getBucket(IdentityCacheKeys.tenantState(tenantId), StringCodec.INSTANCE);
+        return bucket.get();
+    }
+
+    /**
+     * 删除租户状态（租户被删除后使用）
+     *
+     * @param tenantId 租户ID
+     */
+    public void evictTenantState(Long tenantId) {
+        redissonClient.getBucket(IdentityCacheKeys.tenantState(tenantId)).delete();
+        log.debug("删除租户状态: tenantId={}", tenantId);
     }
 
     // ==================== 通用缓存方法 ====================

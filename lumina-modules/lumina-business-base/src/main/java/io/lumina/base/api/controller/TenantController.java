@@ -4,8 +4,9 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import io.lumina.base.api.dto.tenant.CreateTenantDTO;
 import io.lumina.base.api.dto.tenant.TenantQueryDTO;
 import io.lumina.base.api.dto.tenant.UpdateTenantDTO;
+import io.lumina.base.api.dto.tenant.UpdateTenantStatusDTO;
 import io.lumina.base.api.vo.tenant.TenantVO;
-import io.lumina.base.annotation.RequirePermission;
+import io.lumina.common.annotation.RequirePermission;
 import io.lumina.base.service.TenantService;
 import io.lumina.common.core.R;
 import io.lumina.framework.audit.annotation.Audit;
@@ -56,6 +57,18 @@ public class TenantController {
         dto.setTenantId(tenantId);
         Boolean result = tenantService.updateTenant(dto);
         return R.success(result);
+    }
+
+    /**
+     * 启用 / 停用租户（独立接口：停用后该租户全部用户立即无法访问，单独留审计记录）
+     */
+    @Audit(module = "tenant", action = "UPDATE", description = "变更租户状态")
+    @PutMapping("/{tenantId}/status")
+    @RequirePermission("system:tenant:update")
+    public R<Boolean> updateTenantStatus(@PathVariable Long tenantId,
+                                         @Valid @RequestBody UpdateTenantStatusDTO dto) {
+        log.info("变更租户状态请求: tenantId={}, status={}", tenantId, dto.getStatus());
+        return R.success(tenantService.updateTenantStatus(tenantId, dto.getStatus()));
     }
 
     /**

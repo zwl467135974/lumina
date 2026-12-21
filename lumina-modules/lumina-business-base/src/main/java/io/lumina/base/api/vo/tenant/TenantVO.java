@@ -1,5 +1,6 @@
 package io.lumina.base.api.vo.tenant;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 
 import java.time.LocalDateTime;
@@ -51,6 +52,7 @@ public class TenantVO {
     /**
      * 过期时间（NULL表示永久）
      */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
     private LocalDateTime expireTime;
 
     /**
