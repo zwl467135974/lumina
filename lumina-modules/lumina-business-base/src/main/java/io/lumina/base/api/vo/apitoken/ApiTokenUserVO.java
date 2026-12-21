@@ -48,4 +48,10 @@ public class ApiTokenUserVO implements Serializable {
      * Token 过期时间（缓存命中时二次校验用，null=永不过期）
      */
     private LocalDateTime expiresAt;
+
+    /**
+     * Agent ID（Agent 凭据 sk-agent-... 校验通过时填充；此时 userId 为空，
+     * Agent 作为独立身份参与鉴权与审计归因）
+     */
+    private Long agentId;
 }

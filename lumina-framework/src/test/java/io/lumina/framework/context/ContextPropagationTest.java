@@ -32,7 +32,8 @@ class ContextPropagationTest {
         ContextRegistry.getInstance()
                 .registerThreadLocalAccessor(new LoginContextThreadLocalAccessor())
                 .registerThreadLocalAccessor(new ConversationIdThreadLocalAccessor())
-                .registerThreadLocalAccessor(new SessionModeThreadLocalAccessor());
+                .registerThreadLocalAccessor(new SessionModeThreadLocalAccessor())
+                .registerThreadLocalAccessor(new AgentIdThreadLocalAccessor());
         Hooks.enableAutomaticContextPropagation();
     }
 
@@ -113,6 +114,28 @@ class ContextPropagationTest {
     }
 
     /**
+     * 虚拟线程调度器（工具审批等待/执行使用的调度方式）上同样能读到上下文
+     */
+    @Test
+    void contextPropagatesOntoVirtualThreads() {
+        BaseContext.setCurrent(new LoginContext(500L, 5L, "virtual",
+                new String[]{"TENANT_USER"}, new String[]{"agent:execute"}));
+        BaseContext.setSessionMode("BUILD");
+        reactor.core.scheduler.Scheduler virtual = reactor.core.scheduler.Schedulers.fromExecutorService(
+                java.util.concurrent.Executors.newThreadPerTaskExecutor(
+                        Thread.ofVirtual().name("ctx-test-", 0).factory()));
+
+        String[] seen = Mono.fromCallable(() -> new String[]{
+                        String.valueOf(BaseContext.getTenantId()),
+                        BaseContext.getSessionMode(),
+                        String.valueOf(Thread.currentThread().isVirtual())})
+                .subscribeOn(virtual)
+                .block();
+
+        assertThat(seen).containsExactly("500", "BUILD", "true");
+    }
+
+    /**
      * conversationId 在嵌套 boundedElastic 线程中可读
      *
      * <p>模拟 {@code ToolDefinitionToAgentToolAdapter.callAsync} 真实场景：
@@ -155,5 +178,22 @@ class ContextPropagationTest {
                 .as("嵌套 boundedElastic 线程应能读到主线程设置的会话模式（规范化大写）")
                 .isEqualTo("BUILD");
         assertThat(BaseContext.getSessionMode()).isEqualTo("BUILD");
+    }
+
+    /**
+     * Agent 身份归因在嵌套 boundedElastic 线程中可读（D5：审计按 Agent 归因不能丢）
+     */
+    @Test
+    void agentIdSurvivesNestedSubscribeOn() {
+        BaseContext.setAgentId(42L);
+
+        Long agentId = Mono.fromCallable(() ->
+                        Mono.fromCallable(BaseContext::getAgentId)
+                                .subscribeOn(Schedulers.boundedElastic())
+                                .block())
+                .subscribeOn(Schedulers.boundedElastic())
+                .block();
+
+        assertThat(agentId).isEqualTo(42L);
     }
 }

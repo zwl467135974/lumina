@@ -106,6 +106,16 @@ public enum ErrorCode {
     AGENT_INPUT_DENIED(403, 20011, "用户输入被生命周期钩子拒绝"),
     BUDGET_EXCEEDED(403, 20007, "预算已耗尽，执行被拒绝"),
     BUDGET_RULE_NOT_FOUND(404, 20008, "预算规则不存在"),
+    AGENT_SHARE_NOT_FOUND(404, 20070, "分享链接不存在或已失效"),
+    AGENT_SHARE_UNAVAILABLE(403, 20071, "分享链接不可用"),
+    AGENT_SHARE_EXPIRED(410, 20072, "分享链接已过期"),
+    AGENT_SHARE_RATE_LIMITED(429, 20073, "分享链接访问过于频繁，请稍后重试"),
+    AGENT_DRAFT(400, 20012, "Agent 尚未激活（生命周期状态 DRAFT）"),
+    AGENT_SUSPENDED(403, 20013, "Agent 已暂停（生命周期状态 SUSPENDED）"),
+    AGENT_RETIRED(403, 20014, "Agent 已退役（生命周期状态 RETIRED）"),
+    AGENT_LIFECYCLE_TRANSITION_INVALID(400, 20015, "不允许的生命周期状态转换"),
+    AGENT_CREDENTIAL_NOT_FOUND(404, 20080, "Agent 凭据不存在"),
+    AGENT_CREDENTIAL_INVALID_SCOPE(400, 20081, "凭据权限范围超出限制（仅支持 agent:execute）"),
 
     // -- Tool 20050-20099 --
     TOOL_NOT_FOUND(404, 20050, "工具不存在"),

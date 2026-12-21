@@ -16,6 +16,9 @@
         <el-form-item :label="t('common.actions')">
           <el-input v-model="filterAction" :placeholder="t('system.audit.actionPlaceholder')" clearable style="width: 160px" @change="loadData" />
         </el-form-item>
+        <el-form-item :label="t('system.audit.agentId')">
+          <el-input v-model="filterAgentId" :placeholder="t('system.audit.agentIdPlaceholder')" clearable style="width: 140px" @change="loadData" />
+        </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="loadData">{{ t('common.query') }}</el-button>
           <el-button @click="resetFilter">{{ t('common.reset') }}</el-button>
@@ -25,6 +28,9 @@
       <el-table v-loading="loading" :data="logs" stripe>
         <el-table-column prop="auditId" label="ID" width="70" />
         <el-table-column prop="username" :label="t('system.audit.operator')" width="100" />
+        <el-table-column :label="t('system.audit.agentId')" width="90">
+          <template #default="{ row }">{{ row.agentId ?? '-' }}</template>
+        </el-table-column>
         <el-table-column prop="module" :label="t('system.audit.module')" width="100" />
         <el-table-column prop="action" :label="t('common.actions')" width="100" />
         <el-table-column prop="description" :label="t('common.description')" min-width="200" show-overflow-tooltip />
@@ -75,13 +81,16 @@ const pageNum = ref(1)
 const pageSize = ref(20)
 const filterModule = ref('')
 const filterAction = ref('')
+const filterAgentId = ref('')
 
 const loadData = async () => {
   loading.value = true
   try {
+    const parsedAgentId = Number(filterAgentId.value.trim())
     const res = await listAuditLogs({
       module: filterModule.value || undefined,
       action: filterAction.value || undefined,
+      agentId: Number.isInteger(parsedAgentId) && parsedAgentId > 0 ? parsedAgentId : undefined,
       pageNum: pageNum.value,
       pageSize: pageSize.value
     })
@@ -95,6 +104,7 @@ const loadData = async () => {
 const resetFilter = () => {
   filterModule.value = ''
   filterAction.value = ''
+  filterAgentId.value = ''
   pageNum.value = 1
   loadData()
 }

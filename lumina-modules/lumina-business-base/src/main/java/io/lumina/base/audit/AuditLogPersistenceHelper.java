@@ -27,6 +27,7 @@ public final class AuditLogPersistenceHelper {
             AuditLogDO auditLog = new AuditLogDO();
             auditLog.setTenantId(event.getTenantId());
             auditLog.setUserId(event.getUserId());
+            auditLog.setAgentId(event.getAgentId());
             auditLog.setUsername(event.getUsername());
             auditLog.setModule(event.getModule());
             auditLog.setAction(event.getAction());

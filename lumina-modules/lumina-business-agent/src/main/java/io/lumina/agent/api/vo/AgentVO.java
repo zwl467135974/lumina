@@ -76,4 +76,22 @@ public class AgentVO implements Serializable {
      * 最大并发执行数（0=不限制）
      */
     private Integer maxConcurrent;
+
+    /** 负责人用户 ID（D5 Agent 身份） */
+    private Long ownerUserId;
+
+    /** 用途说明 */
+    private String purpose;
+
+    /** 权限范围：工具名白名单（逗号分隔） */
+    private String permissionScope;
+
+    /** 生命周期状态：DRAFT/ACTIVE/SUSPENDED/RETIRED */
+    private String lifecycleStatus;
+
+    /** 最近一次生命周期变更原因 */
+    private String lifecycleReason;
+
+    /** 身份注册（首次激活）时间 */
+    private LocalDateTime registeredAt;
 }

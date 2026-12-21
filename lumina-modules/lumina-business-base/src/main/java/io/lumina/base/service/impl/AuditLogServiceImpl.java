@@ -28,6 +28,12 @@ public class AuditLogServiceImpl implements AuditLogService {
     @Override
     public PageResult<AuditLogDO> listAuditLogs(String module, String action, Long userId,
                                                 Integer pageNum, Integer pageSize) {
+        return listAuditLogs(module, action, userId, null, pageNum, pageSize);
+    }
+
+    @Override
+    public PageResult<AuditLogDO> listAuditLogs(String module, String action, Long userId, Long agentId,
+                                                Integer pageNum, Integer pageSize) {
         LambdaQueryWrapper<AuditLogDO> wrapper = new LambdaQueryWrapper<>();
         // lumina_audit_log 在租户插件 ALWAYS_IGNORE 列表中，需手动追加租户过滤
         Long tenantId = BaseContext.getTenantId();
@@ -40,6 +46,9 @@ public class AuditLogServiceImpl implements AuditLogService {
         }
         if (userId != null) {
             wrapper.eq(AuditLogDO::getUserId, userId);
+        }
+        if (agentId != null) {
+            wrapper.eq(AuditLogDO::getAgentId, agentId);
         }
         wrapper.orderByDesc(AuditLogDO::getCreateTime);
 

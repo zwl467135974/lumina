@@ -35,12 +35,16 @@ public class TenantIsolationInterceptor implements HandlerInterceptor {
         String tenantIdHeader = request.getHeader("X-Tenant-Id");
         String rolesHeader = request.getHeader("X-Roles");
         String permissionsHeader = request.getHeader("X-Permissions");
+        // Agent 身份头（Agent 凭据调用时由网关/过滤器注入）
+        String agentIdHeader = request.getHeader("X-Agent-Id");
 
         // 初始化 BaseContext
-        BaseContext.initFromHeaders(userIdHeader, usernameHeader, tenantIdHeader, rolesHeader, permissionsHeader);
+        BaseContext.initFromHeaders(userIdHeader, usernameHeader, tenantIdHeader, rolesHeader, permissionsHeader,
+                agentIdHeader);
 
-        log.debug("租户隔离拦截器: userId={}, username={}, tenantId={}",
-                BaseContext.getUserId(), BaseContext.getUsername(), BaseContext.getTenantId());
+        log.debug("租户隔离拦截器: userId={}, username={}, tenantId={}, agentId={}",
+                BaseContext.getUserId(), BaseContext.getUsername(), BaseContext.getTenantId(),
+                BaseContext.getAgentId());
 
         return true;
     }

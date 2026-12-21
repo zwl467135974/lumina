@@ -19,6 +19,7 @@ public class AuditLogVO implements Serializable {
     private Long auditId;
     private Long tenantId;
     private Long userId;
+    private Long agentId;
     private String username;
     private String module;
     private String action;

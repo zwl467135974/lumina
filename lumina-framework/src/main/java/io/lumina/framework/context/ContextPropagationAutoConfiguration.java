@@ -33,8 +33,10 @@ public class ContextPropagationAutoConfiguration {
         // 会话模式（PLAN/BUILD/YOLO）必须随上下文传播：工具调用线程上读到 null 会被当成非交互入口，
         // 跳过"非只读操作需人工确认"的默认规则
         registry.registerThreadLocalAccessor(new SessionModeThreadLocalAccessor());
+        // Agent 身份归因：工具调用/审计在异步线程上也要能读到当前 Agent ID
+        registry.registerThreadLocalAccessor(new AgentIdThreadLocalAccessor());
         Hooks.enableAutomaticContextPropagation();
         log.info("已启用 Reactor 自动上下文传播并注册 LoginContextThreadLocalAccessor, "
-                + "ConversationIdThreadLocalAccessor, SessionModeThreadLocalAccessor");
+                + "ConversationIdThreadLocalAccessor, SessionModeThreadLocalAccessor, AgentIdThreadLocalAccessor");
     }
 }

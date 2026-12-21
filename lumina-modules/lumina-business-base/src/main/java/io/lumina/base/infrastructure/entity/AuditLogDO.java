@@ -27,6 +27,9 @@ public class AuditLogDO implements Serializable {
     @TableField("user_id")
     private Long userId;
 
+    @TableField("agent_id")
+    private Long agentId;
+
     @TableField("username")
     private String username;
 

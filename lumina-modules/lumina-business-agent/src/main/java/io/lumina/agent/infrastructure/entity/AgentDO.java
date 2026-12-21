@@ -85,6 +85,42 @@ public class AgentDO implements Serializable {
     private Integer maxConcurrent;
 
     /**
+     * 负责人用户 ID（数字员工的人类负责人）
+     */
+    @TableField(value = "owner_user_id", updateStrategy = FieldStrategy.ALWAYS)
+    private Long ownerUserId;
+
+    /**
+     * 用途说明
+     */
+    @TableField(value = "purpose", updateStrategy = FieldStrategy.ALWAYS)
+    private String purpose;
+
+    /**
+     * 权限范围：允许使用的工具名白名单（逗号分隔，null=不额外限制）
+     */
+    @TableField(value = "permission_scope", updateStrategy = FieldStrategy.ALWAYS)
+    private String permissionScope;
+
+    /**
+     * 生命周期状态：DRAFT/ACTIVE/SUSPENDED/RETIRED
+     */
+    @TableField(value = "lifecycle_status", updateStrategy = FieldStrategy.ALWAYS)
+    private String lifecycleStatus;
+
+    /**
+     * 最近一次生命周期变更原因
+     */
+    @TableField(value = "lifecycle_reason", updateStrategy = FieldStrategy.ALWAYS)
+    private String lifecycleReason;
+
+    /**
+     * 身份注册（首次激活）时间
+     */
+    @TableField(value = "registered_at", updateStrategy = FieldStrategy.ALWAYS)
+    private LocalDateTime registeredAt;
+
+    /**
      * 创建时间
      */
     @TableField(value = "create_time", fill = FieldFill.INSERT)

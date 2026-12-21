@@ -140,6 +140,16 @@ public class AgentServiceImpl implements AgentService {
     }
 
     /**
+     * Agent 凭据最小权限边界（D5）：凭据只能调用自身绑定的 Agent
+     */
+    private void enforceAgentBoundary(Long targetAgentId) {
+        Long callerAgentId = BaseContext.getCallerAgentId();
+        if (callerAgentId != null && !callerAgentId.equals(targetAgentId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Agent 凭据只能调用自身绑定的 Agent");
+        }
+    }
+
+    /**
      * DO -> Domain 转换
      */
     private Agent toDomain(AgentDO agentDO) {
@@ -156,6 +166,17 @@ public class AgentServiceImpl implements AgentService {
         // 验证
         agent.validateName();
         agent.validateType();
+
+        // D5 Agent 身份默认值：新建即 ACTIVE（注册时间=创建时间），负责人默认创建人
+        if (!StringUtils.hasText(agent.getLifecycleStatus())) {
+            agent.setLifecycleStatus(Agent.LIFECYCLE_ACTIVE);
+        }
+        if (Agent.LIFECYCLE_ACTIVE.equals(agent.getLifecycleStatus()) && agent.getRegisteredAt() == null) {
+            agent.setRegisteredAt(java.time.LocalDateTime.now());
+        }
+        if (agent.getOwnerUserId() == null) {
+            agent.setOwnerUserId(BaseContext.getUserId());
+        }
 
         // 转换为 DO 并持久化
         AgentDO agentDO = toDO(agent);
@@ -292,6 +313,7 @@ public class AgentServiceImpl implements AgentService {
     @Override
     public ExecuteResult executeAgentForResult(Long agentId, String task, String conversationUuid, String sessionMode) {
         log.info("执行 Agent: id={}, task={}, conversation={}", agentId, task, conversationUuid);
+        enforceAgentBoundary(agentId);
 
         // 先查询 Agent（用于读取 per-agent 限流配置与状态检查）
         Agent agent = getAgentById(agentId);
@@ -433,6 +455,7 @@ public class AgentServiceImpl implements AgentService {
     public Flux<StreamChunk> executeAgentStream(Long agentId, String task, String conversationUuid, String sessionMode) {
         log.info("流式执行 Agent: id={}, task={}, conversation={}, sessionMode={}",
                 agentId, task, conversationUuid, sessionMode);
+        enforceAgentBoundary(agentId);
 
         if (task == null || task.trim().isEmpty()) {
             throw new BusinessException(ErrorCode.AGENT_TASK_EMPTY);
@@ -593,6 +616,7 @@ public class AgentServiceImpl implements AgentService {
                                                          String conversationUuid, String sessionMode) {
         log.info("多模态执行 Agent: id={}, task={}, fileCount={}, conversation={}",
                 agentId, task, fileUuids != null ? fileUuids.size() : 0, conversationUuid);
+        enforceAgentBoundary(agentId);
 
         // 先查询 Agent（用于读取 per-agent 限流配置与状态检查）
         Agent agent = getAgentById(agentId);
@@ -837,6 +861,11 @@ public class AgentServiceImpl implements AgentService {
     }
 
     private AgentConfig buildExecutionConfig(Agent agent, String conversationId, String sessionMode) {
+        // D5 生命周期与启用状态：DRAFT/SUSPENDED/RETIRED 一律不可执行
+        agent.ensureExecutable();
+        // D5 审计/工具归因：当前执行链路的 Agent ID（随 Reactor 上下文传播）
+        BaseContext.setAgentId(agent.getAgentId());
+
         AgentConfig config = new AgentConfig();
         config.setAgentId(agent.getAgentId());
         config.setAgentName(agent.getAgentName());
@@ -877,6 +906,27 @@ public class AgentServiceImpl implements AgentService {
             AgentConfig.ToolConfig toolConfig = new AgentConfig.ToolConfig();
             toolConfig.setTools(java.util.Arrays.asList(agent.getTools().split(",")));
             config.setToolConfig(toolConfig);
+        }
+
+        // D5 权限范围：permissionScope 非空时，实际工具集 = 配置工具 ∩ 白名单（不额外限制则保持原样）
+        if (StringUtils.hasText(agent.getPermissionScope())) {
+            java.util.Set<String> allowed = java.util.Arrays.stream(agent.getPermissionScope().split(","))
+                    .map(String::trim).filter(s -> !s.isEmpty())
+                    .collect(java.util.stream.Collectors.toSet());
+            java.util.List<String> configured = config.getToolConfig() != null && config.getToolConfig().getTools() != null
+                    ? config.getToolConfig().getTools() : java.util.List.of();
+            java.util.List<String> effective = configured.stream()
+                    .map(String::trim).filter(allowed::contains).distinct().toList();
+            if (effective.size() < configured.size()) {
+                log.info("Agent 权限范围收窄工具集: agentId={}, configured={}, effective={}",
+                        agent.getAgentId(), configured.size(), effective.size());
+            }
+            AgentConfig.ToolConfig scoped = new AgentConfig.ToolConfig();
+            scoped.setTools(new java.util.ArrayList<>(effective));
+            if (config.getToolConfig() != null) {
+                scoped.setEnableAll(config.getToolConfig().getEnableAll());
+            }
+            config.setToolConfig(scoped);
         }
 
         // 解析子 Agent 配置（MultiAgent 模式）

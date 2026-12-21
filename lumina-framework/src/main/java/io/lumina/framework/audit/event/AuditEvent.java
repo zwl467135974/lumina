@@ -38,6 +38,8 @@ public class AuditEvent {
     private final Long userId;
     /** 用户名 */
     private final String username;
+    /** Agent ID（Agent 凭据调用或 Agent 执行链路归因，可空） */
+    private final Long agentId;
     /** HTTP 请求方法 */
     private final String requestMethod;
     /** 请求 URL */

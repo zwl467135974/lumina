@@ -52,7 +52,7 @@ import java.util.Set;
 public class StandaloneJwtFilter extends OncePerRequestFilter {
 
     private static final String[] TRUSTED_IDENTITY_HEADERS = {
-            "X-User-Id", "X-Username", "X-Tenant-Id", "X-Roles", "X-Permissions"
+            "X-User-Id", "X-Username", "X-Tenant-Id", "X-Roles", "X-Permissions", "X-Agent-Id"
     };
 
     private final JwtUtil jwtUtil;
@@ -127,7 +127,13 @@ public class StandaloneJwtFilter extends OncePerRequestFilter {
                     reject(response, ErrorCode.TOKEN_INVALID, "无效、已过期或当前不可用的 API Token");
                     return;
                 }
-                wrapped.setIdentityHeader("X-User-Id", String.valueOf(tokenUser.getUserId()));
+                if (tokenUser.getUserId() != null) {
+                    wrapped.setIdentityHeader("X-User-Id", String.valueOf(tokenUser.getUserId()));
+                }
+                if (tokenUser.getAgentId() != null) {
+                    // Agent 凭据作为独立身份：注入 X-Agent-Id，userId 保持为空
+                    wrapped.setIdentityHeader("X-Agent-Id", String.valueOf(tokenUser.getAgentId()));
+                }
                 wrapped.setIdentityHeader("X-Username",
                         tokenUser.getUsername() != null ? tokenUser.getUsername() : "");
                 wrapped.setIdentityHeader("X-Tenant-Id",
@@ -136,7 +142,8 @@ public class StandaloneJwtFilter extends OncePerRequestFilter {
                         tokenUser.getRoles() != null ? tokenUser.getRoles() : "");
                 wrapped.setIdentityHeader("X-Permissions",
                         tokenUser.getScopes() != null ? tokenUser.getScopes() : "");
-                log.debug("API Token 认证成功: userId={}, path={}", tokenUser.getUserId(), path);
+                log.debug("API Token 认证成功: userId={}, agentId={}, path={}",
+                        tokenUser.getUserId(), tokenUser.getAgentId(), path);
                 filterChain.doFilter(wrapped, response);
                 return;
             } catch (Exception e) {

@@ -55,8 +55,9 @@ public class PermissionCheckInterceptor implements HandlerInterceptor {
     private void checkPermission(RequirePermission required) {
         String[] requiredPermissions = required.value();
 
-        // 没有身份 = 请求没有经过网关 / JWT 过滤器认证（或绕过了它们），按未认证拒绝
-        if (BaseContext.getUserId() == null) {
+        // 没有身份 = 请求没有经过网关 / JWT 过滤器认证（或绕过了它们），按未认证拒绝。
+        // Agent 凭据是独立身份（userId 为空但 agentId 非空），同样视为已认证主体
+        if (BaseContext.getUserId() == null && BaseContext.getAgentId() == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "未认证：缺少有效的登录凭证或 API Token");
         }
 

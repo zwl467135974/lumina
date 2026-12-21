@@ -79,6 +79,11 @@ public class ApiTokenServiceImpl implements ApiTokenService {
     private static final String DEFAULT_TOKEN_ROLE = "API_CLIENT";
 
     /**
+     * Agent 凭据默认角色（独立主体，非管理员）
+     */
+    private static final String AGENT_TOKEN_ROLE = "AGENT_CLIENT";
+
+    /**
      * 默认权限范围
      */
     private static final String DEFAULT_SCOPES = "agent:execute";
@@ -92,6 +97,9 @@ public class ApiTokenServiceImpl implements ApiTokenService {
     private final RedisCacheManager redisCacheManager;
 
     private final UserIdentityService userIdentityService;
+
+    /** Agent 短期凭据校验（D5 身份） */
+    private final io.lumina.base.infrastructure.mapper.AgentCredentialValidationMapper agentCredentialValidationMapper;
 
     /**
      * 异步更新 last_used_at 用线程池（复用审计线程池，写失败不影响主流程）
@@ -157,7 +165,11 @@ public class ApiTokenServiceImpl implements ApiTokenService {
 
         // 回源 DB
         ApiTokenDO tokenDO = apiTokenMapper.selectValidByHash(hash);
-        if (tokenDO == null || isExpired(tokenDO.getExpiresAt())) {
+        if (tokenDO == null) {
+            // 不是用户 API Token：尝试 Agent 短期凭据（D5，每次回源 DB，撤销/暂停立即生效）
+            return validateAgentCredential(hash);
+        }
+        if (isExpired(tokenDO.getExpiresAt())) {
             return null;
         }
 
@@ -183,14 +195,78 @@ public class ApiTokenServiceImpl implements ApiTokenService {
 
         // 异步更新最后使用时间（不阻塞校验；缓存命中期间不重复更新，粒度约 5 分钟）
         Long tokenId = tokenDO.getId();
-        auditExecutor.execute(() -> {
-            try {
-                apiTokenMapper.updateLastUsedAt(tokenId);
-            } catch (Exception e) {
-                log.debug("更新 API Token 最后使用时间失败（不影响校验）: id={}, error={}", tokenId, e.getMessage());
-            }
-        });
+        if (auditExecutor != null) {
+            auditExecutor.execute(() -> {
+                try {
+                    apiTokenMapper.updateLastUsedAt(tokenId);
+                } catch (Exception e) {
+                    log.debug("更新 API Token 最后使用时间失败（不影响校验）: id={}, error={}",
+                            tokenId, e.getMessage());
+                }
+            });
+        }
 
+        return userVO;
+    }
+
+    /**
+     * 校验 Agent 短期凭据（sk-agent-...）
+     *
+     * <p>每次回源 DB（不缓存）：凭据撤销、过期、Agent 停用/暂停/退役、租户不一致都会立即失败。
+     * 通过后返回的身份 userId 为空、agentId 非空——Agent 作为独立主体参与鉴权与审计归因。
+     */
+    private ApiTokenUserVO validateAgentCredential(String hash) {
+        if (agentCredentialValidationMapper == null) {
+            return null;
+        }
+        io.lumina.base.infrastructure.entity.AgentCredentialValidationRow row =
+                agentCredentialValidationMapper.selectByHash(hash);
+        if (row == null) {
+            return null;
+        }
+        if (row.getRevoked() != null && row.getRevoked() != 0) {
+            return null;
+        }
+        if (row.getExpiresAt() == null || !row.getExpiresAt().isAfter(LocalDateTime.now())) {
+            return null;
+        }
+        if (row.getAgentStatus() == null || row.getAgentStatus() != 1) {
+            log.warn("Agent 凭据所属 Agent 已停用: credentialId={}, agentId={}",
+                    row.getCredentialId(), row.getAgentId());
+            return null;
+        }
+        if (!"ACTIVE".equals(row.getLifecycleStatus())) {
+            log.warn("Agent 凭据所属 Agent 非 ACTIVE 生命周期: credentialId={}, agentId={}, lifecycle={}",
+                    row.getCredentialId(), row.getAgentId(), row.getLifecycleStatus());
+            return null;
+        }
+        if (row.getTenantId() == null || !row.getTenantId().equals(row.getAgentTenantId())) {
+            log.warn("Agent 凭据租户与 Agent 不一致: credentialId={}, credentialTenant={}, agentTenant={}",
+                    row.getCredentialId(), row.getTenantId(), row.getAgentTenantId());
+            return null;
+        }
+
+        ApiTokenUserVO userVO = new ApiTokenUserVO();
+        userVO.setAgentId(row.getAgentId());
+        userVO.setUserId(null);
+        userVO.setUsername(row.getAgentName() != null ? row.getAgentName() : "agent-" + row.getAgentId());
+        userVO.setTenantId(row.getTenantId());
+        userVO.setScopes(row.getScopes() != null ? row.getScopes() : DEFAULT_SCOPES);
+        userVO.setRoles(AGENT_TOKEN_ROLE);
+        userVO.setExpiresAt(row.getExpiresAt());
+
+        // 异步更新最后使用时间（写失败不影响校验）
+        if (auditExecutor != null) {
+            String credentialId = row.getCredentialId();
+            auditExecutor.execute(() -> {
+                try {
+                    agentCredentialValidationMapper.updateLastUsedAt(credentialId);
+                } catch (Exception e) {
+                    log.debug("更新 Agent 凭据最后使用时间失败（不影响校验）: id={}, error={}",
+                            credentialId, e.getMessage());
+                }
+            });
+        }
         return userVO;
     }
 

@@ -54,9 +54,11 @@ public class AuditLogController {
             @RequestParam(required = false) String module,
             @RequestParam(required = false) String action,
             @RequestParam(required = false) Long userId,
+            @RequestParam(required = false) Long agentId,
             @RequestParam(defaultValue = "1") @Min(1) Integer pageNum,
             @RequestParam(defaultValue = "20") @Min(1) Integer pageSize) {
-        PageResult<AuditLogDO> pageResult = auditLogService.listAuditLogs(module, action, userId, pageNum, pageSize);
+        PageResult<AuditLogDO> pageResult = auditLogService.listAuditLogs(module, action, userId, agentId,
+                pageNum, pageSize);
         List<AuditLogVO> voList = pageResult.getList().stream()
                 .map(this::toVO)
                 .toList();

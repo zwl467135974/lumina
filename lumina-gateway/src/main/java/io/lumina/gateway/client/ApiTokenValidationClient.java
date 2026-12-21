@@ -69,7 +69,8 @@ public class ApiTokenValidationClient {
                 .bodyToMono(ValidateResponse.class)
                 .timeout(VALIDATE_TIMEOUT)
                 .flatMap(resp -> {
-                    if (resp != null && resp.getData() != null && resp.getData().getUserId() != null) {
+                    if (resp != null && resp.getData() != null
+                            && (resp.getData().getUserId() != null || resp.getData().getAgentId() != null)) {
                         return Mono.just(resp.getData());
                     }
                     return Mono.empty();

@@ -229,6 +229,28 @@ class StandaloneJwtFilterTest {
     }
 
     @Test
+    void agentCredentialsInjectAgentIdWithoutUserId() throws Exception {
+        ApiTokenUserVO tokenUser = new ApiTokenUserVO();
+        tokenUser.setAgentId(42L);
+        tokenUser.setUsername("客服助手");
+        tokenUser.setTenantId(5L);
+        tokenUser.setRoles("AGENT_CLIENT");
+        tokenUser.setScopes("agent:execute");
+        when(apiTokenService.validateToken("sk-agent-abc")).thenReturn(tokenUser);
+        AtomicReference<HttpServletRequest> downstream = new AtomicReference<>();
+
+        filter(apiTokenService).doFilter(request("/v1/chat/completions", "Bearer sk-agent-abc"),
+                new MockHttpServletResponse(), (req, res) -> downstream.set((HttpServletRequest) req));
+
+        assertThat(downstream.get().getHeader("X-Agent-Id")).isEqualTo("42");
+        assertThat(downstream.get().getHeader("X-User-Id")).isNull();
+        assertThat(downstream.get().getHeader("X-Tenant-Id")).isEqualTo("5");
+        assertThat(downstream.get().getHeader("X-Roles")).isEqualTo("AGENT_CLIENT");
+        assertThat(downstream.get().getHeader("X-Permissions")).isEqualTo("agent:execute");
+        verify(userIdentityService, never()).authenticate(any());
+    }
+
+    @Test
     void anInvalidApiTokenIsRejectedWithoutReachingTheChain() throws Exception {
         // 租户停用、账号停用时 validateToken 返回 null：API Token 路径同样即时失效
         when(apiTokenService.validateToken("sk-revoked")).thenReturn(null);

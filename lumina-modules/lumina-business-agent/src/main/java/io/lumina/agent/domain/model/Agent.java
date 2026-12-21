@@ -6,6 +6,8 @@ import lombok.Data;
 
 import java.io.Serializable;
 import java.time.LocalDateTime;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Agent 领域实体
@@ -82,6 +84,112 @@ public class Agent implements Serializable {
      * 更新时间
      */
     private LocalDateTime updateTime;
+
+    /**
+     * 负责人用户 ID（数字员工的人类负责人）
+     */
+    private Long ownerUserId;
+
+    /**
+     * 用途说明
+     */
+    private String purpose;
+
+    /**
+     * 权限范围：允许使用的工具名白名单（逗号分隔，null=不额外限制）
+     */
+    private String permissionScope;
+
+    /**
+     * 生命周期状态：DRAFT/ACTIVE/SUSPENDED/RETIRED（null 按 ACTIVE 处理，兼容存量数据）
+     */
+    private String lifecycleStatus;
+
+    /**
+     * 最近一次生命周期变更原因
+     */
+    private String lifecycleReason;
+
+    /**
+     * 身份注册（首次激活）时间
+     */
+    private LocalDateTime registeredAt;
+
+    /** 生命周期状态常量（D5 Agent 身份） */
+    public static final String LIFECYCLE_DRAFT = "DRAFT";
+    public static final String LIFECYCLE_ACTIVE = "ACTIVE";
+    public static final String LIFECYCLE_SUSPENDED = "SUSPENDED";
+    public static final String LIFECYCLE_RETIRED = "RETIRED";
+
+    private static final Set<String> LIFECYCLE_STATES =
+            Set.of(LIFECYCLE_DRAFT, LIFECYCLE_ACTIVE, LIFECYCLE_SUSPENDED, LIFECYCLE_RETIRED);
+
+    /**
+     * 生效的生命周期状态（null/空 视为 ACTIVE）
+     */
+    public String effectiveLifecycleStatus() {
+        return lifecycleStatus == null || lifecycleStatus.isBlank() ? LIFECYCLE_ACTIVE : lifecycleStatus;
+    }
+
+    /**
+     * 校验 Agent 当前是否可执行：启用状态 + 生命周期必须为 ACTIVE
+     *
+     * <p>DRAFT（未激活）、SUSPENDED（治理暂停）、RETIRED（已退役）一律拒绝执行。
+     */
+    public void ensureExecutable() {
+        if (status == null || status != 1) {
+            throw new BusinessException(ErrorCode.AGENT_NOT_ACTIVE);
+        }
+        switch (effectiveLifecycleStatus()) {
+            case LIFECYCLE_DRAFT -> throw new BusinessException(ErrorCode.AGENT_DRAFT);
+            case LIFECYCLE_SUSPENDED -> throw new BusinessException(ErrorCode.AGENT_SUSPENDED);
+            case LIFECYCLE_RETIRED -> throw new BusinessException(ErrorCode.AGENT_RETIRED);
+            default -> {
+                // ACTIVE：可执行
+            }
+        }
+    }
+
+    /**
+     * 生命周期状态迁移（D5）：DRAFT→ACTIVE/RETIRED；ACTIVE→SUSPENDED/RETIRED；
+     * SUSPENDED→ACTIVE/RETIRED；RETIRED 为终态不可再变更。
+     *
+     * @param target 目标状态（忽略大小写）
+     * @param reason 变更原因（可空）
+     */
+    public void changeLifecycle(String target, String reason) {
+        if (target == null || target.isBlank()) {
+            return;
+        }
+        String next = target.trim().toUpperCase(Locale.ROOT);
+        if (!LIFECYCLE_STATES.contains(next)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "未知的生命周期状态: " + target);
+        }
+        String current = effectiveLifecycleStatus();
+        if (next.equals(current)) {
+            if (reason != null) {
+                this.lifecycleReason = reason;
+            }
+            return;
+        }
+        boolean allowed = switch (current) {
+            case LIFECYCLE_DRAFT -> LIFECYCLE_ACTIVE.equals(next) || LIFECYCLE_RETIRED.equals(next);
+            case LIFECYCLE_ACTIVE -> LIFECYCLE_SUSPENDED.equals(next) || LIFECYCLE_RETIRED.equals(next);
+            case LIFECYCLE_SUSPENDED -> LIFECYCLE_ACTIVE.equals(next) || LIFECYCLE_RETIRED.equals(next);
+            default -> false; // RETIRED 终态
+        };
+        if (!allowed) {
+            throw new BusinessException(ErrorCode.AGENT_LIFECYCLE_TRANSITION_INVALID,
+                    "不允许的生命周期状态转换: " + current + " → " + next);
+        }
+        this.lifecycleStatus = next;
+        if (reason != null) {
+            this.lifecycleReason = reason;
+        }
+        if (LIFECYCLE_ACTIVE.equals(next) && this.registeredAt == null) {
+            this.registeredAt = LocalDateTime.now();
+        }
+    }
 
     /**
      * 激活 Agent

@@ -5,6 +5,7 @@ export interface AuditLogVO {
   auditId: number
   tenantId?: number
   userId?: number
+  agentId?: number
   username?: string
   module: string
   action: string
@@ -24,6 +25,7 @@ export function listAuditLogs(params: {
   module?: string
   action?: string
   userId?: number
+  agentId?: number
   pageNum?: number
   pageSize?: number
 }) {

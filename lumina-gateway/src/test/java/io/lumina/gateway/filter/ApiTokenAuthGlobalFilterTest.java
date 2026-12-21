@@ -86,6 +86,30 @@ class ApiTokenAuthGlobalFilterTest {
     }
 
     @Test
+    void agentCredentialIsForwardedWithAgentIdAndNoUserIdHeader() {
+        ApiTokenUser agentPrincipal = new ApiTokenUser();
+        agentPrincipal.setUserId(null);
+        agentPrincipal.setAgentId(42L);
+        agentPrincipal.setUsername("客服助手");
+        agentPrincipal.setTenantId(3L);
+        agentPrincipal.setScopes("agent:execute");
+        agentPrincipal.setRoles("AGENT_CLIENT");
+        MockServerWebExchange exchange = openAiRequest("Bearer sk-agent-ok");
+        when(validationClient.validate("sk-agent-ok")).thenReturn(Mono.just(agentPrincipal));
+        ArgumentCaptor<ServerWebExchange> downstream = ArgumentCaptor.forClass(ServerWebExchange.class);
+        when(chain.filter(downstream.capture())).thenReturn(Mono.empty());
+
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        var headers = downstream.getValue().getRequest().getHeaders();
+        assertThat(headers.getFirst("X-Agent-Id")).isEqualTo("42");
+        assertThat(headers.getFirst("X-User-Id")).isNull();
+        assertThat(headers.getFirst("X-Tenant-Id")).isEqualTo("3");
+        assertThat(headers.getFirst("X-Roles")).isEqualTo("AGENT_CLIENT");
+        assertThat(headers.getFirst("X-Permissions")).isEqualTo("agent:execute");
+    }
+
+    @Test
     void invalidTokenGetsAnOpenAiStyleUnauthorized() {
         MockServerWebExchange exchange = openAiRequest("Bearer sk-bad");
         when(validationClient.validate("sk-bad")).thenReturn(Mono.empty());

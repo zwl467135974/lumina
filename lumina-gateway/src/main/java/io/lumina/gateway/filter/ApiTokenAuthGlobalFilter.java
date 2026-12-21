@@ -75,14 +75,21 @@ public class ApiTokenAuthGlobalFilter implements GlobalFilter, Ordered {
         return apiTokenValidationClient.validate(cleartext)
                 .flatMap(user -> {
                     // 注入身份头（客户端伪造的身份头已由 JwtAuthentication 过滤器统一剥离）
-                    ServerHttpRequest authenticatedRequest = exchange.getRequest().mutate()
-                            .header("X-User-Id", String.valueOf(user.getUserId()))
+                    ServerHttpRequest.Builder builder = exchange.getRequest().mutate()
                             .header("X-Username", user.getUsername() != null ? user.getUsername() : "")
                             .header("X-Tenant-Id", user.getTenantId() != null ? String.valueOf(user.getTenantId()) : "0")
                             .header("X-Roles", user.getRoles() != null ? user.getRoles() : "")
-                            .header("X-Permissions", user.getScopes() != null ? user.getScopes() : "")
-                            .build();
-                    log.debug("API Token 认证成功: userId={}, path={}", user.getUserId(), path);
+                            .header("X-Permissions", user.getScopes() != null ? user.getScopes() : "");
+                    // 用户 API Token：userId 非空；Agent 凭据（D5）：userId 为空，注入 X-Agent-Id 作为独立身份
+                    if (user.getUserId() != null) {
+                        builder.header("X-User-Id", String.valueOf(user.getUserId()));
+                    }
+                    if (user.getAgentId() != null) {
+                        builder.header("X-Agent-Id", String.valueOf(user.getAgentId()));
+                    }
+                    ServerHttpRequest authenticatedRequest = builder.build();
+                    log.debug("API Token 认证成功: userId={}, agentId={}, path={}",
+                            user.getUserId(), user.getAgentId(), path);
                     return chain.filter(exchange.mutate().request(authenticatedRequest).build()).thenReturn(true);
                 })
                 .switchIfEmpty(Mono.defer(() ->

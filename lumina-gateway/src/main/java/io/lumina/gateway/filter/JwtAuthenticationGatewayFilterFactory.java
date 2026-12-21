@@ -50,7 +50,7 @@ public class JwtAuthenticationGatewayFilterFactory extends AbstractGatewayFilter
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private static final String[] TRUSTED_IDENTITY_HEADERS = {
-            "X-User-Id", "X-Username", "X-Tenant-Id", "X-Roles", "X-Permissions",
+            "X-User-Id", "X-Username", "X-Tenant-Id", "X-Roles", "X-Permissions", "X-Agent-Id",
             // 网关内部令牌：由 GatewayTokenGlobalFilter 在认证之后下发，客户端不得自带
             Constants.GATEWAY_TOKEN_HEADER
     };

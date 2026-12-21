@@ -40,4 +40,9 @@ public class ApiTokenUser {
      * 角色（逗号分隔，注入 X-Roles）
      */
     private String roles;
+
+    /**
+     * Agent ID（Agent 凭据校验通过时填充，注入 X-Agent-Id；此时 userId 为空）
+     */
+    private Long agentId;
 }

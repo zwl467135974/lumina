@@ -96,6 +96,7 @@ public class AuditAspect {
                 .tenantId(BaseContext.getTenantId())
                 .userId(BaseContext.getUserId())
                 .username(BaseContext.getUsername())
+                .agentId(BaseContext.getAgentId())
                 .requestMethod(request != null ? request.getMethod() : null)
                 .requestUrl(request != null ? request.getRequestURI() : null)
                 .requestIp(request != null ? getClientIp(request) : null)

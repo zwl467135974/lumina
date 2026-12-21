@@ -265,6 +265,52 @@ public class BaseContext {
         SESSION_MODE.remove();
     }
 
+    // ==================== Agent 身份归因（D5） ====================
+
+    /**
+     * 当前请求的 Agent ID：Agent 凭据（sk-agent-...）调用时为凭据绑定的 Agent；
+     * 用户直接执行 Agent 时由执行入口写入目标 Agent，用于审计按 Agent 归因
+     */
+    private static final ThreadLocal<Long> AGENT_ID = new ThreadLocal<>();
+
+    /**
+     * 设置当前 Agent ID（null 等同清除）
+     */
+    public static void setAgentId(Long agentId) {
+        if (agentId == null) {
+            AGENT_ID.remove();
+        } else {
+            AGENT_ID.set(agentId);
+        }
+    }
+
+    /**
+     * 获取当前 Agent ID（非 Agent 身份/执行链路返回 null）
+     */
+    public static Long getAgentId() {
+        return AGENT_ID.get();
+    }
+
+    /**
+     * 清除当前 Agent ID
+     */
+    public static void clearAgentId() {
+        AGENT_ID.remove();
+    }
+
+    /**
+     * 调用方主体是否为 Agent 凭据（X-Agent-Id 注入的原始身份；仅用于最小权限边界校验，
+     * 与执行链路的审计归因 {@link #getAgentId()} 区分）
+     */
+    private static final ThreadLocal<Long> CALLER_AGENT_ID = new ThreadLocal<>();
+
+    /**
+     * 获取调用方 Agent 身份（仅当请求以 Agent 凭据认证时非空）
+     */
+    public static Long getCallerAgentId() {
+        return CALLER_AGENT_ID.get();
+    }
+
     // ==================== 角色与权限判定 ====================
 
     /**
@@ -352,6 +398,8 @@ public class BaseContext {
         CONVERSATION_ID.remove();
         TASK_UUID.remove();
         SESSION_MODE.remove();
+        AGENT_ID.remove();
+        CALLER_AGENT_ID.remove();
         log.debug("清除 Base 上下文");
     }
 
@@ -369,16 +417,34 @@ public class BaseContext {
     public static void initFromHeaders(String userIdHeader, String usernameHeader,
                                        String tenantIdHeader, String rolesHeader,
                                        String permissionsHeader) {
+        initFromHeaders(userIdHeader, usernameHeader, tenantIdHeader, rolesHeader, permissionsHeader, null);
+    }
+
+    /**
+     * 从 HttpServletRequest Header 中提取并设置上下文信息（含 Agent 身份归因）
+     *
+     * @param agentIdHeader Agent ID Header（X-Agent-Id，Agent 凭据调用时由网关/过滤器注入）
+     */
+    public static void initFromHeaders(String userIdHeader, String usernameHeader,
+                                       String tenantIdHeader, String rolesHeader,
+                                       String permissionsHeader, String agentIdHeader) {
         Long userId = parseLongHeader("X-User-Id", userIdHeader);
         Long tenantId = parseLongHeader("X-Tenant-Id", tenantIdHeader);
+        Long agentId = parseLongHeader("X-Agent-Id", agentIdHeader);
         String[] roles = (rolesHeader != null && !rolesHeader.isEmpty()) ? rolesHeader.split(",") : null;
         String[] permissions = (permissionsHeader != null && !permissionsHeader.isEmpty())
                 ? permissionsHeader.split(",") : null;
 
         setCurrent(new LoginContext(tenantId, userId, usernameHeader, roles, permissions));
+        setAgentId(agentId);
+        if (agentId == null) {
+            CALLER_AGENT_ID.remove();
+        } else {
+            CALLER_AGENT_ID.set(agentId);
+        }
 
-        log.debug("BaseContext 初始化完成: userId={}, username={}, tenantId={}, roles={}",
-                userId, usernameHeader, tenantId, roles);
+        log.debug("BaseContext 初始化完成: userId={}, username={}, tenantId={}, roles={}, agentId={}",
+                userId, usernameHeader, tenantId, roles, agentId);
     }
 
     private static Long parseLongHeader(String headerName, String value) {
