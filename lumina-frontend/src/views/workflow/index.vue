@@ -11,9 +11,9 @@
       @reset="handleReset"
     >
       <template #toolbar-left>
-        <el-button type="primary" @click="$router.push('/workflow/designer')">{{ t('workflow.visualEdit') }}</el-button>
-        <el-button @click="showCreateDialog">YAML {{ t('common.create') }}</el-button>
-        <el-button @click="showTemplateDialog">{{ t('workflow.templates') }}</el-button>
+        <el-button v-permission="'workflow:create'" type="primary" @click="$router.push('/workflow/designer')">{{ t('workflow.visualEdit') }}</el-button>
+        <el-button v-permission="'workflow:create'" @click="showCreateDialog">YAML {{ t('common.create') }}</el-button>
+        <el-button v-permission="'workflow:create'" @click="showTemplateDialog">{{ t('workflow.templates') }}</el-button>
       </template>
 
       <el-table-column prop="name" :label="t('workflow.name')" min-width="150" />
@@ -32,15 +32,15 @@
         <el-table-column :label="t('common.actions')" width="200" fixed="right">
           <template #default="{ row }">
             <el-button size="small" @click="showInstances(row)">{{ t('workflow.instances') }}</el-button>
-            <el-button size="small" @click="$router.push(`/workflow/designer/${row.id}`)">{{ t('workflow.visualEdit') }}</el-button>
+            <el-button v-permission="'workflow:update'" size="small" @click="$router.push(`/workflow/designer/${row.id}`)">{{ t('workflow.visualEdit') }}</el-button>
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
               <el-button size="small" link>{{ t('common.more') }}</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item v-if="row.status === 0" command="publish">{{ t('prompt.publish') }}</el-dropdown-item>
-                  <el-dropdown-item v-if="row.status === 1" command="execute">{{ t('workflow.execute') }}</el-dropdown-item>
-                  <el-dropdown-item command="edit">{{ t('common.edit') }}</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'workflow:publish'" v-if="row.status === 0" command="publish">{{ t('prompt.publish') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'workflow:execute'" v-if="row.status === 1" command="execute">{{ t('workflow.execute') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'workflow:update'" command="edit">{{ t('common.edit') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'workflow:delete'" command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -77,8 +77,8 @@
               <div class="template-desc">{{ tpl.description }}</div>
             </div>
             <div class="template-actions">
-              <el-button size="small" @click="useTemplate(tpl)">{{ t('workflow.editYaml') }}</el-button>
-              <el-button size="small" type="primary" @click="openFromTemplateDialog(tpl)">{{ t('workflow.oneClickCreate') }}</el-button>
+              <el-button v-permission="'workflow:create'" size="small" @click="useTemplate(tpl)">{{ t('workflow.editYaml') }}</el-button>
+              <el-button v-permission="'workflow:create'" size="small" type="primary" @click="openFromTemplateDialog(tpl)">{{ t('workflow.oneClickCreate') }}</el-button>
             </div>
           </div>
           <div v-if="tpl.requiredAgents && tpl.requiredAgents.length > 0" class="template-agents">
@@ -161,7 +161,7 @@
 
       <template #footer>
         <el-button @click="executeDialogVisible = false">{{ t('workflow.close') }}</el-button>
-        <el-button v-if="!streaming && streamEvents.length === 0" type="primary" @click="handleExecute" :loading="executing">{{ t('workflow.execute') }}</el-button>
+        <el-button v-permission="'workflow:execute'" v-if="!streaming && streamEvents.length === 0" type="primary" @click="handleExecute" :loading="executing">{{ t('workflow.execute') }}</el-button>
         <el-button v-if="!streaming && streamEvents.length > 0" type="primary" @click="viewResult">{{ t('workflow.viewResult') }}</el-button>
       </template>
     </el-dialog>

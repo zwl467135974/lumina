@@ -2,7 +2,7 @@
   <div class="budget-page">
     <PageHeader :title="t('budget.title')" :description="t('budget.description')">
       <template #actions>
-        <el-button type="primary" @click="showCreateDialog">{{ t('budget.createRule') }}</el-button>
+        <el-button v-permission="'budget:create'" type="primary" @click="showCreateDialog">{{ t('budget.createRule') }}</el-button>
         <el-button @click="loadUsage">{{ t('common.refresh') }}</el-button>
       </template>
     </PageHeader>
@@ -57,7 +57,7 @@
         </el-table-column>
         <el-table-column :label="t('common.actions')" width="80" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="danger" @click="handleDelete(row.id)">{{ t('common.delete') }}</el-button>
+            <el-button v-permission="'budget:delete'" size="small" type="danger" @click="handleDelete(row.id)">{{ t('common.delete') }}</el-button>
           </template>
         </el-table-column>
       </el-table>

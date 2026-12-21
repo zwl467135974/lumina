@@ -82,12 +82,14 @@
 <script setup lang="ts">
 import { reactive, ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useUserStore, useAppStore } from '@/stores'
 import { updateUser, changePassword } from '@/api/modules/system-user'
 import { PageHeader } from '@/components/common'
 
 const { t, locale } = useI18n()
+const router = useRouter()
 const userStore = useUserStore()
 const appStore = useAppStore()
 
@@ -179,6 +181,9 @@ const handleChangePassword = async () => {
       passwordForm.oldPassword = ''
       passwordForm.newPassword = ''
       passwordForm.confirmPassword = ''
+      // 服务端已撤销全部会话（含当前会话）：不能再发任何请求，直接清理本地登录态回到登录页
+      userStore.clearSession()
+      router.push('/login')
     } catch {
       // 错误由全局拦截器处理
     } finally {

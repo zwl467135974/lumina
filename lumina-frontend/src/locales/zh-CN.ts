@@ -157,6 +157,9 @@ export default {
     footerHint: 'Lumina AI Agent 平台 — 智能代理管理',
     usernameRequired: '请输入用户名',
     passwordRequired: '请输入密码',
+    tenantCodePlaceholder: '租户编码（平台账号留空）',
+    tenantCodeRequired: '请输入租户编码',
+    loginToTenant: '正在登录到 {name}',
     error: '登录失败，请重试',
     oauth2: {
       divider: '三方登录',
@@ -957,7 +960,7 @@ export default {
       title: '权限管理',
       permissionCode: '权限编码',
       permissionCodePlaceholder: '请输入权限编码',
-      permissionCodeEditPlaceholder: '请输入权限编码，如：user:create',
+      permissionCodeEditPlaceholder: '请输入权限编码，如：system:user:create',
       permissionCodeRequired: '请输入权限编码',
       permissionCodeInvalid: '权限编码格式不正确',
       permissionName: '权限名称',
@@ -1003,6 +1006,7 @@ export default {
       email: '邮箱',
       emailPlaceholder: '请输入邮箱',
       expireTime: '过期时间',
+      expireTimePlaceholder: '不填表示永久有效',
       permanent: '永久',
       create: '新建租户',
       edit: '编辑租户',
@@ -1166,6 +1170,7 @@ export default {
     inputPlaceholder: '输入任务描述，Enter 发送 / Shift+Enter 换行',
     send: '发送',
     abort: '中断',
+    retry: '重试',
     voiceInput: '语音输入',
     recording: '录音中，点击停止',
     transcribing: '转写中…',
@@ -1224,7 +1229,36 @@ export default {
     reasoningProcess: '🧠 推理过程',
     toolCallDebug: '🔧 工具调用',
     noDebugData: '执行后显示调试数据',
-    attachment: '附件'
+    attachment: '附件',
+    sessionMode: {
+      label: '会话模式',
+      plan: '规划',
+      build: '执行',
+      yolo: '自动',
+      planHint: '只放行只读工具，适合先讨论方案',
+      buildHint: '会修改数据或对外发起请求的工具需要你确认',
+      yoloHint: '所有工具自动执行，不做确认',
+      yoloConfirmTitle: '切换到"自动"模式',
+      yoloConfirmText: '自动模式下，Agent 调用任何工具都不会再向你确认，包括会修改数据或对外发起请求的操作。确定切换吗？',
+      yoloNoPermission: '只有持有审批权限的用户才能使用"自动"模式'
+    },
+    approval: {
+      requiredTitle: '需要确认：{tool}',
+      showParams: '查看参数',
+      hideParams: '收起参数',
+      remaining: '剩余 {s} 秒',
+      waiting: '等待审批人处理',
+      approve: '批准',
+      reject: '拒绝',
+      approved: '已批准',
+      rejected: '已拒绝',
+      timeout: '已超时，按拒绝处理',
+      unavailable: '未能送达审批，按拒绝处理',
+      decidedBy: '操作人 #{id}',
+      waited: '等待 {ms} 毫秒',
+      expired: '确认已超时',
+      handled: '已在别处处理，等待执行结果'
+    }
   },
   error: {
     notFound: '抱歉，您访问的页面不存在',
@@ -1249,6 +1283,6 @@ export default {
     confirmPasswordRequired: '请再次输入新密码',
     passwordLength: '密码长度 6-20 个字符',
     passwordMismatch: '两次输入的密码不一致',
-    changePasswordSuccess: '密码修改成功'
+    changePasswordSuccess: '密码修改成功，请重新登录'
   }
 }

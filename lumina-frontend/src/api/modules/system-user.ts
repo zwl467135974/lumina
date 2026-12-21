@@ -48,9 +48,16 @@ export function deleteUser(id: number) {
 
 /**
  * 重置用户密码
+ *
+ * 后端是 PUT /users/{userId}/password，且 confirmPassword 必填；
+ * 此前前端调的是不存在的 POST /users/reset-password，按钮从未成功过。
+ * 重置对话框只有一次输入，确认密码按同值提交。
  */
 export function resetPassword(data: ResetPasswordDTO) {
-  return request.post<R<void>>('/api/v1/base/users/reset-password', data)
+  return request.put<R<boolean>>(`/api/v1/base/users/${data.userId}/password`, {
+    newPassword: data.newPassword,
+    confirmPassword: data.newPassword
+  })
 }
 
 /**
@@ -69,7 +76,10 @@ export function assignRoles(userId: number, roleIds: number[]) {
 
 /**
  * 启用/禁用用户
+ *
+ * 后端没有单独的状态接口，状态走通用的更新接口（UpdateUserDTO.status，其余字段为 null 时不改）；
+ * 此前前端调的是不存在的 PUT /users/{id}/status，开关从未成功过。
  */
 export function updateUserStatus(id: number, status: number) {
-  return request.put<R<void>>(`/api/v1/base/users/${id}/status`, { status })
+  return request.put<R<void>>(`/api/v1/base/users/${id}`, { status })
 }

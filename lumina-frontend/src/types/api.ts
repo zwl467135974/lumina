@@ -97,6 +97,18 @@ export interface UserInfo {
 export interface LoginDTO {
   username: string
   password: string
+  /** 租户编码（大小写不敏感）；留空时按访问域名识别，仍未识别则登录平台租户 */
+  tenantCode?: string
+  /** @deprecated 兼容旧调用方；登录页请用 tenantCode */
+  tenantId?: number
+}
+
+/** 登录页配置：租户字段的呈现方式 */
+export interface LoginConfigVO {
+  /** hidden（已按访问域名识别出租户）/ optional（留空登录平台租户）/ required */
+  tenantField: 'hidden' | 'optional' | 'required'
+  resolvedTenantCode?: string
+  resolvedTenantName?: string
 }
 
 export interface LoginVO extends UserInfo {
@@ -237,6 +249,8 @@ export interface TenantVO {
   phone?: string
   email?: string
   status: number
+  /** 过期时间（yyyy-MM-dd HH:mm:ss）；为空表示永久有效 */
+  expireTime?: string | null
   createTime: string
   updateTime: string
 }
@@ -254,7 +268,10 @@ export interface UpdateTenantDTO {
   contact?: string
   phone?: string
   email?: string
-  status?: number
+  /** 过期时间（yyyy-MM-dd HH:mm:ss，必须晚于当前时间）；不传表示保持不变 */
+  expireTime?: string
+  /** 设为永久有效（清除过期时间）；与 expireTime 不能同时提供 */
+  permanent?: boolean
 }
 
 export interface QueryTenantDTO {

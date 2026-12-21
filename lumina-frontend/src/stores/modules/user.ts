@@ -21,8 +21,9 @@ export const useUserStore = defineStore('user', () => {
   /**
    * 登录
    */
-  const login = async (username: string, password: string) => {
-    const res = await loginApi({ username, password })
+  const login = async (username: string, password: string, tenantCode?: string) => {
+    // 留空的租户编码不发送：由服务端按访问域名识别，仍未识别则登录平台租户
+    const res = await loginApi({ username, password, tenantCode: tenantCode?.trim() || undefined })
     token.value = res.data.token
     setToken(res.data.token)
     // 后端 LoginVO 是扁平结构（roles/permissions 在顶层），直接作为 userInfo
@@ -52,16 +53,27 @@ export const useUserStore = defineStore('user', () => {
   }
 
   /**
-   * 登出
+   * 清除本地登录态（不调用接口）
+   *
+   * 用于服务端已让当前会话失效的场景：修改密码后、被强制下线后——此时再调登出接口只会得到 401/503
+   */
+  const clearSession = () => {
+    token.value = ''
+    removeToken()
+    userInfo.value = null
+    menus.value = []
+  }
+
+  /**
+   * 登出：服务端登出失败（网络、503）也不阻塞本地清理与跳转
    */
   const logout = async () => {
     try {
       await logoutApi()
+    } catch {
+      // 服务端未能登记登出时 Token 仍会在有效期后失效；本地状态必须照常清除
     } finally {
-      token.value = ''
-      removeToken()
-      userInfo.value = null
-      menus.value = []
+      clearSession()
     }
   }
 
@@ -73,7 +85,8 @@ export const useUserStore = defineStore('user', () => {
     login,
     loadMenus,
     getUserInfoAction,
-    logout
+    logout,
+    clearSession
   }
 }, {
   persist: {

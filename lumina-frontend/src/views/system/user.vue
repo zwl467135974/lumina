@@ -14,7 +14,7 @@
       @size-change="handleSizeChange"
     >
       <template #toolbar-left>
-        <el-button type="primary" v-permission="'user:create'" @click="handleCreate">
+        <el-button type="primary" v-permission="'system:user:create'" @click="handleCreate">
           <el-icon><Plus /></el-icon>
           {{ t('common.create') }}
         </el-button>
@@ -49,21 +49,21 @@
         <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
         <el-table-column :label="t('common.actions')" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" v-permission="'user:update'" @click="handleEdit(row)">
+            <el-button link type="primary" v-permission="'system:user:update'" @click="handleEdit(row)">
               {{ t('common.edit') }}
             </el-button>
-            <el-button link type="primary" v-permission="'user:role'" @click="handleAssignRoles(row)">
+            <el-button link type="primary" v-permission="'system:user:assign'" @click="handleAssignRoles(row)">
               {{ t('system.user.assignRoles') }}
             </el-button>
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
               <el-button link>{{ t('common.more') }}</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item v-permission="'user:reset'" command="reset">{{ t('system.user.resetPassword') }}</el-dropdown-item>
-                  <el-dropdown-item v-permission="'user:status'" command="status">
+                  <el-dropdown-item v-permission="'system:user:reset'" command="reset">{{ t('system.user.resetPassword') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'system:user:update'" command="status">
                     {{ row.status === 1 ? t('common.disable') : t('common.enable') }}
                   </el-dropdown-item>
-                  <el-dropdown-item v-permission="'user:delete'" command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'system:user:delete'" command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>

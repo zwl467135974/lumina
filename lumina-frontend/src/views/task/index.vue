@@ -50,7 +50,7 @@
             <el-button link type="primary" @click="viewDetail(row)">{{ t('common.detail') }}</el-button>
             <el-button v-if="row.bundleCount && (row.status === 'QUEUED' || row.status === 'RUNNING')" link type="warning" @click="handleCancelBatch(row.taskUuid)">{{ t('task.batch.cancelAll') }}</el-button>
             <el-button
-              v-if="row.status === 'COMPLETED' && row.result"
+              v-if="canDeposit && row.status === 'COMPLETED' && row.result"
               link
               type="success"
               @click="openDepositDialog(row)"
@@ -174,8 +174,12 @@ import { cancelAgentTask, listAgentTasks, listAgents, submitBatchTask, listBatch
 import type { AgentVO } from '@/types/api'
 import { createKnowledgeDeposit } from '@/api/modules/knowledge'
 import { listKnowledgeBases, type KnowledgeBaseVO } from '@/api/modules/knowledge-base'
+import { usePermissionStore } from '@/stores'
 
 const { t } = useI18n()
+// 沉淀入口要 knowledge:deposit（与后端注解一致），没有权限的用户不显示按钮
+const permissionStore = usePermissionStore()
+const canDeposit = computed(() => permissionStore.hasPermission('knowledge:deposit'))
 
 const loading = ref(false)
 const tasks = ref<AgentTaskVO[]>([])

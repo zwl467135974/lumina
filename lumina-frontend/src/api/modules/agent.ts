@@ -2,7 +2,7 @@
  * Agent 相关 API
  */
 import request from '../request'
-import { fetchEventSource } from '@microsoft/fetch-event-source'
+import { fetchEventSource, type FetchEventSourceInit } from '@microsoft/fetch-event-source'
 import { getToken } from '@/utils'
 import type { R, PageResult } from '@/types/api'
 import type { AgentVO, CreateAgentDTO, UpdateAgentDTO, QueryAgentDTO } from '@/types/api'
@@ -27,6 +27,27 @@ export interface StreamCallbacks {
   onError?: (err: Error) => void
   onClose?: () => void
 }
+
+/**
+ * 会话模式（随流式请求带上）
+ * - PLAN：只放行可证明只读的工具
+ * - BUILD：非只读工具需要人工确认（控制台默认）
+ * - YOLO：全部自动执行，仅对持有 agent:tool-approval 的用户开放（服务端同样校验）
+ */
+export type SessionMode = 'PLAN' | 'BUILD' | 'YOLO'
+
+/** 拥有该权限才能选 YOLO；与服务端降级规则一致 */
+export const YOLO_PERMISSION = 'agent:tool-approval'
+
+/** 流式请求的可选参数 */
+export interface StreamOptions {
+  sessionMode?: SessionMode
+  /** 本次发送动作的幂等键（每次发送新生成一个，重试时也不复用） */
+  requestId?: string
+}
+
+/** 幂等键请求头：服务端按它保证同一个发送动作只执行一次 */
+export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key'
 
 export interface AgentTaskVO {
   taskUuid: string
@@ -211,7 +232,7 @@ export function streamAgentTask(
     openWhenHidden: true,
     async onopen(response) {
       if (!response.ok) {
-        throw new Error(`SSE 连接失败: ${response.status} ${response.statusText}`)
+        throw new StreamHttpError(response.status, await readHttpErrorMessage(response))
       }
       retries = 0
     },
@@ -230,6 +251,11 @@ export function streamAgentTask(
       }
     },
     onerror(err) {
+      // 4xx 不会自己恢复（会话失效、无权查看）：不重试，直接报错
+      if (err instanceof StreamHttpError && err.status >= 400 && err.status < 500) {
+        cb.onError?.(err)
+        throw err
+      }
       retries += 1
       if (retries > MAX_RETRIES) {
         cb.onError?.(err instanceof Error ? err : new Error(String(err)))
@@ -239,22 +265,13 @@ export function streamAgentTask(
     onclose() {
       cb.onClose?.()
     }
+  }).catch(() => {
+    // onerror 已回调业务层
   })
 
   return controller
 }
 
-/**
- * 流式执行 Agent（SSE，逐片段回调）
- *
- * <p>因原生 EventSource 仅支持 GET 且无法携带 Authorization Header，
- * 这里使用 @microsoft/fetch-event-source 以 POST 方式订阅 SSE。
- *
- * @param id    Agent ID
- * @param task  任务描述
- * @param cb    回调（onChunk 必填，onError/onClose 可选）
- * @returns AbortController（调用 .abort() 中断流式）
- */
 /**
  * 多模态执行 Agent（文本 + 图片，同步返回）
  *
@@ -273,34 +290,55 @@ export function executeMultimodalAgent(id: number, task: string, fileUuids: stri
   })
 }
 
-export function streamExecuteAgent(id: number, task: string, cb: StreamCallbacks, conversationId?: string): AbortController {
-  const controller = new AbortController()
-  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
-  const token = getToken()
-  let url = `${baseURL}/api/v1/agents/${id}/execute/stream?task=${encodeURIComponent(task)}`
-  if (conversationId) {
-    url += `&conversationId=${encodeURIComponent(conversationId)}`
+/** 服务端拒绝流式请求时抛出的错误（带 HTTP 状态码与响应体里的 msg） */
+export class StreamHttpError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'StreamHttpError'
+    this.status = status
   }
+}
 
-  // SSE 重连控制：onerror 不再 throw，让 fetch-event-source 自动重试；
-  // 超过 MAX_RETRIES 后回调 onError 并中止，避免无限重连。
-  const MAX_RETRIES = 5
-  let retries = 0
+/** 从错误响应里取出可读的提示：后端统一响应体 R 的 msg 优先，其次状态文本 */
+async function readHttpErrorMessage(response: Response): Promise<string> {
+  const fallback = `${response.status} ${response.statusText}`.trim()
+  try {
+    const text = await response.text()
+    if (text) {
+      try {
+        const body = JSON.parse(text) as { msg?: string }
+        if (body && typeof body.msg === 'string' && body.msg.trim()) {
+          return body.msg.trim()
+        }
+      } catch {
+        // 非 JSON 响应体：用状态文本
+      }
+    }
+  } catch {
+    // 读不出响应体
+  }
+  return fallback
+}
 
+/**
+ * 建立一次 SSE 流连接，不做任何自动重试
+ *
+ * <p>执行类 POST 流的每次重发都会重新执行 Agent（重复扣费、重复写会话、重复触发工具），
+ * 所以连接被拒或中途断开时只回调一次 onError 并停止；是否重试由用户显式决定——
+ * 重试是一次新的发送动作，带新的幂等键。
+ */
+type StreamInit = Omit<FetchEventSourceInit, 'signal' | 'openWhenHidden' | 'onopen' | 'onmessage' | 'onerror' | 'onclose'>
+
+function openStream(url: string, init: StreamInit, cb: StreamCallbacks, controller: AbortController): void {
   fetchEventSource(url, {
-    method: 'POST',
-    headers: {
-      Accept: 'text/event-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
-    },
+    ...init,
     signal: controller.signal,
     openWhenHidden: true,
     async onopen(response) {
       if (!response.ok) {
-        throw new Error(`流式连接失败: ${response.status} ${response.statusText}`)
+        throw new StreamHttpError(response.status, await readHttpErrorMessage(response))
       }
-      // 连接成功后重置重试计数
-      retries = 0
     },
     onmessage(ev) {
       let chunk: StreamChunk
@@ -312,19 +350,61 @@ export function streamExecuteAgent(id: number, task: string, cb: StreamCallbacks
       cb.onChunk(chunk)
     },
     onerror(err) {
-      retries += 1
-      if (retries > MAX_RETRIES) {
-        // 达到重试上限：回调业务层并停止重连（throw 让库放弃重试）
+      // 用户主动中断不是失败
+      if (!controller.signal.aborted) {
         cb.onError?.(err instanceof Error ? err : new Error(String(err)))
-        throw err
       }
-      // 否则不 throw，由库按指数退避自动重连
+      // 必须 throw：不 throw 时 fetch-event-source 会按退避自动重连（重发 POST = 重复执行）
+      throw err
     },
     onclose() {
-      cb.onClose?.()
+      if (!controller.signal.aborted) {
+        cb.onClose?.()
+      }
     }
+  }).catch(() => {
+    // onerror 已回调业务层，这里吞掉库内部 promise 的 rejection，避免未处理异常
   })
+}
 
+/**
+ * 流式执行 Agent（SSE，逐片段回调）
+ *
+ * <p>因原生 EventSource 仅支持 GET 且无法携带 Authorization Header，
+ * 这里使用 @microsoft/fetch-event-source 以 POST 方式订阅 SSE。
+ * 失败不自动重试：调用方在 onError 里提示用户，由用户显式重试（新的 requestId）。
+ *
+ * @param id              Agent ID
+ * @param task            任务描述
+ * @param cb              回调
+ * @param conversationId  会话 UUID（可选）
+ * @param options         sessionMode / requestId（可选）
+ */
+export function streamExecuteAgent(
+  id: number,
+  task: string,
+  cb: StreamCallbacks,
+  conversationId?: string,
+  options?: StreamOptions,
+): AbortController {
+  const controller = new AbortController()
+  const baseURL = import.meta.env.VITE_API_BASE_URL || ''
+  const token = getToken()
+  let url = `${baseURL}/api/v1/agents/${id}/execute/stream?task=${encodeURIComponent(task)}`
+  if (conversationId) {
+    url += `&conversationId=${encodeURIComponent(conversationId)}`
+  }
+  if (options?.sessionMode) {
+    url += `&sessionMode=${encodeURIComponent(options.sessionMode)}`
+  }
+  openStream(url, {
+    method: 'POST',
+    headers: {
+      Accept: 'text/event-stream',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options?.requestId ? { [IDEMPOTENCY_KEY_HEADER]: options.requestId } : {})
+    }
+  }, cb, controller)
   return controller
 }
 
@@ -342,54 +422,22 @@ export function streamExecuteMultimodalAgent(
   task: string,
   fileUuids: string[],
   cb: StreamCallbacks,
-  conversationId?: string
+  conversationId?: string,
+  options?: StreamOptions,
 ): AbortController {
   const controller = new AbortController()
   const baseURL = import.meta.env.VITE_API_BASE_URL || ''
   const token = getToken()
   const url = `${baseURL}/api/v1/agents/${id}/execute/multimodal/stream`
-
-  // SSE 重连控制：onerror 不再 throw，让 fetch-event-source 自动重试；
-  // 超过 MAX_RETRIES 后回调 onError 并中止，避免无限重连。
-  const MAX_RETRIES = 5
-  let retries = 0
-
-  fetchEventSource(url, {
+  openStream(url, {
     method: 'POST',
     headers: {
       Accept: 'text/event-stream',
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options?.requestId ? { [IDEMPOTENCY_KEY_HEADER]: options.requestId } : {})
     },
-    body: JSON.stringify({ task, fileUuids, conversationId }),
-    signal: controller.signal,
-    openWhenHidden: true,
-    async onopen(response) {
-      if (!response.ok) {
-        throw new Error(`流式连接失败: ${response.status} ${response.statusText}`)
-      }
-      retries = 0
-    },
-    onmessage(ev) {
-      let chunk: StreamChunk
-      try {
-        chunk = JSON.parse(ev.data) as StreamChunk
-      } catch {
-        chunk = { type: ev.event || 'CHUNK', content: ev.data, last: false }
-      }
-      cb.onChunk(chunk)
-    },
-    onerror(err) {
-      retries += 1
-      if (retries > MAX_RETRIES) {
-        cb.onError?.(err instanceof Error ? err : new Error(String(err)))
-        throw err
-      }
-    },
-    onclose() {
-      cb.onClose?.()
-    }
-  })
-
+    body: JSON.stringify({ task, fileUuids, conversationId, sessionMode: options?.sessionMode })
+  }, cb, controller)
   return controller
 }

@@ -62,7 +62,15 @@
           </div>
 
           <!-- 当前流式响应 -->
-          <template v-if="streaming || reasoningText || actingText || finalText || errorMsg || ragSources.length">
+          <template v-if="streaming || reasoningText || actingText || finalText || errorMsg || ragSources.length || toolApprovals.length">
+            <!-- 工具调用确认卡：需要确认 → 批准 / 拒绝 / 超时；本会话内保留，切换会话时清空 -->
+            <ToolApprovalCard
+              v-for="card in toolApprovals"
+              :key="card.approval.approvalId"
+              :approval="card.approval"
+              :result="card.result"
+            />
+
             <!-- RAG 检索来源 -->
             <el-collapse v-if="ragSources.length > 0" class="rag-sources-block">
               <el-collapse-item :title="t('chat.references', { n: ragSources.length })" name="rag">
@@ -96,7 +104,20 @@
               </div>
             </div>
 
-            <el-alert v-if="errorMsg" :title="errorMsg" type="error" show-icon :closable="false" class="error-block" />
+            <div v-if="errorMsg" class="error-wrap">
+              <el-alert :title="errorMsg" type="error" show-icon :closable="false" class="error-block" />
+              <!-- 只提供显式重试：POST 流不再自动重试，重试是一次新的发送动作（新的幂等键） -->
+              <el-button
+                v-if="failedSend && !streaming"
+                size="small"
+                type="primary"
+                plain
+                data-testid="chat-retry"
+                @click="retryLastSend"
+              >
+                {{ t('chat.retry') }}
+              </el-button>
+            </div>
           </template>
 
           <el-empty
@@ -203,6 +224,20 @@
             @keydown.enter.exact.prevent="send"
           />
           <div class="actions">
+            <!-- 会话模式：规划只放行只读工具；执行（默认）非只读工具需确认；自动 = YOLO，仅审批权限可用 -->
+            <el-tooltip :content="sessionModeHint" placement="top">
+              <el-radio-group
+                class="session-mode"
+                size="small"
+                :model-value="sessionMode"
+                :disabled="isBusy"
+                @update:model-value="onSessionModeChange"
+              >
+                <el-radio-button value="PLAN">{{ t('chat.sessionMode.plan') }}</el-radio-button>
+                <el-radio-button value="BUILD">{{ t('chat.sessionMode.build') }}</el-radio-button>
+                <el-radio-button v-if="canUseYolo" value="YOLO">{{ t('chat.sessionMode.yolo') }}</el-radio-button>
+              </el-radio-group>
+            </el-tooltip>
             <LumUploader
               ref="uploaderRef"
               accept="image/png,image/jpeg,image/webp,application/pdf,.doc,.docx"
@@ -234,12 +269,26 @@
 <script setup lang="ts">
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document, Microphone, Headset } from '@element-plus/icons-vue'
-import { streamExecuteAgent, streamExecuteMultimodalAgent, type StreamChunk } from '@/api/modules/agent'
+import {
+  streamExecuteAgent,
+  streamExecuteMultimodalAgent,
+  YOLO_PERMISSION,
+  type SessionMode,
+  type StreamChunk
+} from '@/api/modules/agent'
+import {
+  createRequestId,
+  parseToolApprovalEvent,
+  type ToolApprovalRequiredEvent,
+  type ToolApprovalResultEvent
+} from '@/api/modules/stream-events'
 import { transcribeAudio, synthesizeSpeech } from '@/api/modules/speech'
 import { audioBlobToWav16k } from '@/utils/audio'
+import { usePermissionStore } from '@/stores'
 import LumUploader from '@/components/common/LumUploader.vue'
+import ToolApprovalCard from '@/components/agent/ToolApprovalCard.vue'
 import {
   listConversations,
   createConversation,
@@ -267,6 +316,13 @@ const actingText = ref('')
 const finalText = ref('')
 const errorMsg = ref('')
 const messagesRef = ref<HTMLElement | null>(null)
+// 失败后保留最近一次发送动作，供用户显式重试（重试带新的幂等键，不会重复插入用户消息）
+interface FailedSend {
+  task: string
+  fileUuids: string[]
+  multimodal: boolean
+}
+const failedSend = ref<FailedSend | null>(null)
 
 // 文件上传（使用 LumUploader 组件）
 const uploaderRef = ref<InstanceType<typeof LumUploader> | null>(null)
@@ -275,6 +331,45 @@ const selectedFileUuids = ref<string[]>([])
 const uploadedFileMeta = ref<{ fileUuid: string; name: string; isImage: boolean }[]>([])
 
 const isBusy = computed(() => streaming.value)
+
+// 会话模式：默认"执行"。刷新页面后回到默认，"自动"不会悄悄沿用上一次的选择
+const permissionStore = usePermissionStore()
+const sessionMode = ref<SessionMode>('BUILD')
+const canUseYolo = computed(() => permissionStore.hasPermission(YOLO_PERMISSION))
+const sessionModeHint = computed(() => {
+  if (sessionMode.value === 'PLAN') return t('chat.sessionMode.planHint')
+  if (sessionMode.value === 'YOLO') return t('chat.sessionMode.yoloHint')
+  return t('chat.sessionMode.buildHint')
+})
+
+const onSessionModeChange = async (mode: string | number | boolean | undefined) => {
+  const next = mode as SessionMode
+  if (next === sessionMode.value) return
+  // "自动"= 所有工具不再确认，必须显式确认一次；没有审批权限时服务端也会降级为"执行"
+  if (next === 'YOLO') {
+    if (!canUseYolo.value) {
+      ElMessage.warning(t('chat.sessionMode.yoloNoPermission'))
+      return
+    }
+    try {
+      await ElMessageBox.confirm(
+        t('chat.sessionMode.yoloConfirmText'),
+        t('chat.sessionMode.yoloConfirmTitle'),
+        { type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel') }
+      )
+    } catch {
+      return
+    }
+  }
+  sessionMode.value = next
+}
+
+// 工具调用确认卡：REQUIRED 事件建卡，RESULT 事件（或本卡的按钮）决定最终状态
+interface ChatToolApproval {
+  approval: ToolApprovalRequiredEvent
+  result?: ToolApprovalResultEvent
+}
+const toolApprovals = ref<ChatToolApproval[]>([])
 
 // 调试模式
 const debugMode = ref(false)
@@ -363,6 +458,8 @@ const phaseWidth = (phase: string) => {
 }
 
 const eventTagType = (type: string) => {
+  if (type === 'TOOL_APPROVAL_REQUIRED') return 'warning'
+  if (type === 'TOOL_APPROVAL_RESULT') return 'info'
   if (type.includes('REASONING')) return 'info'
   if (type.includes('ACTING')) return 'warning'
   if (type === 'RAG_SOURCES') return 'success'
@@ -496,6 +593,7 @@ const newConversation = async () => {
     const res = await createConversation(props.agentId)
     currentConvId.value = res.data?.conversationUuid || null
     historyMessages.value = []
+    toolApprovals.value = []
     resetStream()
     await loadConversations()
     ElMessage.success('已创建新会话')
@@ -511,6 +609,7 @@ const selectConversation = async (uuid: string) => {
   if (isBusy.value) return
   currentConvId.value = uuid
   clearFiles()
+  toolApprovals.value = []
   resetStream()
   await loadHistory(uuid)
 }
@@ -544,6 +643,7 @@ const resetStream = () => {
   actingText.value = ''
   finalText.value = ''
   errorMsg.value = ''
+  failedSend.value = null
   ragSources.value = []
   eventLog.value = []
 }
@@ -583,6 +683,22 @@ const handleChunk = (chunk: StreamChunk) => {
         ragSources.value = JSON.parse(content) as RagSource[]
       } catch { /* ignore parse errors */ }
       break
+    case 'TOOL_APPROVAL_REQUIRED':
+    case 'TOOL_APPROVAL_RESULT': {
+      // 工具确认卡：载荷是 JSON，绝不能落进正文（default 分支会把它当回答追加）
+      const event = parseToolApprovalEvent(chunk)
+      if (!event) break
+      if (event.kind === 'required') {
+        if (!toolApprovals.value.some(c => c.approval.approvalId === event.payload.approvalId)) {
+          toolApprovals.value.push({ approval: event.payload })
+        }
+      } else {
+        const card = toolApprovals.value.find(c => c.approval.approvalId === event.payload.approvalId)
+        // 没有对应卡片的 RESULT 直接忽略（服务端不会发，防御异常载荷）
+        if (card) card.result = event.payload
+      }
+      break
+    }
     default:
       finalText.value += content
       break
@@ -644,11 +760,12 @@ const send = async () => {
     createTime: new Date().toISOString()
   })
 
+  const fileUuids = [...selectedFileUuids.value]
   task.value = ''
   resetStream()
 
   if (hasFiles) {
-    await sendMultimodal(t)
+    await sendMultimodal(t, fileUuids)
   } else {
     sendStream(t)
   }
@@ -666,10 +783,13 @@ const sendStream = (t: string) => {
       onError: (err) => {
         streaming.value = false
         errorMsg.value = err.message || '流式执行失败'
+        // 失败是唯一能重试的状态：保留本次发送动作，由用户决定是否重试
+        failedSend.value = { task: t, fileUuids: [], multimodal: false }
         ElMessage.error(errorMsg.value)
       },
       onClose: () => {
         streaming.value = false
+        failedSend.value = null
         if (currentConvId.value) {
           loadHistory(currentConvId.value).then(() => resetStream())
         } else {
@@ -677,15 +797,14 @@ const sendStream = (t: string) => {
         }
       }
     },
-    currentConvId.value || undefined
+    currentConvId.value || undefined,
+    { sessionMode: sessionMode.value, requestId: createRequestId() }
   )
 }
 
-const sendMultimodal = (t: string) => {
+const sendMultimodal = (t: string, fileUuids: string[]) => {
   streaming.value = true
   streamStartTime = Date.now()
-
-  const fileUuids = [...selectedFileUuids.value]
 
   controller = streamExecuteMultimodalAgent(
     props.agentId,
@@ -696,10 +815,12 @@ const sendMultimodal = (t: string) => {
       onError: (err) => {
         streaming.value = false
         errorMsg.value = err.message || '流式多模态执行失败'
+        failedSend.value = { task: t, fileUuids, multimodal: true }
         ElMessage.error(errorMsg.value)
       },
       onClose: () => {
         streaming.value = false
+        failedSend.value = null
         clearFiles()
         if (currentConvId.value) {
           loadHistory(currentConvId.value).then(() => resetStream())
@@ -708,8 +829,27 @@ const sendMultimodal = (t: string) => {
         }
       }
     },
-    currentConvId.value || undefined
+    currentConvId.value || undefined,
+    { sessionMode: sessionMode.value, requestId: createRequestId() }
   )
+}
+
+/**
+ * 显式重试上一次失败的发送
+ *
+ * 重试是一次新的发送动作：带新的幂等键（旧键在服务端 30 分钟窗口内已被消费）。
+ * 失败可能是连接中断——请求或许已在服务端执行，刷新会话即可确认是否已有回复。
+ */
+const retryLastSend = async () => {
+  const pending = failedSend.value
+  if (!pending || streaming.value) return
+  failedSend.value = null
+  resetStream()
+  if (pending.multimodal) {
+    await sendMultimodal(pending.task, pending.fileUuids)
+  } else {
+    sendStream(pending.task)
+  }
 }
 
 const abort = () => {
@@ -999,6 +1139,18 @@ defineExpose({ resetStream })
   }
 }
 
+.error-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--lumina-spacing-sm);
+  margin-top: 12px;
+}
+
+.error-wrap .error-block {
+  margin-top: 0;
+  flex: 1;
+}
+
 .error-block {
   margin-top: 12px;
 }
@@ -1012,6 +1164,10 @@ defineExpose({ resetStream })
     align-items: center;
     justify-content: flex-end;
     gap: 8px;
+    /* 会话模式靠左，发送 / 中断靠右 */
+    .session-mode {
+      margin-right: auto;
+    }
   }
 }
 

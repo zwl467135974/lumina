@@ -4,11 +4,19 @@
 import request from '../request'
 import type { R, PageResult } from '@/types/api'
 import type {
+  LoginConfigVO,
   TenantVO,
   CreateTenantDTO,
   UpdateTenantDTO,
   QueryTenantDTO
 } from '@/types/api'
+
+/**
+ * 登录页配置（无需登录）：租户字段的呈现方式、按访问域名识别出的租户
+ */
+export function getLoginConfig() {
+  return request.get<R<LoginConfigVO>>('/api/v1/base/auth/login-config')
+}
 
 /**
  * 查询租户列表（分页）

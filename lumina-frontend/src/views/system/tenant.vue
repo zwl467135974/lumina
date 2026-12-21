@@ -14,7 +14,7 @@
       @size-change="handleSizeChange"
     >
       <template #toolbar-left>
-        <el-button type="primary" v-permission="'tenant:create'" @click="handleCreate">
+        <el-button type="primary" v-permission="'system:tenant:create'" @click="handleCreate">
           <el-icon><Plus /></el-icon>
           {{ t('common.create') }}
         </el-button>
@@ -33,14 +33,20 @@
           </el-tag>
         </template>
       </el-table-column>
+      <el-table-column :label="t('system.tenant.expireTime')" width="180">
+        <template #default="{ row }">
+          <el-tag v-if="!row.expireTime" type="success">{{ t('system.tenant.permanent') }}</el-tag>
+          <span v-else>{{ row.expireTime }}</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
       <el-table-column :label="t('common.actions')" width="200" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" v-permission="'tenant:update'" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
-          <el-button link type="primary" v-permission="'tenant:status'" @click="handleToggleStatus(row)">
+          <el-button link type="primary" v-permission="'system:tenant:update'" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
+          <el-button link type="primary" v-permission="'system:tenant:update'" @click="handleToggleStatus(row)">
             {{ row.status === 1 ? t('common.disable') : t('common.enable') }}
           </el-button>
-          <el-button link type="danger" v-permission="'tenant:delete'" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+          <el-button link type="danger" v-permission="'system:tenant:delete'" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
         </template>
       </el-table-column>
     </LumTablePanel>
@@ -71,6 +77,18 @@
         </el-form-item>
         <el-form-item :label="t('system.tenant.email')" prop="email">
           <el-input v-model="formData.email" :placeholder="t('system.tenant.emailPlaceholder')" />
+        </el-form-item>
+        <!-- 过期时间：清空即永久有效；停用租户请使用列表中的启停操作 -->
+        <el-form-item :label="t('system.tenant.expireTime')" prop="expireTime">
+          <el-date-picker
+            v-model="formData.expireTime"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            :placeholder="t('system.tenant.expireTimePlaceholder')"
+            :disabled-date="disablePastDates"
+            clearable
+            style="width: 100%"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -133,15 +151,19 @@ const isEdit = ref(false)
 const editingTenantId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
-const formData = reactive<CreateTenantDTO & { email?: string }>({
+const formData = reactive<CreateTenantDTO & { email?: string; expireTime?: string }>({
   tenantName: '',
   tenantCode: '',
   contact: '',
   phone: '',
-  email: ''
+  email: '',
+  expireTime: ''
 })
-
-const formRules: FormRules = {
+// 编辑前的过期时间：表单里清空后需要显式告诉服务端"改为永久有效"
+let originalExpireTime: string | null = null
+// 过期时间只能选今天及以后（服务端同样拒绝过去的时间）
+const disablePastDates = (date: Date) => date.getTime() < Date.now() - 24 * 60 * 60 * 1000
+const formRules = reactive<FormRules>({
   tenantName: [
     { required: true, message: t('system.tenant.tenantNameRequired'), trigger: 'blur' }
   ],
@@ -155,7 +177,7 @@ const formRules: FormRules = {
   phone: [
     { pattern: /^1[3-9]\d{9}$/, message: t('common.phoneInvalid'), trigger: 'blur' }
   ]
-}
+})
 
 // 重置查询表单
 const handleReset = () => {
@@ -183,6 +205,8 @@ const handleEdit = (row: TenantVO) => {
   formData.contact = row.contact || ''
   formData.phone = row.phone || ''
   formData.email = row.email || ''
+  formData.expireTime = row.expireTime || ''
+  originalExpireTime = row.expireTime || null
   dialogVisible.value = true
   nextTick(() => formRef.value?.clearValidate())
 }
@@ -200,6 +224,11 @@ const handleSubmit = async () => {
             contact: formData.contact,
             phone: formData.phone,
             email: formData.email
+          }
+          if (formData.expireTime) {
+            updateData.expireTime = formData.expireTime
+          } else if (originalExpireTime) {
+            updateData.permanent = true
           }
           await updateTenant(editingTenantId.value, updateData)
           ElMessage.success(t('common.updateSuccess'))
@@ -227,8 +256,10 @@ const handleDialogClose = () => {
     tenantCode: '',
     contact: '',
     phone: '',
-    email: ''
+    email: '',
+    expireTime: ''
   })
+  originalExpireTime = null
 }
 
 // 切换租户状态

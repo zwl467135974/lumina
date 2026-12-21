@@ -4,7 +4,7 @@
       <h2>{{ t('monitor.title') }}</h2>
       <div class="actions">
         <el-button @click="loadAll" :loading="loading">{{ t('common.refresh') }}</el-button>
-        <el-button type="danger" plain @click="handleClear">{{ t('monitor.clearRecords') }}</el-button>
+        <el-button v-permission="'monitor:tools:clear'" type="danger" plain @click="handleClear">{{ t('monitor.clearRecords') }}</el-button>
       </div>
     </div>
 

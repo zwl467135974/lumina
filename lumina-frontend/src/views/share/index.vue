@@ -16,7 +16,7 @@
                 accept=".zip"
                 class="header-upload"
               >
-                <el-button type="primary" size="small">{{ t('share.importBundle') }}</el-button>
+                <el-button v-permission="'share:import'" type="primary" size="small">{{ t('share.importBundle') }}</el-button>
               </el-upload>
             </div>
           </template>
@@ -40,8 +40,8 @@
             <el-table-column prop="createTime" :label="t('task.createTime')" width="170" />
             <el-table-column :label="t('common.actions')" width="160" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openInstantiate(row)">{{ t('share.instantiate') }}</el-button>
-                <el-button link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+                <el-button v-permission="'share:import'" link type="primary" @click="openInstantiate(row)">{{ t('share.instantiate') }}</el-button>
+                <el-button v-permission="'share:import'" link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -49,8 +49,8 @@
         </el-card>
       </el-col>
 
-      <!-- 右：技能 URL 导入 -->
-      <el-col :xs="24" :md="8">
+      <!-- 右：技能 URL 导入（后端按 skill:create 校验） -->
+      <el-col v-if="canImportSkill" :xs="24" :md="8">
         <el-card shadow="never" class="url-card">
           <template #header>
             <span>{{ t('share.urlImport') }}</span>
@@ -95,10 +95,11 @@
 
 <script setup lang="ts">
 defineOptions({ name: 'ShareCenter' })
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
+import { usePermissionStore } from '@/stores'
 import { PageHeader } from '@/components/common'
 import {
   listTemplates,
@@ -112,6 +113,8 @@ import type { SkillImportResult } from '@/api/modules/skill'
 
 const { t } = useI18n()
 const router = useRouter()
+// URL 导入技能写入的是技能库，后端按 skill:create 校验；没有权限就不展示这一栏
+const canImportSkill = computed(() => usePermissionStore().hasPermission('skill:create'))
 
 const templates = ref<AgentTemplateVO[]>([])
 const loading = ref(false)

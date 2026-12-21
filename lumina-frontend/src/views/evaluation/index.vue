@@ -10,9 +10,9 @@
               <span>{{ t('evaluation.datasets') }}</span>
               <div>
                 <el-upload :show-file-list="false" :before-upload="handleFileImport" accept=".yaml,.yml" style="display: inline-block; margin-right: 8px">
-                  <el-button size="small" type="success" plain>{{ t('evaluation.importYaml') }}</el-button>
+                  <el-button v-permission="'evaluation:create'" size="small" type="success" plain>{{ t('evaluation.importYaml') }}</el-button>
                 </el-upload>
-                <el-button type="primary" size="small" @click="openDatasetDialog">{{ t('evaluation.createDataset') }}</el-button>
+                <el-button v-permission="'evaluation:create'" type="primary" size="small" @click="openDatasetDialog">{{ t('evaluation.createDataset') }}</el-button>
               </div>
             </div>
           </template>
@@ -25,7 +25,7 @@
             </el-table-column>
             <el-table-column :label="t('common.actions')" width="90" fixed="right">
               <template #default="{ row }">
-                <el-button link type="danger" @click.stop="handleDeleteDataset(row.id)">{{ t('common.delete') }}</el-button>
+                <el-button v-permission="'evaluation:delete'" link type="danger" @click.stop="handleDeleteDataset(row.id)">{{ t('common.delete') }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -65,7 +65,7 @@
                 <el-switch v-model="asyncMode" :active-text="t('evaluation.asyncHint')" />
               </el-form-item>
               <el-form-item>
-                <el-button type="primary" :loading="runLoading" @click="handleRunEvaluation">{{ t('evaluation.runEvaluation') }}</el-button>
+                <el-button v-permission="'evaluation:run'" type="primary" :loading="runLoading" @click="handleRunEvaluation">{{ t('evaluation.runEvaluation') }}</el-button>
                 <el-tag v-if="asyncRunning" type="warning" class="async-tag">{{ t('evaluation.asyncRunning', { id: asyncRunId }) }}</el-tag>
               </el-form-item>
             </el-form>
@@ -146,7 +146,7 @@
             <div class="eval-actions">
               <el-button link type="primary" @click="loadReport(row.id)">{{ t('common.view') }}</el-button>
               <el-button link type="info" @click="startCompare(row.id)">{{ t('evaluation.compare') }}</el-button>
-              <el-button link type="warning" @click="handleMarkBaseline(row.id)">{{ t('evaluation.markBaseline') }}</el-button>
+              <el-button v-permission="'evaluation:run'" link type="warning" @click="handleMarkBaseline(row.id)">{{ t('evaluation.markBaseline') }}</el-button>
             </div>
           </template>
         </el-table-column>
@@ -223,7 +223,7 @@
       <template #header>
         <div class="card-header">
           <span>{{ t('evaluation.batchRegressionPanel') }}</span>
-          <el-button size="small" @click="regressionDialogVisible = true">{{ t('evaluation.startBatchRegression') }}</el-button>
+          <el-button v-permission="'evaluation:run'" size="small" @click="regressionDialogVisible = true">{{ t('evaluation.startBatchRegression') }}</el-button>
         </div>
       </template>
 

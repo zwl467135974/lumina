@@ -157,6 +157,9 @@ export default {
     footerHint: 'Lumina AI Agent Platform — Intelligent Agent Management',
     usernameRequired: 'Please enter username',
     passwordRequired: 'Please enter password',
+    tenantCodePlaceholder: 'Tenant code (leave empty for platform account)',
+    tenantCodeRequired: 'Please enter the tenant code',
+    loginToTenant: 'Signing in to {name}',
     error: 'Login failed, please try again',
     oauth2: {
       divider: 'Or continue with',
@@ -957,7 +960,7 @@ export default {
       title: 'Permission Management',
       permissionCode: 'Permission Code',
       permissionCodePlaceholder: 'Please enter permission code',
-      permissionCodeEditPlaceholder: 'Please enter permission code, e.g. user:create',
+      permissionCodeEditPlaceholder: 'Please enter permission code, e.g. system:user:create',
       permissionCodeRequired: 'Please enter permission code',
       permissionCodeInvalid: 'Invalid permission code format',
       permissionName: 'Permission Name',
@@ -1003,6 +1006,7 @@ export default {
       email: 'Email',
       emailPlaceholder: 'Please enter email',
       expireTime: 'Expire Time',
+      expireTimePlaceholder: 'Leave empty for no expiry',
       permanent: 'Permanent',
       create: 'New Tenant',
       edit: 'Edit Tenant',
@@ -1166,6 +1170,7 @@ export default {
     inputPlaceholder: 'Enter task, press Enter to send / Shift+Enter for newline',
     send: 'Send',
     abort: 'Abort',
+    retry: 'Retry',
     voiceInput: 'Voice Input',
     recording: 'Recording, click to stop',
     transcribing: 'Transcribing…',
@@ -1224,7 +1229,36 @@ export default {
     reasoningProcess: '🧠 Reasoning Process',
     toolCallDebug: '🔧 Tool Call',
     noDebugData: 'Debug data shows after execution',
-    attachment: 'Attachment'
+    attachment: 'Attachment',
+    sessionMode: {
+      label: 'Session mode',
+      plan: 'Plan',
+      build: 'Build',
+      yolo: 'Auto',
+      planHint: 'Only read-only tools run. Good for discussing a plan first',
+      buildHint: 'Tools that change data or call external services need your confirmation',
+      yoloHint: 'Every tool runs without confirmation',
+      yoloConfirmTitle: 'Switch to Auto mode',
+      yoloConfirmText: 'In Auto mode the agent runs every tool without asking you, including operations that change data or call external services. Switch anyway?',
+      yoloNoPermission: 'Auto mode is only available to users with the approval permission'
+    },
+    approval: {
+      requiredTitle: 'Confirmation needed: {tool}',
+      showParams: 'Show parameters',
+      hideParams: 'Hide parameters',
+      remaining: '{s} s left',
+      waiting: 'Waiting for an approver',
+      approve: 'Approve',
+      reject: 'Reject',
+      approved: 'Approved',
+      rejected: 'Rejected',
+      timeout: 'Timed out, treated as rejected',
+      unavailable: 'Could not reach an approver, treated as rejected',
+      decidedBy: 'By user #{id}',
+      waited: 'Waited {ms} ms',
+      expired: 'Confirmation timed out',
+      handled: 'Handled elsewhere, waiting for the result'
+    }
   },
   error: {
     notFound: 'Page not found',
@@ -1249,6 +1283,6 @@ export default {
     confirmPasswordRequired: 'Please confirm new password',
     passwordLength: 'Password must be 6-20 characters',
     passwordMismatch: 'Passwords do not match',
-    changePasswordSuccess: 'Password changed successfully'
+    changePasswordSuccess: 'Password changed successfully. Please sign in again.'
   }
 }

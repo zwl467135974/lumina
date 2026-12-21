@@ -26,7 +26,7 @@
         </el-table-column>
         <el-table-column :label="t('common.actions')" width="120" fixed="right">
           <template #default="{ row }">
-            <el-button link type="danger" @click="handleForceLogout(row)">
+            <el-button v-permission="'system:online:force_logout'" link type="danger" @click="handleForceLogout(row)">
               {{ t('system.online.forceLogout') }}
             </el-button>
           </template>

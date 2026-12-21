@@ -1,7 +1,7 @@
 <template>
   <div class="system-permission-page">
     <page-header :title="t('system.permission.title')">
-      <el-button type="primary" v-permission="'permission:create'" @click="handleCreate">
+      <el-button type="primary" v-permission="'system:permission:create'" @click="handleCreate">
         <el-icon><Plus /></el-icon>
         {{ t('common.create') }}
       </el-button>
@@ -41,13 +41,13 @@
         <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
         <el-table-column :label="t('common.actions')" width="280" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" v-permission="'permission:create'" @click="handleCreateChild(row)">
+            <el-button link type="primary" v-permission="'system:permission:create'" @click="handleCreateChild(row)">
               {{ t('system.permission.addChild') }}
             </el-button>
-            <el-button link type="primary" v-permission="'permission:update'" @click="handleEdit(row)">
+            <el-button link type="primary" v-permission="'system:permission:update'" @click="handleEdit(row)">
               {{ t('common.edit') }}
             </el-button>
-            <el-button link type="danger" v-permission="'permission:delete'" @click="handleDelete(row)">
+            <el-button link type="danger" v-permission="'system:permission:delete'" @click="handleDelete(row)">
               {{ t('common.delete') }}
             </el-button>
           </template>

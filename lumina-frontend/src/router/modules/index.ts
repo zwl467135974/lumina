@@ -72,7 +72,8 @@ export const agentRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: 'Agent 列表',
           requiresAuth: true,
-          keepAlive: true
+          keepAlive: true,
+          permissions: ['agent:list']
         }
       },
       {
@@ -105,7 +106,8 @@ export const agentRoutes: AppRouteRecordRaw[] = [
           title: 'Agent 详情',
           requiresAuth: true,
           hidden: true,
-          activeMenu: '/agent/list'
+          activeMenu: '/agent/list',
+          permissions: ['agent:list']
         }
       },
       {
@@ -115,7 +117,8 @@ export const agentRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '异步任务',
           requiresAuth: true,
-          keepAlive: true
+          keepAlive: true,
+          permissions: ['agent:list', 'agent:execute']
         }
       },
       {
@@ -125,7 +128,8 @@ export const agentRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '定时触发器',
           requiresAuth: true,
-          keepAlive: true
+          keepAlive: true,
+          permissions: ['agent:trigger']
         }
       },
       {
@@ -171,7 +175,7 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '用户管理',
           requiresAuth: true,
-          permissions: ['user:view'],
+          permissions: ['system:user:list'],
           keepAlive: true
         }
       },
@@ -182,7 +186,7 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '角色管理',
           requiresAuth: true,
-          permissions: ['role:view'],
+          permissions: ['system:role:list'],
           keepAlive: true
         }
       },
@@ -193,7 +197,7 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '权限管理',
           requiresAuth: true,
-          permissions: ['permission:view'],
+          permissions: ['system:permission:tree'],
           keepAlive: true
         }
       },
@@ -204,7 +208,8 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '菜单管理',
           requiresAuth: true,
-          keepAlive: true
+          keepAlive: true,
+          permissions: ['system:permission:tree']
         }
       },
       {
@@ -214,7 +219,8 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '字典管理',
           requiresAuth: true,
-          keepAlive: true
+          keepAlive: true,
+          permissions: ['system:dict:list']
         }
       },
       {
@@ -224,7 +230,8 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '在线用户',
           requiresAuth: true,
-          keepAlive: true
+          keepAlive: true,
+          permissions: ['system:online:list']
         }
       },
       {
@@ -234,7 +241,7 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '租户管理',
           requiresAuth: true,
-          permissions: ['tenant:view'],
+          permissions: ['system:tenant:list'],
           keepAlive: true
         }
       },
@@ -245,7 +252,8 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '审计日志',
           requiresAuth: true,
-          keepAlive: true
+          keepAlive: true,
+          permissions: ['system:audit']
         }
       },
       {
@@ -283,7 +291,8 @@ export const knowledgeRoutes: AppRouteRecordRaw[] = [
       title: '知识库',
       icon: 'Document',
       requiresAuth: true,
-      keepAlive: true
+      keepAlive: true,
+      permissions: ['knowledge:list']
     }
   }
 ]
@@ -306,7 +315,9 @@ export const monitorRoutes: AppRouteRecordRaw[] = [
         component: () => import('@/views/monitor/tools.vue'),
         meta: {
           title: '工具监控',
-          requiresAuth: true
+          requiresAuth: true,
+          // 工具调用记录是平台级数据，接口按 monitor 校验
+          permissions: ['monitor']
         }
       },
       {
@@ -315,7 +326,9 @@ export const monitorRoutes: AppRouteRecordRaw[] = [
         component: () => import('@/views/monitor/mcp.vue'),
         meta: {
           title: 'MCP 管理',
-          requiresAuth: true
+          requiresAuth: true,
+          // MCP 服务是平台级配置，接口按 monitor:mcp 校验
+          permissions: ['monitor:mcp']
         }
       }
     ]
@@ -341,7 +354,8 @@ export const workflowRoutes: AppRouteRecordRaw[] = [
         meta: {
           title: '工作流管理',
           requiresAuth: true,
-          keepAlive: true
+          keepAlive: true,
+          permissions: ['workflow:list']
         }
       },
       {
@@ -352,7 +366,8 @@ export const workflowRoutes: AppRouteRecordRaw[] = [
           title: '执行详情',
           requiresAuth: true,
           hidden: true,
-          activeMenu: '/workflow/list'
+          activeMenu: '/workflow/list',
+          permissions: ['workflow:list']
         }
       },
       {
@@ -363,7 +378,8 @@ export const workflowRoutes: AppRouteRecordRaw[] = [
           title: '可视化设计',
           requiresAuth: true,
           hidden: true,
-          activeMenu: '/workflow/list'
+          activeMenu: '/workflow/list',
+          permissions: ['workflow:create']
         }
       },
       {
@@ -374,7 +390,8 @@ export const workflowRoutes: AppRouteRecordRaw[] = [
           title: '编辑工作流',
           requiresAuth: true,
           hidden: true,
-          activeMenu: '/workflow/list'
+          activeMenu: '/workflow/list',
+          permissions: ['workflow:update']
         }
       }
     ]
@@ -391,7 +408,8 @@ export const promptRoutes: AppRouteRecordRaw[] = [
       title: 'Prompt 管理',
       icon: 'EditPen',
       requiresAuth: true,
-      keepAlive: true
+      keepAlive: true,
+      permissions: ['prompt:list']
     }
   }
 ]
@@ -406,7 +424,8 @@ export const skillRoutes: AppRouteRecordRaw[] = [
       title: '技能管理',
       icon: 'MagicStick',
       requiresAuth: true,
-      keepAlive: true
+      keepAlive: true,
+      permissions: ['skill:list']
     }
   }
 ]
@@ -421,7 +440,8 @@ export const shareRoutes: AppRouteRecordRaw[] = [
       title: '分享中心',
       icon: 'Share',
       requiresAuth: true,
-      keepAlive: true
+      keepAlive: true,
+      permissions: ['share:list']
     }
   }
 ]
@@ -436,7 +456,8 @@ export const costRoutes: AppRouteRecordRaw[] = [
       title: '成本仪表盘',
       icon: 'Money',
       requiresAuth: true,
-      keepAlive: true
+      keepAlive: true,
+      permissions: ['cost:view']
     }
   }
 ]
@@ -451,7 +472,8 @@ export const budgetRoutes: AppRouteRecordRaw[] = [
       title: '预算管理',
       icon: 'Wallet',
       requiresAuth: true,
-      keepAlive: true
+      keepAlive: true,
+      permissions: ['budget:list']
     }
   }
 ]
@@ -466,7 +488,8 @@ export const evaluationRoutes: AppRouteRecordRaw[] = [
       title: 'Agent 评估',
       icon: 'DataAnalysis',
       requiresAuth: true,
-      keepAlive: true
+      keepAlive: true,
+      permissions: ['evaluation:list']
     }
   }
 ]
@@ -489,7 +512,8 @@ export const abTestRoutes: AppRouteRecordRaw[] = [
       title: 'A/B 测试',
       icon: 'Aim',
       requiresAuth: true,
-      keepAlive: true
+      keepAlive: true,
+      permissions: ['ab-test:view']
     }
   }
 ]

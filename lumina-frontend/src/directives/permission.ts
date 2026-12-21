@@ -1,6 +1,6 @@
 /**
  * 权限指令 v-permission
- * 用法: v-permission="'user:create'" 或 v-permission="['user:create', 'user:update']"
+ * 用法: v-permission="'system:user:create'" 或 v-permission="['system:user:create', 'system:user:update']"
  */
 import type { Directive, DirectiveBinding } from 'vue'
 import { usePermissionStore } from '@/stores'
@@ -18,7 +18,7 @@ const permission: Directive = {
         el.parentNode?.removeChild(el)
       }
     } else {
-      throw new Error('权限指令需要指定权限值，如 v-permission="\'user:create\'"')
+      throw new Error('权限指令需要指定权限值，如 v-permission="\'system:user:create\'"')
     }
   }
 }

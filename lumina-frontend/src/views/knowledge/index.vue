@@ -15,7 +15,7 @@
             </el-select>
           </div>
 
-          <el-upload ref="uploadRef" :auto-upload="true" :show-file-list="false" :http-request="handleUpload" accept=".txt,.md,.pdf,.doc,.docx" drag class="upload-area">
+          <el-upload v-if="canUpload" ref="uploadRef" :auto-upload="true" :show-file-list="false" :http-request="handleUpload" accept=".txt,.md,.pdf,.doc,.docx" drag class="upload-area">
             <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
             <div class="el-upload__text">{{ t('knowledge.dragTip') }}</div>
             <template #tip><div class="upload-tip">{{ t('knowledge.formatTip') }}</div></template>
@@ -39,7 +39,7 @@
             <el-table-column prop="createTime" :label="t('common.createTime')" width="160" />
             <el-table-column :label="t('common.actions')" width="80" fixed="right">
               <template #default="{ row }">
-                <el-button type="danger" link size="small" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+                <el-button v-permission="'knowledge:delete'" type="danger" link size="small" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -48,16 +48,16 @@
             <el-pagination v-model:current-page="pageNum" v-model:page-size="pageSize" :total="total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next" @size-change="loadDocuments" @current-change="loadDocuments" />
           </div>
           <el-empty v-if="!loading && documents.length === 0" :description="t('common.noData')" :image-size="60">
-            <el-button type="primary" @click="triggerUpload">{{ t('knowledge.upload') }}</el-button>
+            <el-button v-permission="'knowledge:upload'" type="primary" @click="triggerUpload">{{ t('knowledge.upload') }}</el-button>
           </el-empty>
         </el-card>
       </el-tab-pane>
 
-      <!-- 知识库管理 -->
-      <el-tab-pane :label="t('knowledgeBase.title')" name="kbs">
+      <!-- 知识库管理（需要 knowledge-base:list） -->
+      <el-tab-pane v-if="canManageKb" :label="t('knowledgeBase.title')" name="kbs">
         <el-card shadow="never">
           <div class="card-header">
-            <el-button type="primary" size="small" @click="openKbDialog">{{ t('knowledgeBase.create') }}</el-button>
+            <el-button v-permission="'knowledge-base:create'" type="primary" size="small" @click="openKbDialog">{{ t('knowledgeBase.create') }}</el-button>
           </div>
           <el-table :data="knowledgeBases" stripe size="small" style="margin-top: 12px">
             <el-table-column prop="id" label="ID" width="60" />
@@ -68,7 +68,7 @@
             </el-table-column>
             <el-table-column prop="createTime" :label="t('common.createTime')" width="160" />
             <el-table-column :label="t('common.actions')" width="80" fixed="right">
-              <template #default="{ row }"><el-button link type="danger" @click="handleDeleteKb(row.id)">{{ t('common.delete') }}</el-button></template>
+              <template #default="{ row }"><el-button v-permission="'knowledge-base:delete'" link type="danger" @click="handleDeleteKb(row.id)">{{ t('common.delete') }}</el-button></template>
             </el-table-column>
           </el-table>
         </el-card>
@@ -92,7 +92,7 @@
               <template #default="{ row }"><el-tag :type="visibilityType(row.visibility)" size="small">{{ visibilityLabel(row.visibility) }}</el-tag></template>
             </el-table-column>
             <el-table-column :label="t('common.actions')" width="80">
-              <template #default="{ row }"><el-button link type="danger" @click="handleUnmount(row.id)">{{ t('knowledgeBase.unmount') }}</el-button></template>
+              <template #default="{ row }"><el-button v-permission="'knowledge-base:mount'" link type="danger" @click="handleUnmount(row.id)">{{ t('knowledgeBase.unmount') }}</el-button></template>
             </el-table-column>
           </el-table>
           <el-empty v-else :description="t('common.noData')" :image-size="40" />
@@ -103,7 +103,7 @@
                 <el-option v-for="kb in knowledgeBases" :key="kb.id" :label="kb.name" :value="kb.id" />
               </el-select>
             </el-form-item>
-            <el-form-item><el-button type="success" @click="handleMount">{{ t('knowledgeBase.mount') }}</el-button></el-form-item>
+            <el-form-item><el-button v-permission="'knowledge-base:mount'" type="success" @click="handleMount">{{ t('knowledgeBase.mount') }}</el-button></el-form-item>
           </el-form>
         </el-card>
       </el-tab-pane>
@@ -125,8 +125,8 @@
         </el-card>
       </el-tab-pane>
 
-      <!-- 知识沉淀审核（自维护 Wiki 飞轮） -->
-      <el-tab-pane :label="t('knowledge.deposits')" name="deposits">
+      <!-- 知识沉淀审核（自维护 Wiki 飞轮；需要 knowledge:deposit） -->
+      <el-tab-pane v-if="canSeeDeposits" :label="t('knowledge.deposits')" name="deposits">
         <el-card shadow="never">
           <div class="search-bar">
             <el-select v-model="depositStatusFilter" style="width: 160px" @change="loadDeposits(1)">
@@ -158,7 +158,7 @@
             <el-table-column :label="t('common.actions')" width="170" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="viewDeposit(row)">{{ t('common.detail') }}</el-button>
-                <template v-if="row.status === 'PENDING'">
+                <template v-if="row.status === 'PENDING' && canReviewDeposit">
                   <el-button link type="success" @click="handleReviewDeposit(row, true)">{{ t('knowledge.depositApprove') }}</el-button>
                   <el-button link type="danger" @click="handleReviewDeposit(row, false)">{{ t('knowledge.depositRejectBtn') }}</el-button>
                 </template>
@@ -221,19 +221,29 @@
 <script setup lang="ts">
 
 defineOptions({ name: 'Knowledge' })
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadInstance } from 'element-plus'
 import { UploadFilled, Loading } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
+import { usePermissionStore } from '@/stores'
 import { uploadDocument, listDocuments, deleteDocument, searchKnowledge, listKnowledgeDeposits, reviewKnowledgeDeposit, type KnowledgeDocumentVO, type SearchResult, type KnowledgeDepositVO } from '@/api/modules/knowledge'
 import { listKnowledgeBases, createKnowledgeBase, deleteKnowledgeBase, getAgentKnowledgeBases, mountKnowledgeBase, unmountKnowledgeBase, type KnowledgeBaseVO } from '@/api/modules/knowledge-base'
 import { listAgents } from '@/api/modules/agent'
 import type { AgentVO } from '@/types/api'
 
 const { t } = useI18n()
+const permissionStore = usePermissionStore()
 const activeTab = ref('documents')
+
+// 页签按权限显隐，与后端 @RequirePermission 一致：
+// 知识库管理要 knowledge-base:list，沉淀列表要 knowledge:deposit，审核要 knowledge:review。
+// 不这么做的后果是普通用户一进页面就收到 403 提示。
+const canManageKb = computed(() => permissionStore.hasPermission('knowledge-base:list'))
+const canSeeDeposits = computed(() => permissionStore.hasPermission('knowledge:deposit'))
+const canReviewDeposit = computed(() => permissionStore.hasPermission('knowledge:review'))
+const canUpload = computed(() => permissionStore.hasPermission('knowledge:upload'))
 
 const onTabChange = (name: string | number) => {
   if (name === 'deposits' && deposits.value.length === 0) {
@@ -285,6 +295,7 @@ const loadDocuments = async () => {
 }
 
 const loadKnowledgeBases = async () => {
+  if (!canManageKb.value) return
   try {
     const res = await listKnowledgeBases()
     knowledgeBases.value = res.data || []

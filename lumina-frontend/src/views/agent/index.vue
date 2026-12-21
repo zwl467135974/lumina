@@ -14,7 +14,8 @@
       @size-change="handleSizeChange"
     >
       <template #toolbar-left>
-        <el-button type="primary" @click="handleCreate">
+        <!-- 创建 / 编辑的路由本身按 agent:create / agent:update 守卫，按钮同步显隐，避免点进去是 404 -->
+        <el-button v-permission="'agent:create'" type="primary" @click="handleCreate">
           <el-icon><Plus /></el-icon>
           {{ t('agent.create') }}
         </el-button>
@@ -46,6 +47,7 @@
           <el-switch
             :model-value="row.status === 1"
             :loading="row._switching"
+            :disabled="!canUpdate"
             @change="(val: boolean) => handleStatusToggle(row, val)"
           />
         </template>
@@ -54,9 +56,9 @@
       <el-table-column :label="t('common.actions')" width="210" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="handleView(row)">{{ t('common.view') }}</el-button>
-          <el-button link type="primary" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
-          <el-button link type="success" @click="handleExportBundle(row)">{{ t('share.exportBundle') }}</el-button>
-          <el-button link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+          <el-button v-permission="'agent:update'" link type="primary" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
+          <el-button v-permission="'share:list'" link type="success" @click="handleExportBundle(row)">{{ t('share.exportBundle') }}</el-button>
+          <el-button v-permission="'agent:delete'" link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
         </template>
       </el-table-column>
     </LumTablePanel>
@@ -76,10 +78,14 @@ import { exportBundle } from '@/api/modules/share'
 import { getActivePrompt, type PromptVO } from '@/api/modules/prompt'
 import type { AgentVO, QueryAgentDTO } from '@/types/api'
 import { useTable } from '@/composables/useTable'
+import { usePermissionStore } from '@/stores'
 import { PageHeader, LumTablePanel, type SearchField } from '@/components/common'
 
 const router = useRouter()
 const { t } = useI18n()
+const permissionStore = usePermissionStore()
+// 启用 / 停用走的是更新接口，后端要 agent:update；没有权限时开关置灰而不是藏起来（状态本身仍然可见）
+const canUpdate = computed(() => permissionStore.hasPermission('agent:update'))
 
 const queryForm = reactive<QueryAgentDTO>({
   agentName: '',

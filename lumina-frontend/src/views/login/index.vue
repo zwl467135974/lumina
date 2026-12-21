@@ -44,6 +44,11 @@
         <p class="login-subtitle">{{ t('login.subtitle') }}</p>
       </div>
 
+      <!-- 已按访问域名识别出租户：不再要求填写租户编码 -->
+      <p v-if="tenantField === 'hidden'" class="login-tenant-hint" data-testid="login-tenant-hint">
+        {{ t('login.loginToTenant', { name: resolvedTenantName || resolvedTenantCode }) }}
+      </p>
+
       <!-- Form -->
       <el-form
         ref="formRef"
@@ -52,6 +57,18 @@
         class="login-form"
         @submit.prevent="handleLogin"
       >
+        <el-form-item v-if="tenantField !== 'hidden'" prop="tenantCode">
+          <el-input
+            v-model="formData.tenantCode"
+            :placeholder="tenantField === 'required' ? t('login.tenantCodeRequired') : t('login.tenantCodePlaceholder')"
+            size="large"
+            :prefix-icon="OfficeBuilding"
+            clearable
+            autocomplete="organization"
+            data-testid="login-tenant-code"
+            @keyup.enter="handleLogin"
+          />
+        </el-form-item>
         <el-form-item prop="username">
           <el-input
             v-model="formData.username"
@@ -108,11 +125,12 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { User, Lock, Sunny, Moon } from '@element-plus/icons-vue'
+import { User, Lock, Sunny, Moon, OfficeBuilding } from '@element-plus/icons-vue'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import request from '@/api/request'
-import type { R } from '@/types/api'
+import type { LoginConfigVO, R } from '@/types/api'
+import { getLoginConfig } from '@/api/modules/system-tenant'
 import { useUserStore, useAppStore } from '@/stores'
 
 const { t, locale, availableLocales } = useI18n()
@@ -133,12 +151,31 @@ function switchLocale(code: string) {
 const formRef = ref<FormInstance>()
 const loading = ref(false)
 
+// 上次登录使用的租户编码：多租户用户不必每次重填（平台账号留空，不保存）
+const TENANT_CODE_KEY = 'lumina-tenant-code'
+const tenantField = ref<LoginConfigVO['tenantField']>('optional')
+const resolvedTenantCode = ref('')
+const resolvedTenantName = ref('')
 const formData = reactive({
+  tenantCode: localStorage.getItem(TENANT_CODE_KEY) || '',
   username: '',
   password: ''
 })
 
 const formRules = reactive({
+  tenantCode: [
+    {
+      // 仅当服务端要求必须提供租户编码时才校验
+      validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
+        if (tenantField.value === 'required' && !String(value || '').trim()) {
+          callback(new Error(t('login.tenantCodeRequired')))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ],
   username: [
     { required: true, message: () => t('login.usernameRequired'), trigger: 'blur' }
   ],
@@ -154,7 +191,13 @@ async function handleLogin() {
 
   loading.value = true
   try {
-    await userStore.login(formData.username, formData.password)
+    const tenantCode = formData.tenantCode.trim()
+    await userStore.login(formData.username, formData.password, tenantCode)
+    if (tenantCode) {
+      localStorage.setItem(TENANT_CODE_KEY, tenantCode)
+    } else {
+      localStorage.removeItem(TENANT_CODE_KEY)
+    }
     ElMessage.success(t('login.success'))
     router.push('/')
   } catch (err: any) {
@@ -163,6 +206,18 @@ async function handleLogin() {
     loading.value = false
   }
 }
+
+// ==================== 租户字段 ====================
+onMounted(async () => {
+  try {
+    const res = await getLoginConfig()
+    tenantField.value = res.data?.tenantField || 'optional'
+    resolvedTenantCode.value = res.data?.resolvedTenantCode || ''
+    resolvedTenantName.value = res.data?.resolvedTenantName || ''
+  } catch {
+    // 读不到配置时按默认方式呈现（可选），不影响登录
+  }
+})
 
 // ==================== 三方登录（OAuth2） ====================
 interface OAuth2Provider { name: string; displayName: string }
@@ -360,6 +415,13 @@ function loginWithProvider(provider: string) {
 }
 
 /* ---------- 底部提示 ---------- */
+.login-tenant-hint {
+  text-align: center;
+  margin: 0 0 var(--lumina-spacing-sm) 0;
+  font-size: var(--lumina-font-size-sm);
+  color: var(--lumina-text-secondary);
+}
+
 .login-footer-text {
   text-align: center;
   margin: var(--lumina-spacing-lg) 0 0 0;

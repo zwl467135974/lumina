@@ -2,7 +2,7 @@
   <div class="ab-test-page">
     <PageHeader :title="t('abTest.title')" :description="t('abTest.description')">
       <template #actions>
-        <el-button type="primary" @click="showCreateDialog = true">
+        <el-button v-permission="'ab-test:create'" type="primary" @click="showCreateDialog = true">
           <el-icon><Plus /></el-icon>
           {{ t('abTest.create') }}
         </el-button>
@@ -34,15 +34,15 @@
         <el-table-column :label="t('common.actions')" width="280" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="viewReport(row)">{{ t('abTest.report') }}</el-button>
-            <el-button v-if="row.status === 'DRAFT' || row.status === 'PAUSED'" link type="success" @click="handleStart(row)">{{ t('abTest.start') }}</el-button>
-            <el-button v-if="row.status === 'RUNNING'" link type="warning" @click="handlePause(row)">{{ t('abTest.pause') }}</el-button>
-            <el-button v-if="row.status === 'RUNNING' || row.status === 'PAUSED'" link type="info" @click="handleComplete(row)">{{ t('abTest.complete') }}</el-button>
-            <el-button link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+            <el-button v-permission="'ab-test:run'" v-if="row.status === 'DRAFT' || row.status === 'PAUSED'" link type="success" @click="handleStart(row)">{{ t('abTest.start') }}</el-button>
+            <el-button v-permission="'ab-test:run'" v-if="row.status === 'RUNNING'" link type="warning" @click="handlePause(row)">{{ t('abTest.pause') }}</el-button>
+            <el-button v-permission="'ab-test:run'" v-if="row.status === 'RUNNING' || row.status === 'PAUSED'" link type="info" @click="handleComplete(row)">{{ t('abTest.complete') }}</el-button>
+            <el-button v-permission="'ab-test:create'" link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
       <el-empty v-if="!loading && !experiments.length" :description="t('common.noData')">
-        <el-button type="primary" @click="showCreateDialog = true">{{ t('abTest.create') }}</el-button>
+        <el-button v-permission="'ab-test:create'" type="primary" @click="showCreateDialog = true">{{ t('abTest.create') }}</el-button>
       </el-empty>
     </el-card>
 

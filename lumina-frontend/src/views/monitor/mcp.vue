@@ -3,7 +3,7 @@
     <div class="page-header">
       <h2>{{ t('monitor.mcpManageTitle') }}</h2>
       <div class="header-actions">
-        <el-button type="primary" @click="showRegisterDialog" v-if="status?.enabled">
+        <el-button v-permission="'monitor:mcp:manage'" type="primary" @click="showRegisterDialog" v-if="status?.enabled">
           {{ t('common.create') }}
         </el-button>
         <el-button @click="loadAll" :loading="loading">{{ t('monitor.refresh') }}</el-button>
@@ -51,13 +51,13 @@
           </el-table-column>
           <el-table-column :label="t('common.actions')" width="200" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="handleReconnect(row.name)" :loading="row._reconnecting">
+              <el-button v-permission="'monitor:mcp:manage'" link type="primary" size="small" @click="handleReconnect(row.name)" :loading="row._reconnecting">
                 {{ t('monitor.reconnect') }}
               </el-button>
               <el-button link type="success" size="small" @click="handleHealthCheck(row.name)">
                 {{ t('monitor.healthCheck') }}
               </el-button>
-              <el-button link type="danger" size="small" @click="handleUnregister(row.name)">
+              <el-button v-permission="'monitor:mcp:manage'" link type="danger" size="small" @click="handleUnregister(row.name)">
                 {{ t('common.delete') }}
               </el-button>
             </template>

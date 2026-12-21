@@ -63,7 +63,10 @@ export function assignPermissions(roleId: number, permissionIds: number[]) {
 
 /**
  * 启用/禁用角色
+ *
+ * 后端没有单独的状态接口，状态走通用的更新接口（UpdateRoleDTO.status，其余字段为 null 时不改）；
+ * 此前前端调的是不存在的 PUT /roles/{id}/status，开关从未成功过。
  */
 export function updateRoleStatus(id: number, status: number) {
-  return request.put<R<void>>(`/api/v1/base/roles/${id}/status`, { status })
+  return request.put<R<void>>(`/api/v1/base/roles/${id}`, { status })
 }

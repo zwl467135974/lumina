@@ -94,16 +94,35 @@ describe('user store', () => {
       expect(store.menus).toEqual([])
     })
 
-    it('clears state even if logoutApi fails', async () => {
+    it('still completes when the server cannot register the logout', async () => {
+      // 服务端登出接口 503（撤销状态存储不可用）或网络失败：本地必须照常清理，调用方的跳转不能被中断
       vi.mocked(logoutApi).mockRejectedValue(new Error('network error'))
 
       const store = useUserStore()
       store.token = 'temp-token'
+      store.userInfo = { userId: 1, username: 'admin' }
 
-      // logout uses try/finally, so error propagates but state is still cleared
-      await expect(store.logout()).rejects.toThrow('network error')
+      await expect(store.logout()).resolves.toBeUndefined()
 
       expect(store.token).toBe('')
+      expect(store.userInfo).toBeNull()
+    })
+  })
+
+  describe('clearSession', () => {
+    it('clears the local session without calling the logout API', async () => {
+      // 修改密码后服务端已撤销当前会话：再调登出接口只会得到 401
+      const store = useUserStore()
+      store.token = 'revoked-token'
+      store.userInfo = { userId: 1, username: 'admin' }
+      store.menus = [{ name: 'a', path: '/a', title: 'A' }]
+
+      store.clearSession()
+
+      expect(store.token).toBe('')
+      expect(store.userInfo).toBeNull()
+      expect(store.menus).toEqual([])
+      expect(logoutApi).not.toHaveBeenCalled()
     })
   })
 

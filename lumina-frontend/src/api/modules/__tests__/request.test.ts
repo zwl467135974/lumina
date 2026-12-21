@@ -9,7 +9,7 @@ vi.mock('element-plus', () => ({
   }
 }))
 
-import http from '../../request'
+import http, { resolveHttpError } from '../../request'
 
 describe('http wrapper', () => {
   beforeEach(() => {
@@ -36,5 +36,45 @@ describe('http wrapper', () => {
     expect(http.get).not.toBe(http.post)
     expect(http.post).not.toBe(http.put)
     expect(http.put).not.toBe(http.delete)
+  })
+})
+
+describe('resolveHttpError', () => {
+  it.each([502, 503, 504])('%s is an outage, never a logout', (status) => {
+    // 撤销状态存储不可用时后端返回 503（fail-closed）：不是登录失效，不能清 Token、不能跳登录页
+    const outcome = resolveHttpError(status, { code: status, errCode: 503, msg: '服务暂不可用，请稍后重试' })
+
+    expect(outcome.logout).toBe(false)
+    expect(outcome.message).toBe('服务暂不可用，请稍后重试')
+  })
+
+  it('falls back to a generic message when the outage body is empty', () => {
+    expect(resolveHttpError(503, undefined)).toEqual({ message: '服务暂不可用，请稍后重试', logout: false })
+    expect(resolveHttpError(503, { msg: '   ' }).message).toBe('服务暂不可用，请稍后重试')
+  })
+
+  it('401 always logs out and surfaces the server reason', () => {
+    const revoked = resolveHttpError(401, { code: 401, errCode: 1005, msg: '会话已失效，请重新登录' })
+    const disabled = resolveHttpError(401, { code: 401, errCode: 1006, msg: '账号已被停用' })
+
+    expect(revoked).toEqual({ message: '会话已失效，请重新登录', logout: true })
+    expect(disabled).toEqual({ message: '账号已被停用', logout: true })
+    expect(resolveHttpError(401, null)).toEqual({ message: '未授权，请重新登录', logout: true })
+  })
+
+  it('403 and 409 prefer the specific server message and keep the session', () => {
+    const tenant = resolveHttpError(403, { code: 403, errCode: 13003, msg: '租户已禁用' })
+    const duplicate = resolveHttpError(409, { code: 409, errCode: 1007, msg: '请求正在处理中，请勿重复提交' })
+
+    expect(tenant).toEqual({ message: '租户已禁用', logout: false })
+    expect(duplicate).toEqual({ message: '请求正在处理中，请勿重复提交', logout: false })
+  })
+
+  it('uses defaults when the server sends nothing useful', () => {
+    expect(resolveHttpError(403, { msg: '' }).message).toBe('拒绝访问')
+    expect(resolveHttpError(409, {}).message).toBe('请求冲突，请刷新后重试')
+    expect(resolveHttpError(404, undefined).message).toBe('请求的资源不存在')
+    expect(resolveHttpError(418, undefined).message).toBe('请求失败，请稍后重试')
+    expect(resolveHttpError(undefined, undefined)).toEqual({ message: '网络连接失败', logout: false })
   })
 })

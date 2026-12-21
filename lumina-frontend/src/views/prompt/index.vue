@@ -20,7 +20,7 @@
       @reset="handleReset"
     >
       <template #toolbar-left>
-        <el-button type="primary" @click="showCreateDialog">{{ t('prompt.create') }}</el-button>
+        <el-button v-permission="'prompt:create'" type="primary" @click="showCreateDialog">{{ t('prompt.create') }}</el-button>
       </template>
 
       <el-table-column prop="name" :label="t('prompt.name')" min-width="150">
@@ -53,15 +53,15 @@
         <el-table-column :label="t('common.actions')" width="180" fixed="right">
           <template #default="{ row }">
             <el-button size="small" @click="showVersions(row)">{{ t('prompt.versions') }}</el-button>
-            <el-button v-if="row.status === 0" size="small" @click="showEditDialog(row)">{{ t('common.edit') }}</el-button>
+            <el-button v-permission="'prompt:update'" v-if="row.status === 0" size="small" @click="showEditDialog(row)">{{ t('common.edit') }}</el-button>
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
               <el-button size="small" link>{{ t('common.more') }}</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item v-if="row.status === 0" command="publish">{{ t('prompt.publish') }}</el-dropdown-item>
-                  <el-dropdown-item command="newVersion">{{ t('prompt.newVersion') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'prompt:publish'" v-if="row.status === 0" command="publish">{{ t('prompt.publish') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'prompt:create'" command="newVersion">{{ t('prompt.newVersion') }}</el-dropdown-item>
                   <el-dropdown-item command="copy">{{ t('prompt.copyContent') }}</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
+                  <el-dropdown-item v-permission="'prompt:delete'" command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -113,7 +113,7 @@
         </el-table-column>
         <el-table-column :label="t('common.actions')" width="160">
           <template #default="{ row }">
-            <el-button v-if="row.isActive === 0 && row.status === 1" size="small" type="success" @click="handleActivate(row.id)">{{ t('prompt.activate') }}</el-button>
+            <el-button v-permission="'prompt:publish'" v-if="row.isActive === 0 && row.status === 1" size="small" type="success" @click="handleActivate(row.id)">{{ t('prompt.activate') }}</el-button>
             <el-button size="small" @click="copyContent(row)">{{ t('prompt.copyContent') }}</el-button>
           </template>
         </el-table-column>

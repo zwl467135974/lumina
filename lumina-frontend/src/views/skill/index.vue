@@ -20,8 +20,8 @@
       @reset="handleReset"
     >
       <template #toolbar-left>
-        <el-button type="primary" @click="showCreateDialog">{{ t('skill.create') }}</el-button>
-        <el-button @click="importVisible = true">{{ t('skill.importAction') }}</el-button>
+        <el-button v-permission="'skill:create'" type="primary" @click="showCreateDialog">{{ t('skill.create') }}</el-button>
+        <el-button v-permission="'skill:create'" @click="importVisible = true">{{ t('skill.importAction') }}</el-button>
         <el-button :loading="exportingAll" @click="handleExportAll">{{ t('skill.exportAll') }}</el-button>
       </template>
 
@@ -52,13 +52,13 @@
       </el-table-column>
       <el-table-column :label="t('common.actions')" width="300" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" @click="showEditDialog(row)">{{ t('common.edit') }}</el-button>
-          <el-button size="small" :type="row.enabled ? 'warning' : 'success'" @click="handleToggle(row)">
+          <el-button v-permission="'skill:update'" size="small" @click="showEditDialog(row)">{{ t('common.edit') }}</el-button>
+          <el-button v-permission="'skill:update'" size="small" :type="row.enabled ? 'warning' : 'success'" @click="handleToggle(row)">
             {{ row.enabled ? t('skill.disable') : t('skill.enable') }}
           </el-button>
           <el-button size="small" @click="handleExport(row)">{{ t('skill.exportOne') }}</el-button>
-          <el-button size="small" @click="handleRescan(row)">{{ t('skill.rescan') }}</el-button>
-          <el-button size="small" type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+          <el-button v-permission="'skill:update'" size="small" @click="handleRescan(row)">{{ t('skill.rescan') }}</el-button>
+          <el-button v-permission="'skill:delete'" size="small" type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
         </template>
       </el-table-column>
     </LumTablePanel>

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { setActivePinia, createPinia } from 'pinia'
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key })
@@ -21,11 +22,34 @@ vi.mock('element-plus', () => ({
 }))
 
 import { listPrompts, createPrompt, publishPrompt, deletePrompt } from '@/api/modules/prompt'
+import { usePermissionStore } from '@/stores'
+import permissionDirective from '@/directives/permission'
 import PromptIndex from '../index.vue'
 import type { R } from '@/types/api'
 import type { PromptVO } from '@/api/modules/prompt'
 
-const stubs = { PageHeader: true, 'el-table-column': { template: '<slot :row="{}" />' } }
+// 表格列给一行草稿（status = 0），下拉菜单的具名插槽也渲染出来，这样才能断言到里面的菜单项
+const stubs = {
+  PageHeader: true,
+  'el-table-column': {
+    data: () => ({ row: { id: 1, name: 'react', status: 0, version: 1, isActive: 0 } }),
+    template: '<div><slot v-bind="{ row }" /></div>',
+  },
+  'el-dropdown': { template: '<div><slot name="dropdown" /></div>' },
+  'el-dropdown-item': { template: '<div><slot /></div>' },
+}
+
+/** 给当前用户一组权限后挂载页面 */
+function mountPrompt(permissions: string[]) {
+  setActivePinia(createPinia())
+  usePermissionStore().setPermissions(permissions)
+  return shallowMount(PromptIndex, {
+    global: { stubs, directives: { permission: permissionDirective }, renderStubDefaultSlot: true },
+  })
+}
+
+/** 管理员在这页能做的全部写操作 */
+const PROMPT_MANAGER = ['prompt:list', 'prompt:create', 'prompt:update', 'prompt:publish', 'prompt:delete']
 
 function res<T>(data: T): R<T> {
   return { code: 200, msg: 'ok', data, timestamp: Date.now() }
@@ -108,5 +132,35 @@ describe('Prompt 管理页', () => {
     vm.formData.name = ''
     await vm.handleSave()
     expect(createPrompt).not.toHaveBeenCalled()
+  })
+
+  // 后端把写操作细化到了 prompt:create / update / publish / delete：
+  // 只有查看权限的用户不能留下点了必然 403 的入口
+  it('只读用户只有版本与复制，没有编辑 / 发布 / 新版本 / 删除', async () => {
+    vi.mocked(listPrompts).mockResolvedValue(res([mockPrompt]))
+
+    const w = mountPrompt(['prompt:list'])
+    await flushPromises()
+
+    const html = w.html()
+    expect(html).toContain('prompt.versions')
+    expect(html).toContain('prompt.copyContent')
+    expect(html).not.toContain('common.edit')
+    expect(html).not.toContain('prompt.publish')
+    expect(html).not.toContain('prompt.newVersion')
+    expect(html).not.toContain('common.delete')
+  })
+
+  it('有写权限的用户看得到全部操作', async () => {
+    vi.mocked(listPrompts).mockResolvedValue(res([mockPrompt]))
+
+    const w = mountPrompt(PROMPT_MANAGER)
+    await flushPromises()
+
+    const html = w.html()
+    expect(html).toContain('common.edit')
+    expect(html).toContain('prompt.publish')
+    expect(html).toContain('prompt.newVersion')
+    expect(html).toContain('common.delete')
   })
 })

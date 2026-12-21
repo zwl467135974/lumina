@@ -4,7 +4,7 @@
 
     <el-card shadow="never">
       <div style="margin-bottom: 16px; display: flex; gap: 8px">
-        <el-button type="primary" @click="handleCreate(null)">
+        <el-button v-permission="'system:permission:create'" type="primary" @click="handleCreate(null)">
           <el-icon><Plus /></el-icon>
           {{ t('system.menu.addTop') }}
         </el-button>
@@ -39,9 +39,9 @@
         </el-table-column>
         <el-table-column :label="t('common.actions')" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="handleCreate(row)">{{ t('system.menu.addChild') }}</el-button>
-            <el-button link type="primary" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
-            <el-button link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+            <el-button v-permission="'system:permission:create'" link type="primary" @click="handleCreate(row)">{{ t('system.menu.addChild') }}</el-button>
+            <el-button v-permission="'system:permission:update'" link type="primary" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
+            <el-button v-permission="'system:permission:delete'" link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
           </template>
         </el-table-column>
       </el-table>

@@ -9,7 +9,7 @@
           <template #header>
             <div style="display: flex; justify-content: space-between; align-items: center">
               <span>{{ t('system.dict.dictType') }}</span>
-              <el-button type="primary" size="small" @click="handleCreateType">{{ t('system.dict.addType') }}</el-button>
+              <el-button v-permission="'system:dict:create'" type="primary" size="small" @click="handleCreateType">{{ t('system.dict.addType') }}</el-button>
             </div>
           </template>
           <el-table
@@ -24,8 +24,8 @@
             <el-table-column :label="t('common.actions')" width="150" fixed="right">
               <template #default="{ row }">
                 <div class="dict-actions">
-                  <el-button link type="primary" size="small" @click.stop="handleEditType(row)">{{ t('common.edit') }}</el-button>
-                  <el-button link type="danger" size="small" @click.stop="handleDeleteType(row)">{{ t('common.delete') }}</el-button>
+                  <el-button v-permission="'system:dict:update'" link type="primary" size="small" @click.stop="handleEditType(row)">{{ t('common.edit') }}</el-button>
+                  <el-button v-permission="'system:dict:delete'" link type="danger" size="small" @click.stop="handleDeleteType(row)">{{ t('common.delete') }}</el-button>
                 </div>
               </template>
             </el-table-column>
@@ -39,7 +39,7 @@
           <template #header>
             <div style="display: flex; justify-content: space-between; align-items: center">
               <span>{{ selectedType ? `${selectedType.dictName} (${selectedType.dictType})` : t('system.dict.dictValue') }}</span>
-              <el-button type="primary" size="small" :disabled="!selectedType" @click="handleCreateItem">{{ t('system.dict.addItem') }}</el-button>
+              <el-button v-permission="'system:dict-item:create'" type="primary" size="small" :disabled="!selectedType" @click="handleCreateItem">{{ t('system.dict.addItem') }}</el-button>
             </div>
           </template>
           <el-table :data="itemList" v-loading="itemLoading" stripe size="small">
@@ -57,8 +57,8 @@
             <el-table-column :label="t('common.actions')" width="150" fixed="right">
               <template #default="{ row }">
                 <div class="dict-actions">
-                  <el-button link type="primary" size="small" @click="handleEditItem(row)">{{ t('common.edit') }}</el-button>
-                  <el-button link type="danger" size="small" @click="handleDeleteItem(row)">{{ t('common.delete') }}</el-button>
+                  <el-button v-permission="'system:dict-item:update'" link type="primary" size="small" @click="handleEditItem(row)">{{ t('common.edit') }}</el-button>
+                  <el-button v-permission="'system:dict-item:delete'" link type="danger" size="small" @click="handleDeleteItem(row)">{{ t('common.delete') }}</el-button>
                 </div>
               </template>
             </el-table-column>
