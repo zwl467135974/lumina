@@ -165,6 +165,25 @@ class ToolDefinitionToAgentToolAdapterApprovalTest {
     }
 
     @Test
+    void approvalWaitAndToolExecutionRunOnVirtualThreads() {
+        AtomicBoolean approvalVirtual = new AtomicBoolean();
+        AtomicBoolean executeVirtual = new AtomicBoolean();
+        tool = ToolDefinition.create("util.virtual", "虚拟线程检查", "util", params -> {
+            executeVirtual.set(Thread.currentThread().isVirtual());
+            return "ok";
+        });
+
+        ToolResultBlock result = call((context, reason) -> {
+            approvalVirtual.set(Thread.currentThread().isVirtual());
+            return true;
+        }, 5000).block(WAIT);
+
+        assertThat(result).isNotNull();
+        assertThat(approvalVirtual).as("审批等待不应占用 boundedElastic 平台线程（并发等待会挤占响应式线程池）").isTrue();
+        assertThat(executeVirtual).as("工具执行应在虚拟线程上").isTrue();
+    }
+
+    @Test
     void securityContextCarriesCallerIdentity() {
         AtomicReference<ToolExecutionContext> seen = new AtomicReference<>();
         ToolApprovalPort capture = (context, reason) -> {

@@ -58,6 +58,18 @@ public class ToolDefinitionToAgentToolAdapter implements AgentTool {
     private final ToolResultSpiller resultSpiller;
     private final AgentHookInvoker hookInvoker;
     private final io.lumina.agent.steering.SteeringMessageStore steeringStore;
+
+    /**
+     * 工具执行调度器（虚拟线程）
+     *
+     * <p>前置段可能阻塞等待人工审批（最长 approvalTimeoutSeconds），执行段是同步工具体。
+     * 放在 boundedElastic 上时，并发等待会占满平台线程（上限 CPU 核数 × 10），挤占其他响应式任务；
+     * 虚拟线程阻塞时自动让出载体线程，等待期间几乎不占资源。取消语义不变：任务被 cancel(true) 时
+     * 虚拟线程同样收到中断，审批等待按未获批准处理（fail-closed）。
+     */
+    static final reactor.core.scheduler.Scheduler TOOL_SCHEDULER = reactor.core.scheduler.Schedulers
+            .fromExecutorService(java.util.concurrent.Executors.newThreadPerTaskExecutor(
+                    Thread.ofVirtual().name("tool-vthread-", 0).factory()), "tool-vthread");
     private Map<String, Object> parametersSchema;
 
     public ToolDefinitionToAgentToolAdapter(ToolDefinition toolDefinition) {
@@ -148,12 +160,12 @@ public class ToolDefinitionToAgentToolAdapter implements AgentTool {
     public Mono<ToolResultBlock> callAsync(ToolCallParam param) {
         // 前置段不计时：人工审批的等待不受 executionTimeoutMs 约束（见类注释）
         return Mono.fromCallable(() -> preCheck(param))
-                .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())
+                .subscribeOn(TOOL_SCHEDULER)
                 // 执行段计时：超时只针对工具体及其后续处理
                 .flatMap(pre -> pre.earlyExit != null
                         ? Mono.just(pre.earlyExit)
                         : Mono.fromCallable(() -> execute(pre))
-                                .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic())
+                                .subscribeOn(TOOL_SCHEDULER)
                                 .timeout(java.time.Duration.ofMillis(executionTimeoutMs))
                                 .onErrorResume(TimeoutException.class, ex -> Mono.just(onExecutionTimeout(pre))));
     }
