@@ -161,7 +161,7 @@
 
 - 后端全量回归：1609 项通过（14 跳过，0 失败；Q1 初版 1589 + A1 加固 20），前端 272 项通过（29 文件），`vue-tsc --noEmit` 与 `pnpm build` 通过
 
-### 路线图 Q2：供给方定位（A2 / B4 / B5）
+### 路线图 Q2：供给方定位（A2 / B4）
 
 #### 安全修复：API Token 的 scope 不能超过属主权限
 
@@ -276,6 +276,44 @@
   目检中修了两处——切换类型时整张表被立即校验（`validate-on-rule-change`）、加列后表格超出容器
 - 后端全量回归：1721 项通过（14 跳过，0 失败）；前端 299 项通过，`vue-tsc` 与 `vite build` 通过
 
+#### Q2 加固：内部 LLM 调用收编（影子直连清零）+ 记忆权限越权面核对
+
+- **内部 LLM 调用薄通道** `InternalLlmClient`（`io.lumina.agent.service.support`）：五处影子直连（`ContextSummarizerImpl` /
+  `ReflectiveMemoryServiceImpl` / `ComplexityModelRouter` / `MemoryCompactionJob` / `LlmJudgeScorer`）此前各自
+  `new ReActAgent().call().block()`、各自解析 API Key，绕过熔断 / 预算 / Trace / token 计量；现在统一走薄通道：模型由
+  `ChatModelFactory` 创建（调用方可覆盖模型 / 温度 / maxTokens），经 `LlmResilienceWrapper`（与 Agent 执行共用同一个熔断器）
+  重试与熔断，有归属 Agent 时先 `BudgetService.checkBudget`（预算耗尽与前台一样拒绝），每次调用落一行
+  `agent_type=INTERNAL_LLM`、`agent_name=internal_llm:<purpose>` 的 Trace（含 token 与耗时；`TraceCollector.saveStandalone`
+  不碰调用线程的 ThreadLocal，不会覆盖正在进行的执行 Trace），指标 `agent.internal.llm.calls{purpose,result}` /
+  `agent.internal.llm.tokens{purpose,kind}`；失败上抛、由调用方降级（摘要放弃 / 记忆跳过 / 路由回退默认模型 / 评分回退包含评分）。
+  business-agent 主代码里只剩这一处 `ReActAgent`
+- **Trace 租户归属修复**（收编时暴露）：`AgentTraceSink` 原先在异步落库线程读 `BaseContext`（为空），所有 Trace 的 `tenant_id`
+  都落成 0、`create_by` 为 null（多租户下 Trace 列表按租户过滤查不到）→ 改为取启动线程捕获在 `TraceContext` 上的租户 / 发起人
+  （`TraceCollector.startTrace` 一并补 `createBy` 捕获）
+- **记忆权限越权面核对**：结论——长期记忆 / 反思记忆 / 记忆整理产物都按 `(user_id, agent_id)` 归属存储与读取
+  （`getLongTermMemories` 只查当前登录用户，管理接口按 `user_id` 校验属主，注入引擎时取 `BaseContext.getUserId()`）；匿名入口
+  （公开分享、IM 未绑定用户）`userId` 为空 → 不注入、不提取；租户隔离由租户插件在读写两侧强制；冷启记忆按会话 UUID 加载且入口
+  已做会话属主校验——不存在跨用户 / 跨租户读取面。核对中发现并修复两个真问题：① 反思记忆异步提取线程没有 `BaseContext`，
+  记忆的 `tenant_id` 恒写 0（多租户下租户用户读不到自己的反思记忆）→ `triggerReflectiveMemory` 在调用线程快照 `LoginContext`，
+  worker 线程装上、用完清理（预算检查与 Trace 归属同样受益）；② 记忆整理作业对匿名会话（`user_id` 为空）也会提炼并试图插入
+  （撞 `NOT NULL` 失败，每次运行重复消耗一次 LLM）→ 候选查询排除 `user_id IS NULL`，`compactConversation` 再加一道防御跳过
+- 测试：新增 `InternalLlmClientTest` 9、`TraceCollectorTest` 2（agent-core）、`AgentTraceSinkTest` 3；更新
+  `ContextSummarizerImplTest` 5、`ReflectiveMemoryServiceImplTest` 9、`MemoryCompactionJobTest` 14、`EvaluationScorerTest` 10、
+  `AgentServiceImplTest` 19；设计文档 `docs/zh/design/Q2-内部LLM收编与记忆权限核对设计方案.md`
+
+#### Q2 加固验收记录
+
+- 后端全量回归：1933 项运行（14 跳过，0 失败，0 错误）；前端无改动（338 项仍通过）
+- 真实进程验证（单体模式，真实模型 `deepseek-v4.1-flash-1214`，Key 仅经环境变量传入；开 `model-routing.enabled=true` 与
+  `REFLECTIVE_MEMORY_ENABLED=true`）：同步执行一次带会话的对话后，`lumina_agent_trace` 出现 `agent_type=INTERNAL_LLM` 的
+  `internal_llm:complexity-router`（145/24/169 tokens）与 `internal_llm:reflective-memory`（406/162/568 tokens）两行，
+  `agent_id=1`、`conversation_uuid` 为本次会话、`create_by=1`（此前异步落库恒为 null）、状态 SUCCESS；反思记忆产出 4 条
+  `memory_type=fact` 记录（`user_id=1 / agent_id=1 / tenant_id=0`）；主执行 Trace 的 `create_by` 也由 null 变为 1。
+  结束时清理本次产生的 Trace / 记忆 / 会话 / 消息 / 审计 / 任务行与 Redis 键，库恢复到验证前
+- 无前端改动（本次不涉及界面）
+
+### 路线图 B5：入站通道（钉钉 / 企业微信 / 飞书对话入口）——已实现，按 2026-12-22 决定移出 Q2、放到最后（真机联调待真实 IM 凭据）
+
 #### B5 入站通道（钉钉 / 企业微信 / 飞书对话入口）
 
 - **通道抽象（`io.lumina.agent.channel`）**：`InboundChannel` SPI（`type / requiredSecretKeys / optionalSecretKeys / validateSecrets /
@@ -355,42 +393,6 @@
   编辑态"已配置，留空则不修改"）、回调地址对话框（地址 + 复制 + 平台配置步骤）、验证凭据结果、删除确认、个人中心"IM 账号绑定"
   页签与绑定码对话框均正常。**目检发现并修复**：亮色主题下 `el-button type="primary" plain` 沿用品牌底上的白字，透明底上看不见——
   在 `index.scss` 的 plain 按钮里按类型补回强调色（触发器页凭据对话框的复制按钮一并受益）；目检用的通道已从界面删除，库恢复基线
-
-#### Q2 加固：内部 LLM 调用收编（影子直连清零）+ 记忆权限越权面核对
-
-- **内部 LLM 调用薄通道** `InternalLlmClient`（`io.lumina.agent.service.support`）：五处影子直连（`ContextSummarizerImpl` /
-  `ReflectiveMemoryServiceImpl` / `ComplexityModelRouter` / `MemoryCompactionJob` / `LlmJudgeScorer`）此前各自
-  `new ReActAgent().call().block()`、各自解析 API Key，绕过熔断 / 预算 / Trace / token 计量；现在统一走薄通道：模型由
-  `ChatModelFactory` 创建（调用方可覆盖模型 / 温度 / maxTokens），经 `LlmResilienceWrapper`（与 Agent 执行共用同一个熔断器）
-  重试与熔断，有归属 Agent 时先 `BudgetService.checkBudget`（预算耗尽与前台一样拒绝），每次调用落一行
-  `agent_type=INTERNAL_LLM`、`agent_name=internal_llm:<purpose>` 的 Trace（含 token 与耗时；`TraceCollector.saveStandalone`
-  不碰调用线程的 ThreadLocal，不会覆盖正在进行的执行 Trace），指标 `agent.internal.llm.calls{purpose,result}` /
-  `agent.internal.llm.tokens{purpose,kind}`；失败上抛、由调用方降级（摘要放弃 / 记忆跳过 / 路由回退默认模型 / 评分回退包含评分）。
-  business-agent 主代码里只剩这一处 `ReActAgent`
-- **Trace 租户归属修复**（收编时暴露）：`AgentTraceSink` 原先在异步落库线程读 `BaseContext`（为空），所有 Trace 的 `tenant_id`
-  都落成 0、`create_by` 为 null（多租户下 Trace 列表按租户过滤查不到）→ 改为取启动线程捕获在 `TraceContext` 上的租户 / 发起人
-  （`TraceCollector.startTrace` 一并补 `createBy` 捕获）
-- **记忆权限越权面核对**：结论——长期记忆 / 反思记忆 / 记忆整理产物都按 `(user_id, agent_id)` 归属存储与读取
-  （`getLongTermMemories` 只查当前登录用户，管理接口按 `user_id` 校验属主，注入引擎时取 `BaseContext.getUserId()`）；匿名入口
-  （公开分享、IM 未绑定用户）`userId` 为空 → 不注入、不提取；租户隔离由租户插件在读写两侧强制；冷启记忆按会话 UUID 加载且入口
-  已做会话属主校验——不存在跨用户 / 跨租户读取面。核对中发现并修复两个真问题：① 反思记忆异步提取线程没有 `BaseContext`，
-  记忆的 `tenant_id` 恒写 0（多租户下租户用户读不到自己的反思记忆）→ `triggerReflectiveMemory` 在调用线程快照 `LoginContext`，
-  worker 线程装上、用完清理（预算检查与 Trace 归属同样受益）；② 记忆整理作业对匿名会话（`user_id` 为空）也会提炼并试图插入
-  （撞 `NOT NULL` 失败，每次运行重复消耗一次 LLM）→ 候选查询排除 `user_id IS NULL`，`compactConversation` 再加一道防御跳过
-- 测试：新增 `InternalLlmClientTest` 9、`TraceCollectorTest` 2（agent-core）、`AgentTraceSinkTest` 3；更新
-  `ContextSummarizerImplTest` 5、`ReflectiveMemoryServiceImplTest` 9、`MemoryCompactionJobTest` 14、`EvaluationScorerTest` 10、
-  `AgentServiceImplTest` 19；设计文档 `docs/zh/design/Q2-内部LLM收编与记忆权限核对设计方案.md`
-
-#### Q2 加固验收记录
-
-- 后端全量回归：1933 项运行（14 跳过，0 失败，0 错误）；前端无改动（338 项仍通过）
-- 真实进程验证（单体模式，真实模型 `deepseek-v4.1-flash-1214`，Key 仅经环境变量传入；开 `model-routing.enabled=true` 与
-  `REFLECTIVE_MEMORY_ENABLED=true`）：同步执行一次带会话的对话后，`lumina_agent_trace` 出现 `agent_type=INTERNAL_LLM` 的
-  `internal_llm:complexity-router`（145/24/169 tokens）与 `internal_llm:reflective-memory`（406/162/568 tokens）两行，
-  `agent_id=1`、`conversation_uuid` 为本次会话、`create_by=1`（此前异步落库恒为 null）、状态 SUCCESS；反思记忆产出 4 条
-  `memory_type=fact` 记录（`user_id=1 / agent_id=1 / tenant_id=0`）；主执行 Trace 的 `create_by` 也由 null 变为 1。
-  结束时清理本次产生的 Trace / 记忆 / 会话 / 消息 / 审计 / 任务行与 Redis 键，库恢复到验证前
-- 无前端改动（本次不涉及界面）
 
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
