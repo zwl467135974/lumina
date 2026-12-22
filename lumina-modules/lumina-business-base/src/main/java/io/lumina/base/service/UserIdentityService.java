@@ -90,6 +90,18 @@ public interface UserIdentityService {
     IdentityDecision checkApiTokenAccess(Long userId, Long tenantId);
 
     /**
+     * 用户当前的有效权限，用于把 API Token 的 scope 收敛到属主权限之内
+     *
+     * <p>与 {@code BaseContext.hasPermission} 同语义：超级管理员返回 {@code ["*"]}，其余返回权限码
+     * （可含通配前缀，如 {@code agent:*}）。优先读身份快照；没有快照（无登录态）时回源数据库。
+     * 读取失败时抛出异常，由调用方按其失败策略处理。
+     *
+     * @param userId 用户 ID
+     * @return 有效权限码；没有权限返回空列表
+     */
+    List<String> currentPermissions(Long userId);
+
+    /**
      * 把身份快照里的权威身份（用户名、租户、角色、权限）覆盖到 Token 解析结果上；没有快照时保持原样
      *
      * @param loginUser 从 Token 解析出的用户信息（需已设置 token）

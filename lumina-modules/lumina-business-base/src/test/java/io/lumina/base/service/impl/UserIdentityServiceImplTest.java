@@ -493,6 +493,59 @@ class UserIdentityServiceImplTest {
         assertThat(service.requireUsableTenant(TENANT_ID)).isSameAs(tenant);
     }
 
+    // ==================== 属主当前权限（API Token scope 收敛） ====================
+
+    @Test
+    void currentPermissionsComeFromTheIdentitySnapshotWhenPresent() {
+        UserIdentitySnapshot snapshot = new UserIdentitySnapshot();
+        snapshot.setUserId(USER_ID);
+        snapshot.setRoles(List.of("AGENT_USER"));
+        snapshot.setPermissions(List.of("agent:execute", "workflow:*"));
+        store.put(IdentityCacheKeys.userIdentity(USER_ID), IdentitySnapshotCodec.write(snapshot));
+
+        assertThat(service.currentPermissions(USER_ID)).containsExactly("agent:execute", "workflow:*");
+        verifyNoInteractions(userIdentityMapper);
+    }
+
+    @Test
+    void superAdminOwnerHoldsEveryPermission() {
+        UserIdentitySnapshot snapshot = new UserIdentitySnapshot();
+        snapshot.setUserId(USER_ID);
+        snapshot.setRoles(List.of("SUPER_ADMIN"));
+        snapshot.setPermissions(List.of());
+        store.put(IdentityCacheKeys.userIdentity(USER_ID), IdentitySnapshotCodec.write(snapshot));
+
+        assertThat(service.currentPermissions(USER_ID)).containsExactly("*");
+    }
+
+    @Test
+    void ownerWithoutASnapshotFallsBackToTheDatabase() {
+        // 没有登录态的用户没有快照，但其 API Token 仍可能在使用
+        when(userIdentityMapper.selectRoleCodesByUserId(USER_ID)).thenReturn(List.of("AGENT_USER"));
+        when(userIdentityMapper.selectPermissionCodesByUserId(USER_ID))
+                .thenReturn(List.of("agent:execute", "agent:list"));
+
+        assertThat(service.currentPermissions(USER_ID)).containsExactly("agent:execute", "agent:list");
+        verify(redisCacheManager).getIdentitySnapshot(USER_ID);
+    }
+
+    @Test
+    void snapshotReadFailureFallsBackToTheDatabaseInsteadOfGrantingNothing() {
+        when(redisCacheManager.getIdentitySnapshot(USER_ID)).thenThrow(new IllegalStateException("redis down"));
+        when(userIdentityMapper.selectRoleCodesByUserId(USER_ID)).thenReturn(List.of("SUPER_ADMIN"));
+        when(userIdentityMapper.selectPermissionCodesByUserId(USER_ID)).thenReturn(List.of());
+
+        assertThat(service.currentPermissions(USER_ID)).containsExactly("*");
+    }
+
+    @Test
+    void ownerWithoutAnyPermissionHoldsNone() {
+        when(userIdentityMapper.selectRoleCodesByUserId(USER_ID)).thenReturn(null);
+        when(userIdentityMapper.selectPermissionCodesByUserId(USER_ID)).thenReturn(null);
+
+        assertThat(service.currentPermissions(USER_ID)).isEmpty();
+    }
+
     // ==================== helpers ====================
 
     private void signedIn() {

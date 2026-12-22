@@ -29,6 +29,7 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
@@ -38,6 +39,9 @@ import java.util.stream.Collectors;
  *
  * <p>明文格式：{@code sk-} + 32 位 Base62 随机串；DB 仅存 SHA-256 哈希。
  * 校验结果经 {@link RedisCacheManager} 缓存 5 分钟，撤销时立即失效。
+ *
+ * <p>最小权限：Token 的 scope 不能超过属主自己的权限——签发时逐项校验，校验时再与属主当前权限取交集。
+ * 否则任何能建 Token 的用户都能给自己签任意 scope，而 scope 在开放协议面（/v1/**、/mcp）上就是权限。
  *
  * @author Lumina Team
  * @since 3.4.0
@@ -126,7 +130,7 @@ public class ApiTokenServiceImpl implements ApiTokenService {
         tokenDO.setUserId(userId);
         tokenDO.setTenantId(tenantId);
         tokenDO.setName(dto.getName());
-        tokenDO.setScopes(StringUtils.hasText(dto.getScopes()) ? dto.getScopes() : DEFAULT_SCOPES);
+        tokenDO.setScopes(resolveRequestedScopes(dto.getScopes()));
         tokenDO.setStatus(1);
         if (dto.getExpiresInDays() != null) {
             tokenDO.setExpiresAt(LocalDateTime.now().plusDays(dto.getExpiresInDays()));
@@ -160,7 +164,7 @@ public class ApiTokenServiceImpl implements ApiTokenService {
                 redisCacheManager.delete(cacheKey);
                 return null;
             }
-            return cached;
+            return withOwnerPermissions(cached);
         }
 
         // 回源 DB
@@ -191,6 +195,7 @@ public class ApiTokenServiceImpl implements ApiTokenService {
             return null;
         }
 
+        // 缓存里保存 Token 自身申请的 scope；下发给调用方的是与属主当前权限的交集（见 withOwnerPermissions）
         redisCacheManager.set(cacheKey, userVO, TOKEN_CACHE_TTL);
 
         // 异步更新最后使用时间（不阻塞校验；缓存命中期间不重复更新，粒度约 5 分钟）
@@ -206,7 +211,62 @@ public class ApiTokenServiceImpl implements ApiTokenService {
             });
         }
 
-        return userVO;
+        return withOwnerPermissions(userVO);
+    }
+
+    /**
+     * 规范化并校验申请的 scope：去空白、去重，且每一项都不能超过创建者自己的权限
+     *
+     * <p>Token 是属主的延伸，不能成为提权通道：scope 会在开放协议面（{@code /v1/**}）与 MCP 端点
+     * （{@code /mcp}）上直接作为权限生效，签发一个超出自己权限的 Token 等于绕过角色授权。
+     */
+    private String resolveRequestedScopes(String requested) {
+        List<String> scopes = StringUtils.hasText(requested)
+                ? Arrays.stream(requested.split(",")).map(String::trim)
+                        .filter(scope -> !scope.isEmpty()).distinct().toList()
+                : List.of(DEFAULT_SCOPES);
+        if (scopes.isEmpty()) {
+            throw new BusinessException(ErrorCode.API_TOKEN_SCOPE_EXCEEDS_OWNER, "权限范围不能为空");
+        }
+        List<String> exceeded = scopes.stream().filter(scope -> !BaseContext.hasPermission(scope)).toList();
+        if (!exceeded.isEmpty()) {
+            throw new BusinessException(ErrorCode.API_TOKEN_SCOPE_EXCEEDS_OWNER,
+                    "你没有以下权限，无法授予 Token: " + String.join(", ", exceeded));
+        }
+        return String.join(",", scopes);
+    }
+
+    /**
+     * 把 Token 的 scope 收敛到属主当前权限之内，返回收敛后的副本
+     *
+     * <p>每次校验都做（含缓存命中）：属主的权限被收回后 Token 立即失去对应的 scope，不必等 5 分钟缓存过期。
+     * Agent 凭据不走这里——它的 scope 由凭据签发规则约束，没有"属主用户"可收敛。
+     */
+    private ApiTokenUserVO withOwnerPermissions(ApiTokenUserVO userVO) {
+        if (userVO.getUserId() == null || !StringUtils.hasText(userVO.getScopes())) {
+            return userVO;
+        }
+        ApiTokenUserVO effective = new ApiTokenUserVO();
+        BeanUtils.copyProperties(userVO, effective);
+        List<String> granted = userIdentityService.currentPermissions(userVO.getUserId());
+        String scopes = Arrays.stream(userVO.getScopes().split(","))
+                .map(String::trim).filter(scope -> !scope.isEmpty())
+                .filter(scope -> grantsAny(granted, scope))
+                .collect(Collectors.joining(","));
+        if (!scopes.equals(userVO.getScopes())) {
+            log.info("API Token scope 已按属主当前权限收敛: userId={}, requested={}, effective={}",
+                    userVO.getUserId(), userVO.getScopes(), scopes);
+        }
+        effective.setScopes(scopes);
+        return effective;
+    }
+
+    /**
+     * granted 是否授予 scope：精确相等，或以 {@code *} 结尾的前缀匹配（与 {@code BaseContext.hasPermission} 一致）
+     */
+    static boolean grantsAny(List<String> granted, String scope) {
+        return granted != null && granted.stream().anyMatch(code -> code.equals(scope)
+                || (code.endsWith("*") && scope.startsWith(code.substring(0, code.length() - 1))));
     }
 
     /**

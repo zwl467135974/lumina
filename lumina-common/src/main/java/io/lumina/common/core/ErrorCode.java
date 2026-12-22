@@ -55,6 +55,7 @@ public enum ErrorCode {
     SESSION_ACCOUNT_DISABLED(401, 1006, "账号已被停用"),
     /** 与 {@link #CONFLICT} 同状态码，供幂等护栏区分"重复提交"与其它冲突 */
     DUPLICATE_REQUEST(409, 1007, "请求正在处理中，请勿重复提交"),
+    API_TOKEN_SCOPE_EXCEEDS_OWNER(403, 1008, "Token 权限范围不能超过你自己的权限"),
 
     // ==================== 用户 10000-10999 ====================
     USER_NOT_FOUND(404, 10001, "用户不存在"),

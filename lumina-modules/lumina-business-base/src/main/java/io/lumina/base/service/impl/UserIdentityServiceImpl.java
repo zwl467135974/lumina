@@ -183,6 +183,33 @@ public class UserIdentityServiceImpl implements UserIdentityService {
     }
 
     @Override
+    public List<String> currentPermissions(Long userId) {
+        UserIdentitySnapshot snapshot = null;
+        try {
+            snapshot = readSnapshot(userId);
+        } catch (Exception e) {
+            // 快照只是缓存：读不到就回源，属主权限以数据库为准
+            log.warn("读取身份快照失败，属主权限回源数据库: userId={}", userId, e);
+        }
+        if (snapshot != null) {
+            return effectivePermissions(snapshot.getRoles(), snapshot.getPermissions());
+        }
+        // 没有登录态的用户没有快照，但其 API Token 仍可能在使用
+        return effectivePermissions(userIdentityMapper.selectRoleCodesByUserId(userId),
+                userIdentityMapper.selectPermissionCodesByUserId(userId));
+    }
+
+    /**
+     * 超级管理员折叠为通配符，其余保持权限码原样（含通配前缀）
+     */
+    static List<String> effectivePermissions(List<String> roles, List<String> permissions) {
+        if (roles != null && roles.contains("SUPER_ADMIN")) {
+            return List.of("*");
+        }
+        return permissions != null ? List.copyOf(permissions) : List.of();
+    }
+
+    @Override
     public TenantDO requireUsableTenant(Long tenantId) {
         return tenantStateService.requireUsable(tenantId);
     }

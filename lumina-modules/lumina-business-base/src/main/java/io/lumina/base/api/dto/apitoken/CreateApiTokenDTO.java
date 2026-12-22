@@ -30,7 +30,8 @@ public class CreateApiTokenDTO {
     private Integer expiresInDays;
 
     /**
-     * 权限范围（逗号分隔，默认 agent:execute）
+     * 权限范围（逗号分隔，默认 agent:execute）。每一项都不能超过创建者自己的权限，否则创建被拒绝；
+     * 校验时还会与属主当前权限取交集——属主权限被收回后，Token 立即失去对应的范围
      */
     @Size(max = 256, message = "权限范围不能超过 256 个字符")
     private String scopes;
