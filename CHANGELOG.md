@@ -384,6 +384,12 @@
 #### Q2 加固验收记录
 
 - 后端全量回归：1933 项运行（14 跳过，0 失败，0 错误）；前端无改动（338 项仍通过）
+- 真实进程验证（单体模式，真实模型 `deepseek-v4.1-flash-1214`，Key 仅经环境变量传入；开 `model-routing.enabled=true` 与
+  `REFLECTIVE_MEMORY_ENABLED=true`）：同步执行一次带会话的对话后，`lumina_agent_trace` 出现 `agent_type=INTERNAL_LLM` 的
+  `internal_llm:complexity-router`（145/24/169 tokens）与 `internal_llm:reflective-memory`（406/162/568 tokens）两行，
+  `agent_id=1`、`conversation_uuid` 为本次会话、`create_by=1`（此前异步落库恒为 null）、状态 SUCCESS；反思记忆产出 4 条
+  `memory_type=fact` 记录（`user_id=1 / agent_id=1 / tenant_id=0`）；主执行 Trace 的 `create_by` 也由 null 变为 1。
+  结束时清理本次产生的 Trace / 记忆 / 会话 / 消息 / 审计 / 任务行与 Redis 键，库恢复到验证前
 - 无前端改动（本次不涉及界面）
 
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
