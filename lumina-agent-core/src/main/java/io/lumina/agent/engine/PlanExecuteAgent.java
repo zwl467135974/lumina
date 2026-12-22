@@ -4,8 +4,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.lumina.agent.util.JsonUtils;
 import io.agentscope.core.ReActAgent;
-import io.agentscope.core.agent.Event;
-import io.agentscope.core.agent.StreamOptions;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
 import io.agentscope.core.model.ChatUsage;
@@ -141,18 +139,12 @@ public class PlanExecuteAgent {
      * @since 3.3.1
      */
     public Flux<StreamChunk> executeStream() {
-        StreamOptions options = StreamOptions.builder()
-                .incremental(true)
-                .includeReasoningChunk(true)
-                .includeActingChunk(true)
-                .build();
-
         return Mono.fromCallable(this::plan)
                 .flatMapMany(subTasks -> {
                     if (subTasks.isEmpty()) {
                         // 规划失败，降级为直接流式执行
                         log.warn("Plan-Execute 流式: 规划失败，降级为直接执行");
-                        return executeDirectStream(options);
+                        return executeDirectStream();
                     }
 
                     log.info("Plan-Execute 流式: 分解出 {} 个子任务", subTasks.size());
@@ -169,7 +161,7 @@ public class PlanExecuteAgent {
                                 int idx = tuple.getT1().intValue();
                                 String task = tuple.getT2();
                                 List<String> prev = new ArrayList<>(streamResults);
-                                return executeSubTaskStream(task, idx, subTasks.size(), prev, options)
+                                return executeSubTaskStream(task, idx, subTasks.size(), prev)
                                         .doOnNext(chunk -> {
                                             if (StreamEventType.AGENT_RESULT.equals(chunk.type())
                                                     || StreamEventType.FINAL.equals(chunk.type())) {
@@ -183,7 +175,7 @@ public class PlanExecuteAgent {
                     // 3. 汇总阶段
                     Flux<StreamChunk> summaryFlux = Flux.defer(() -> {
                         List<String> results = new ArrayList<>(streamResults);
-                        return summarizeStream(subTasks, results, options);
+                        return summarizeStream(subTasks, results);
                     });
 
                     return Flux.concat(planFlux, execFlux, summaryFlux);
@@ -199,7 +191,7 @@ public class PlanExecuteAgent {
      * 流式执行单个子任务（emit 进度标题 + Agent 流式结果）
      */
     private Flux<StreamChunk> executeSubTaskStream(String task, int index, int total,
-                                                    List<String> prevResults, StreamOptions options) {
+                                                    List<String> prevResults) {
         ReActAgent executor = ReActAgent.builder()
                 .name("Executor-" + (index + 1))
                 .sysPrompt(EXECUTOR_PROMPT)
@@ -225,7 +217,7 @@ public class PlanExecuteAgent {
 
         return Flux.concat(
                 Flux.just(progress),
-                projectEvents(executor.stream(List.of(userMsg), options))
+                projectEvents(executor.streamEvents(List.of(userMsg)))
                         .doOnNext(c -> {
                             if (c.content() != null && !c.content().isBlank()) {
                                 log.debug("Plan-Execute 流式: 子任务 {}/{} chunk type={}",
@@ -239,8 +231,7 @@ public class PlanExecuteAgent {
     /**
      * 流式汇总
      */
-    private Flux<StreamChunk> summarizeStream(List<String> subTasks, List<String> results,
-                                               StreamOptions options) {
+    private Flux<StreamChunk> summarizeStream(List<String> subTasks, List<String> results) {
         ReActAgent summarizer = ReActAgent.builder()
                 .name("Summarizer")
                 .sysPrompt(SUMMARIZER_PROMPT + "\n\nOriginal context: " + systemPrompt)
@@ -261,7 +252,7 @@ public class PlanExecuteAgent {
         Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(prompt.toString()).build();
         log.info("Plan-Execute 流式: Summarize 阶段开始");
 
-        return projectEvents(summarizer.stream(List.of(userMsg), options))
+        return projectEvents(summarizer.streamEvents(List.of(userMsg)))
                 .map(c -> {
                     // Summarizer 的最后一个 chunk 标记为 FINAL + last
                     if (StreamEventType.FINAL.equals(c.type()) && !c.last()) {
@@ -274,7 +265,7 @@ public class PlanExecuteAgent {
     /**
      * 规划失败降级：流式直接执行
      */
-    private Flux<StreamChunk> executeDirectStream(StreamOptions options) {
+    private Flux<StreamChunk> executeDirectStream() {
         ReActAgent agent = ReActAgent.builder()
                 .name("FallbackAgent")
                 .sysPrompt(systemPrompt)
@@ -283,7 +274,7 @@ public class PlanExecuteAgent {
                 .build();
 
         Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(userPrompt).build();
-        return projectEvents(agent.stream(List.of(userMsg), options))
+        return projectEvents(agent.streamEvents(List.of(userMsg)))
                 .map(c -> {
                     if (StreamEventType.FINAL.equals(c.type()) && !c.last()) {
                         return new StreamChunk(StreamEventType.FINAL, c.content(), true);
@@ -293,12 +284,15 @@ public class PlanExecuteAgent {
     }
 
     /**
-     * AgentScope Event → AgentEvent → 旧协议 StreamChunk（与 engine 共享同一翻译）
+     * AgentScope 细粒度事件 → AgentEvent → 旧协议 StreamChunk（与 engine 共享同一翻译）
+     *
+     * <p>翻译器有状态（累积工具结果、生成消息 ID），每次订阅各用一个实例。
      */
-    private Flux<StreamChunk> projectEvents(Flux<Event> events) {
-        return events
-                .concatMapIterable(AgentEventTranslator::translate)
-                .mapNotNull(StreamChunkProjector::project);
+    private Flux<StreamChunk> projectEvents(Flux<io.agentscope.core.event.AgentEvent> events) {
+        return Flux.defer(() -> {
+            AgentEventTranslator translator = new AgentEventTranslator();
+            return events.concatMapIterable(translator::translate).mapNotNull(StreamChunkProjector::project);
+        });
     }
 
     /**

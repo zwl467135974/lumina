@@ -30,6 +30,29 @@
 - 测试：agent-core +19（翻译器 10、编码器 9），business-agent +8（AG-UI 服务 6、OpenAI 流映射 2；`ControllerPermissionTest`
   将 `AgUiController` 纳入开放协议端点校验）；docs/zh/design/A1-事件信封与AG-UI适配设计方案.md
 
+#### A1 加固：事件源切换到 AgentScope 细粒度事件（真实模型验收发现）
+
+- **问题**（真实模型验收暴露，合成事件单测看不出）：引擎与 `PlanExecuteAgent` 订阅的 `agent.stream(...)` 是 AgentScope 2.0.0
+  已整体 `@Deprecated(forRemoval = true)` 的粗粒度流，其 `StreamingHook` 在每段推理结束时用完整消息重发一遍，且思考与正文
+  混在同一种 `REASONING` 事件里——最终答案在推理区出现两遍，AG-UI 把回答标成推理、工具调用只有结果没有
+  `TOOL_CALL_START/ARGS/END`，OpenAI 兼容的 `reasoning_content` 同样重复
+- **事件源切换**：`DefaultAgentExecutionEngine` 与 `PlanExecuteAgent` 改订阅 `ReActAgent#streamEvents()`（文本块 / 思考块 /
+  工具调用 / 工具结果各自独立的 START/DELTA/END），主代码不再引用已废弃的 `Event` / `StreamOptions`；`AgentEventTranslator`
+  改为有状态实例（一次流式执行一个），翻译仍是唯一入口
+- **旧协议分片**：新增 `TEXT_CHUNK`（正文增量）、`TOOL_CALL_START/ARGS/END`、`TOOL_RESULT_CHUNK`；`TOOL_RESULT` 改为 JSON 载荷
+  （`toolCallId` / `content`，与 `TOOL_APPROVAL_*` 同一做法）；`REASONING_CHUNK` 只承载思考增量；`FINAL` 仍是该段完整终态
+  （落库 / 记忆 / 成本 / 公开分享过滤等读 `FINAL` 的逻辑不变）；AgentScope 块 ID 是常量（`"text"` / `"thinking"`），
+  翻译器为每个块实例生成唯一 messageId；子 Agent 事件（带 `source`）归入过程，结果不会被当作最终回答
+- **AG-UI**：`StreamChunkEventMapper` 还原类型化工具生命周期（`TOOL_CALL_START/ARGS/END/RESULT`）；`AgUiEventEncoder`
+  工具调用出现即闭合当前消息（叙述与回答是两条消息）、终态不重复输出
+- **OpenAI 兼容**：`TEXT_CHUNK` 与工具生命周期不下发，正文只随终态 `FINAL` 输出（流式与非流式 `content` 一致）；
+  `reasoning_content` 只含思考增量
+- **前端 `AgentChat`**：正文增量实时进入答案区（真正的打字机效果），`TOOL_CALL_START` 到达时把此前的叙述移入思考区、
+  工具名进入工具调用区，`FINAL` 对已显示的增量不重复追加，多段终态逐段保留，流中断时保留已输出正文；
+  `stream-events.ts` 新增类型常量、`parseToolEventPayload` 与 `isStreamedTerminal`（与后端编码器同一去重规则）
+- 测试：agent-core 翻译器 10 → 18、编码器 9 → 17，引擎单测 +3；business-agent AG-UI 服务 6 → 7、OpenAI 流映射 2 → 3；
+  前端新增 `AgentChat.stream.test.ts`（7）与 `stream-events` 用例（257 → 272 项）
+
 #### B1 残余：审批等待与工具执行移出 boundedElastic
 
 - `ToolDefinitionToAgentToolAdapter` 的审批等待与工具执行改到专用虚拟线程调度器（`Thread.ofVirtual()` 每任务一虚拟线程，
@@ -116,9 +139,27 @@
 - WEBHOOK：EMAIL 渠道创建成功（url=邮箱），非法邮箱被参数校验拒绝并提示
 - 数据清理：smoke Agent/凭据/分享/会话/审计/Webhook 与 Redis 限频键全部清除，验证无残留
 
+#### Q1 真实模型验收记录（单体模式真实进程，2026-12-22 10:10–10:20）
+
+模型 `deepseek-v4.1-flash-1214`（OpenAI 兼容，取最便宜的 flash 档），模型 Key 仅经环境变量传入、不落仓库/库/日志：
+
+- 主聊天流（`/execute/stream`，PLAN，带只读工具）：`REASONING_CHUNK`（思考增量）→ `TOOL_CALL_START` → `TOOL_CALL_ARGS` →
+  `TOOL_CALL_END` → `TOOL_RESULT_CHUNK` → `TOOL_RESULT` → `TEXT_CHUNK`（回答增量）→ `FINAL`（`last=true`，tokenUsage 1123）；
+  思考、工具调用、正文、终态各出现一次，无重复
+- Plan-Execute 流（5 个子任务）：计划列表 → 每个子任务 `ACTING_CHUNK` 进度 + 思考 + 叙述 + 33 组工具调用生命周期
+  （START/ARGS/END/RESULT 计数一致）+ `FINAL`（last=true），汇总 `FINAL`；每段终态与其增量一致
+- AG-UI（`/agui/run`）：`RUN_STARTED → TOOL_CALL_START → TOOL_CALL_ARGS → TOOL_CALL_END → TOOL_CALL_RESULT →
+  TEXT_MESSAGE_START → TEXT_MESSAGE_CONTENT → TEXT_MESSAGE_END → RUN_FINISHED`，最终回答只出现一次、类型正确
+- OpenAI 兼容（`sk-agent-` 凭据调用自身 Agent，`stream=true`）：`content` 一个终态增量 + `finish_reason=stop` + `[DONE]`，
+  无重复的 `reasoning_content`；凭据随后撤销（200）
+- 公开分享（匿名，两轮）：首轮仅 `FINAL` 分片 + `X-Conversation-Id`，带 `conversationId` 续聊上下文生效（540 → 691 tokens）；
+  会话 `user_id=NULL`，消息落库带 token 用量
+- 审计：AG-UI 执行与 Agent 凭据执行、公开分享执行均带 `agent_id` 归因（凭据主体 `user_id=NULL`、用户名为 Agent 名称）
+- 数据清理：smoke Agent ×2、凭据、分享、会话与消息、工具用量、Trace、审计记录全部清除，Redis 无残留，临时文件（含 Key）已删除
+
 #### 汇总
 
-- 后端全量回归：1589 项通过（11 + 3 跳过，0 失败），前端 257 项通过（28 文件），`vue-tsc --noEmit` 与 `pnpm build` 通过
+- 后端全量回归：1609 项通过（14 跳过，0 失败；Q1 初版 1589 + A1 加固 20），前端 272 项通过（29 文件），`vue-tsc --noEmit` 与 `pnpm build` 通过
 
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 

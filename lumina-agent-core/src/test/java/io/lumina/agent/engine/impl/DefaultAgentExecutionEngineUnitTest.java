@@ -1,11 +1,18 @@
 package io.lumina.agent.engine.impl;
 
-import io.agentscope.core.agent.Event;
-import io.agentscope.core.agent.EventType;
+import io.agentscope.core.event.AgentResultEvent;
+import io.agentscope.core.event.AgentStartEvent;
+import io.agentscope.core.event.TextBlockDeltaEvent;
+import io.agentscope.core.event.TextBlockEndEvent;
+import io.agentscope.core.event.TextBlockStartEvent;
+import io.agentscope.core.event.ThinkingBlockDeltaEvent;
+import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.model.ChatUsage;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.config.RagProperties;
+import io.lumina.agent.event.AgentEvent;
+import io.lumina.agent.event.AgentEventTranslator;
 import io.lumina.agent.loader.ConfigLoader;
 import io.lumina.agent.loader.PromptLoader;
 import io.lumina.agent.manager.EnhancedToolManager;
@@ -73,9 +80,8 @@ class DefaultAgentExecutionEngineUnitTest {
     void agentResultEventProjectsToFinalChunk() {
         Msg msg = Mockito.mock(Msg.class);
         Mockito.when(msg.getTextContent()).thenReturn("最终回复");
-        Event event = new Event(EventType.AGENT_RESULT, msg, true);
 
-        StreamChunk chunk = project(event);
+        StreamChunk chunk = project(new AgentResultEvent(msg));
 
         assertThat(chunk.type()).isEqualTo("FINAL");
         assertThat(chunk.content()).isEqualTo("最终回复");
@@ -83,12 +89,18 @@ class DefaultAgentExecutionEngineUnitTest {
     }
 
     @Test
-    void reasoningEventProjectsToReasoningChunk() {
-        Msg msg = Mockito.mock(Msg.class);
-        Mockito.when(msg.getTextContent()).thenReturn("思考中...");
-        Event event = new Event(EventType.REASONING, msg, false);
+    void textDeltaEventProjectsToTextChunkNotFinal() {
+        StreamChunk chunk = project(new TextBlockDeltaEvent("reply-1", "text", "正文增量"));
 
-        StreamChunk chunk = project(event);
+        // 正文增量先于终态下发，类型为 TEXT_CHUNK：读 FINAL 的落库/记忆/成本逻辑不会把它当最终回答
+        assertThat(chunk.type()).isEqualTo("TEXT_CHUNK");
+        assertThat(chunk.content()).isEqualTo("正文增量");
+        assertThat(chunk.last()).isFalse();
+    }
+
+    @Test
+    void thinkingDeltaEventProjectsToReasoningChunk() {
+        StreamChunk chunk = project(new ThinkingBlockDeltaEvent("reply-1", "thinking", "思考中..."));
 
         assertThat(chunk.type()).isEqualTo("REASONING_CHUNK");
         assertThat(chunk.content()).isEqualTo("思考中...");
@@ -96,26 +108,34 @@ class DefaultAgentExecutionEngineUnitTest {
     }
 
     @Test
-    void nullMessageReasoningEventProjectsToEmptyChunk() {
-        Event event = new Event(EventType.REASONING, null, false);
+    void toolCallStartEventProjectsToJsonPayloadChunk() {
+        StreamChunk chunk = project(new ToolCallStartEvent("reply-1", "call-1", "getCurrentTime"));
 
-        StreamChunk chunk = project(event);
-
-        assertThat(chunk.type()).isEqualTo("REASONING_CHUNK");
-        assertThat(chunk.content()).isEmpty();
+        assertThat(chunk.type()).isEqualTo("TOOL_CALL_START");
+        assertThat(chunk.content()).contains("\"toolCallId\":\"call-1\"").contains("\"toolCallName\":\"getCurrentTime\"");
     }
 
     @Test
-    void nullTypeEventProjectsToCustomChunk() {
-        Msg msg = Mockito.mock(Msg.class);
-        Mockito.when(msg.getTextContent()).thenReturn("内容");
-        Event event = new Event(null, msg, false);
+    void lifecycleEventProjectsToNothing() {
+        assertThat(project(new AgentStartEvent(null, "reply-1", "assistant"))).isNull();
+    }
 
-        StreamChunk chunk = project(event);
+    @Test
+    void streamedResultIsNotRepeatedAsSeparateFinal() {
+        // 同一次流：正文增量 → 终态。终态与已流式正文一致时复用同一 messageId（下游据此去重）
+        AgentEventTranslator translator = new AgentEventTranslator();
+        List<AgentEvent> events = new java.util.ArrayList<>();
+        events.addAll(translator.translate(new TextBlockStartEvent("reply-1", "text")));
+        events.addAll(translator.translate(new TextBlockDeltaEvent("reply-1", "text", "最终回复")));
+        events.addAll(translator.translate(new TextBlockEndEvent("reply-1", "text")));
+        events.addAll(translator.translate(new AgentResultEvent(
+                io.agentscope.core.message.Msg.builder().textContent("最终回复").build())));
 
-        // type 为 null 时归入 CUSTOM("CHUNK")，投影后类型为 CHUNK
-        assertThat(chunk.type()).isEqualTo("CHUNK");
-        assertThat(chunk.content()).isEqualTo("内容");
+        assertThat(events).extracting(AgentEvent::type).containsExactly(
+                "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "TEXT_MESSAGE_CONTENT");
+        assertThat(((AgentEvent.TextMessageContent) events.get(3)).messageId())
+                .isEqualTo(((AgentEvent.TextMessageStart) events.get(0)).messageId());
+        assertThat(((AgentEvent.TextMessageContent) events.get(3)).last()).isTrue();
     }
 
     // ==================== extractTokenUsage ====================
@@ -362,8 +382,8 @@ class DefaultAgentExecutionEngineUnitTest {
 
     // ==================== 反射辅助方法 ====================
 
-    private StreamChunk project(Event event) {
-        return io.lumina.agent.event.AgentEventTranslator.translate(event).stream()
+    private StreamChunk project(io.agentscope.core.event.AgentEvent event) {
+        return new io.lumina.agent.event.AgentEventTranslator().translate(event).stream()
                 .map(io.lumina.agent.event.StreamChunkProjector::project)
                 .filter(java.util.Objects::nonNull)
                 .findFirst()

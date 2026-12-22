@@ -6,7 +6,9 @@ import {
   RAG_SOURCES, TOOL_APPROVAL_REQUIRED, TOOL_APPROVAL_RESULT,
   isReasoningType, isActingType, isFinalResultType, isToolApprovalType,
   parseToolApprovalEvent,
-  createRequestId
+  createRequestId,
+  TEXT_CHUNK, TOOL_CALL_START, TOOL_CALL_ARGS, TOOL_CALL_END, TOOL_RESULT, TOOL_RESULT_CHUNK,
+  isTextDeltaType, isToolCallType, parseToolEventPayload, isStreamedTerminal
 } from '../stream-events'
 
 describe('stream-events constants', () => {
@@ -23,6 +25,12 @@ describe('stream-events constants', () => {
     expect(TOOL_APPROVAL_REQUIRED).toBe('TOOL_APPROVAL_REQUIRED')
     expect(TOOL_APPROVAL_RESULT).toBe('TOOL_APPROVAL_RESULT')
     expect(ERROR).toBe('ERROR')
+    expect(TEXT_CHUNK).toBe('TEXT_CHUNK')
+    expect(TOOL_CALL_START).toBe('TOOL_CALL_START')
+    expect(TOOL_CALL_ARGS).toBe('TOOL_CALL_ARGS')
+    expect(TOOL_CALL_END).toBe('TOOL_CALL_END')
+    expect(TOOL_RESULT).toBe('TOOL_RESULT')
+    expect(TOOL_RESULT_CHUNK).toBe('TOOL_RESULT_CHUNK')
   })
 })
 
@@ -142,5 +150,56 @@ describe('createRequestId', () => {
       expect(id.length).toBeLessThanOrEqual(128)
       expect(id).toMatch(/^[A-Za-z0-9_-]+$/)
     }
+  })
+})
+
+describe('text delta / tool call type guards', () => {
+  it('isTextDeltaType only matches TEXT_CHUNK', () => {
+    expect(isTextDeltaType(TEXT_CHUNK)).toBe(true)
+    expect(isTextDeltaType(FINAL)).toBe(false)
+    expect(isTextDeltaType(REASONING_CHUNK)).toBe(false)
+  })
+
+  it('isToolCallType matches the tool call lifecycle', () => {
+    for (const type of [TOOL_CALL_START, TOOL_CALL_ARGS, TOOL_CALL_END, TOOL_RESULT]) {
+      expect(isToolCallType(type)).toBe(true)
+    }
+    expect(isToolCallType(TOOL_RESULT_CHUNK)).toBe(false)
+    expect(isToolCallType(FINAL)).toBe(false)
+  })
+})
+
+describe('parseToolEventPayload', () => {
+  it('parses the JSON payload carried by tool events', () => {
+    expect(parseToolEventPayload({ content: '{"toolCallId":"call-1","toolCallName":"getCurrentTime"}' }))
+      .toEqual({ toolCallId: 'call-1', toolCallName: 'getCurrentTime' })
+  })
+
+  it('returns null for plain text or broken JSON', () => {
+    expect(parseToolEventPayload({ content: 'getCurrentTime' })).toBeNull()
+    expect(parseToolEventPayload({ content: '{not json' })).toBeNull()
+    expect(parseToolEventPayload({ content: null })).toBeNull()
+    expect(parseToolEventPayload({ content: '[]' })).toBeNull()
+  })
+})
+
+describe('isStreamedTerminal', () => {
+  it('detects a terminal that replays the streamed text', () => {
+    expect(isStreamedTerminal('现在 09:38。', '现在 09:38。')).toBe(true)
+    // 终态只对应最后一段正文；此前的过程叙述不算重复
+    expect(isStreamedTerminal('让我查一下。现在 09:38。', '现在 09:38。')).toBe(true)
+  })
+
+  it('ignores line breaks used by the backend to join text blocks', () => {
+    expect(isStreamedTerminal('甲乙', '甲\n乙')).toBe(true)
+  })
+
+  it('returns false when nothing was streamed or the terminal differs', () => {
+    expect(isStreamedTerminal('', '回答')).toBe(false)
+    expect(isStreamedTerminal('流式内容', '后处理内容')).toBe(false)
+  })
+
+  it('treats an empty terminal as already covered', () => {
+    expect(isStreamedTerminal('已输出', '')).toBe(true)
   })
 })

@@ -207,12 +207,20 @@ public class OpenAiCompatServiceImpl implements OpenAiCompatService {
      *
      * <p>FINAL/AGENT_RESULT → {@code delta.content}；REASONING 系列与行动过程（ACTING/POST_ACTING）→
      * {@code delta.reasoning_content}（DeepSeek R1 扩展，过程信息不污染正文）；ERROR → 错误文本放入 content。
-     * 其余过程事件（TOOL_RESULT / RAG_SOURCES / 审批卡片等 OpenAI 线格式无法表达）显式记 debug 日志后跳过，
+     *
+     * <p>正文增量（TEXT_CHUNK）与工具调用生命周期（TOOL_CALL_START/ARGS/END、TOOL_RESULT_CHUNK）不下发：
+     * 正文只随终态 FINAL 输出，保证流式与非流式的 {@code content} 一致（工具调用之前的过程叙述不算回答）；
+     * OpenAI 线格式没有工具生命周期的表达位置。
+     *
+     * <p>其余过程事件（TOOL_RESULT / RAG_SOURCES / 审批卡片等 OpenAI 线格式无法表达）显式记 debug 日志后跳过，
      * 不再静默丢弃。
      */
     private ChatCompletionChunk toDeltaChunk(StreamChunk chunk, String completionId, long created,
                                              String model, AtomicBoolean firstChunk) {
         String type = chunk.type();
+        if (isNotProjectedToOpenAi(type)) {
+            return null;
+        }
         ChatCompletionChunk.Delta delta = new ChatCompletionChunk.Delta();
 
         if (StreamEventType.FINAL.equals(type) || StreamEventType.AGENT_RESULT.equals(type)) {
@@ -238,6 +246,17 @@ public class OpenAiCompatServiceImpl implements OpenAiCompatService {
         choice.setIndex(0);
         choice.setDelta(delta);
         return buildChunk(completionId, created, model, choice);
+    }
+
+    /**
+     * 已知但不下发到 OpenAI 线格式的事件类型（见 {@link #toDeltaChunk} 说明）
+     */
+    private static boolean isNotProjectedToOpenAi(String type) {
+        return StreamEventType.TEXT_CHUNK.equals(type)
+                || StreamEventType.TOOL_CALL_START.equals(type)
+                || StreamEventType.TOOL_CALL_ARGS.equals(type)
+                || StreamEventType.TOOL_CALL_END.equals(type)
+                || StreamEventType.TOOL_RESULT_CHUNK.equals(type);
     }
 
     /**

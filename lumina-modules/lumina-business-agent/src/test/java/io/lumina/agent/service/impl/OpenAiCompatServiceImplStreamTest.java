@@ -89,6 +89,40 @@ class OpenAiCompatServiceImplStreamTest {
     }
 
     @Test
+    void streamDropsTextDeltasAndToolLifecycleSoContentStaysTheFinalAnswer() {
+        when(agentService.executeAgentStream(eq(1L), eq("hi"), isNull()))
+                .thenReturn(Flux.just(
+                        new StreamChunk(StreamEventType.REASONING_CHUNK, "先想想", false),
+                        new StreamChunk(StreamEventType.TEXT_CHUNK, "让我", false),
+                        new StreamChunk(StreamEventType.TEXT_CHUNK, "查一下。", false),
+                        new StreamChunk(StreamEventType.TOOL_CALL_START,
+                                "{\"toolCallId\":\"call-1\",\"toolCallName\":\"getCurrentTime\"}", false),
+                        new StreamChunk(StreamEventType.TOOL_CALL_ARGS, "{\"toolCallId\":\"call-1\",\"delta\":\"{}\"}", false),
+                        new StreamChunk(StreamEventType.TOOL_CALL_END, "{\"toolCallId\":\"call-1\"}", false),
+                        new StreamChunk(StreamEventType.TOOL_RESULT_CHUNK, "{\"toolCallId\":\"call-1\",\"delta\":\"09\"}", false),
+                        new StreamChunk(StreamEventType.TOOL_RESULT,
+                                "{\"toolCallId\":\"call-1\",\"content\":\"09:38\"}", false),
+                        new StreamChunk(StreamEventType.TEXT_CHUNK, "现在", false),
+                        new StreamChunk(StreamEventType.TEXT_CHUNK, " 09:38。", false),
+                        new StreamChunk(StreamEventType.FINAL, "现在 09:38。", true)));
+
+        List<ChatCompletionChunk> chunks = service.executeStream(request("hi")).collectList().block();
+
+        assertThat(chunks).isNotNull();
+        // 正文增量与工具生命周期不下发：只有思考 → 终态正文 → 终止，content 与非流式响应一致
+        assertThat(chunks).hasSize(3);
+        assertThat(chunks.get(0).getChoices().get(0).getDelta().getReasoningContent()).isEqualTo("先想想");
+        assertThat(chunks.get(1).getChoices().get(0).getDelta().getContent()).isEqualTo("现在 09:38。");
+        assertThat(chunks.get(2).getChoices().get(0).getFinishReason()).isEqualTo("stop");
+        assertThat(chunks).allSatisfy(c -> {
+            String content = c.getChoices().get(0).getDelta().getContent();
+            String reasoning = c.getChoices().get(0).getDelta().getReasoningContent();
+            assertThat(content == null || content.equals("现在 09:38。")).isTrue();
+            assertThat(reasoning == null || reasoning.equals("先想想")).isTrue();
+        });
+    }
+
+    @Test
     void streamMapsErrorChunkIntoPrefixedContent() {
         when(agentService.executeAgentStream(eq(1L), eq("hi"), isNull()))
                 .thenReturn(Flux.just(

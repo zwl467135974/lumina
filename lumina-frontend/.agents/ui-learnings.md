@@ -103,3 +103,8 @@
 - Observation: 公开页没有登录态，复用 `request.ts` 的 axios 实例会在 401 时清本地 Token 并跳 `/login`（分享 token 失效也会被误当登录失效）；`fetchEventSource` 的 `onopen` 能拿到 `X-Conversation-Id` 响应头（需后端 CORS `exposedHeaders` 才跨域可读）。iframe 嵌入被 `nginx.conf` 的 `X-Frame-Options: SAMEORIGIN` 拒绝——`/embed/` 必须单独 location 改 CSP `frame-ancestors *`（location 一旦写 add_header 就不再继承 server 级头）。Element Plus `el-input` 测试替身渲染 `<input>` 会把 textarea 也变成 input，多输入表单按 `findAll('input')` 下标取值要按实际渲染顺序；同文案按钮（"签发凭据"在页头与弹窗 footer 各一个）用 `findAll('button').find(text)` 会点到第一个。`defineExpose` 的 `computed` 在 VTU `wrapper.vm` 上自动解包，断言直接读值不再 `.value`
 - Action: 匿名 API 新建无拦截器的 `public-share.ts`（`fetch` + `fetchEventSource`，不自动重试，错误以 `PublicShareHttpError(status,message)` 抛出，视图同时处理非 2xx 与 body.code）；嵌入页单独 nginx location；管理面板/身份面板用 `usePermissionStore().hasPermission('agent:update')` 控制可编辑区，测试通过 `defineExpose` 暴露命令方法验证启停/重置/撤销/签发等交互，弹窗内按钮在 `.stub-dialog` 范围内查找
 - Confidence: high
+
+## 2026-12-22 — 聊天页正文流式与过程归属（Q1 A1 加固）
+- Observation: 旧协议把模型正文与思考都塞在 `REASONING_CHUNK` 里，`finalText` 只在 `FINAL` 到达时一次性出现——"打字机效果"其实发生在折叠的推理区，且服务端每段结束会把全文重发一遍，推理区文本重复。正文增量（`TEXT_CHUNK`）不能直接 `+=` 到 `finalText`：`FINAL` 会再下发一遍全文，且工具调用之前的正文是过程叙述、不属于最终回答（落库只有 `FINAL`）
+- Action: 增量先进"未定稿正文"（`liveText`）并与 `finalText` 并排渲染；`TOOL_CALL_START` 到达时把 `liveText` 移入思考区、工具名进"工具调用"区；`FINAL` 用 `isStreamedTerminal`（忽略换行的后缀比较，与后端 AG-UI 编码器同一规则）识别已显示过的部分不重复追加，多段 `FINAL` 逐段保留；气泡的 `v-if` 必须包含 `liveText`，否则流中断时已输出正文随气泡消失。VTU 在 `onChunk` 之后断言 DOM 前要 `await flushPromises()`
+- Confidence: high

@@ -23,6 +23,12 @@ import java.util.Map;
  * <p>同一条流里重复出现的源消息 ID（如续跑段的最终结果）会映射为新的唯一 messageId，
  * 保证 AG-UI 客户端按 messageId 聚合消息时不串消息。
  *
+ * <p>消息边界：工具调用开始（TOOL_CALL_START）即结束当前打开的推理/文本消息——AG-UI 的消息按顺序不交错，
+ * 工具调用之前的正文（过程叙述）与之后的正文（最终回答）是两条消息。
+ *
+ * <p>终态去重：旧协议的终态文本（{@code last=true}）是对已流式输出正文的重放；同一源消息已输出的内容
+ * 与终态一致时不再重复输出。
+ *
  * @author Lumina Team
  * @since 3.15.0
  */
@@ -32,6 +38,9 @@ public final class AgUiEventEncoder {
 
     /** 当前打开的文本消息：源 messageId → 输出的唯一 messageId */
     private final Map<String, String> openTextMessages = new LinkedHashMap<>();
+
+    /** 当前打开的文本消息已输出内容：源 messageId → 累积文本 */
+    private final Map<String, StringBuilder> textAccumulators = new LinkedHashMap<>();
 
     /** 当前打开的推理消息：源 messageId → 输出的唯一 messageId */
     private final Map<String, String> openReasoningMessages = new LinkedHashMap<>();
@@ -83,10 +92,21 @@ public final class AgUiEventEncoder {
             return openTextMessage(start.messageId(), start.role());
         }
         if (event instanceof AgentEvent.TextMessageContent content) {
-            return textContent(content.messageId(), content.delta());
+            return textContent(content.messageId(), content.delta(), content.last());
         }
         if (event instanceof AgentEvent.TextMessageEnd end) {
             return endTextMessage(end.messageId());
+        }
+        if (event instanceof AgentEvent.ToolCallStart
+                || event instanceof AgentEvent.ToolCallArgs
+                || event instanceof AgentEvent.ToolCallEnd
+                || event instanceof AgentEvent.ToolCallResult) {
+            // 消息按顺序不交错：工具调用相关事件出现即闭合当前文本/推理消息
+            List<String> out = new ArrayList<>(3);
+            closeAllReasoning(out);
+            closeAllTextMessages(out);
+            out.add(encode(event));
+            return out;
         }
         if (event instanceof AgentEvent.ReasoningStart start) {
             return openReasoningMessage(start.messageId());
@@ -106,9 +126,18 @@ public final class AgUiEventEncoder {
         return List.of(encode(event));
     }
 
-    private List<String> textContent(String sourceId, String delta) {
+    private List<String> textContent(String sourceId, String delta, boolean terminal) {
         if (delta == null || delta.isEmpty()) {
             return List.of();
+        }
+        if (terminal && openTextMessages.containsKey(sourceId)) {
+            StringBuilder accumulated = textAccumulators.get(sourceId);
+            if (accumulated != null && accumulated.length() > 0
+                    && AgentEventTranslator.normalize(accumulated.toString())
+                    .equals(AgentEventTranslator.normalize(delta))) {
+                // 终态是对已流式输出正文的重放，不重复输出
+                return List.of();
+            }
         }
         List<String> out = new ArrayList<>(2);
         String emittedId = openTextMessages.get(sourceId);
@@ -118,8 +147,10 @@ public final class AgUiEventEncoder {
             closeOtherTextMessages(out, sourceId);
             emittedId = nextMessageId("msg");
             openTextMessages.put(sourceId, emittedId);
+            textAccumulators.put(sourceId, new StringBuilder());
             out.add(encode(new AgentEvent.TextMessageStart(emittedId, "assistant")));
         }
+        textAccumulators.get(sourceId).append(delta);
         out.add(encode(new AgentEvent.TextMessageContent(emittedId, delta)));
         return out;
     }
@@ -131,6 +162,7 @@ public final class AgUiEventEncoder {
             closeOtherTextMessages(out, sourceId);
             String emittedId = nextMessageId("msg");
             openTextMessages.put(sourceId, emittedId);
+            textAccumulators.put(sourceId, new StringBuilder());
             out.add(encode(new AgentEvent.TextMessageStart(emittedId, role != null ? role : "assistant")));
         }
         return out;
@@ -138,6 +170,7 @@ public final class AgUiEventEncoder {
 
     private List<String> endTextMessage(String sourceId) {
         String emittedId = openTextMessages.remove(sourceId);
+        textAccumulators.remove(sourceId);
         if (emittedId == null) {
             return List.of();
         }
@@ -194,6 +227,7 @@ public final class AgUiEventEncoder {
         }
         for (String sourceId : others) {
             String emittedId = openTextMessages.remove(sourceId);
+            textAccumulators.remove(sourceId);
             if (emittedId != null) {
                 out.add(encode(new AgentEvent.TextMessageEnd(emittedId)));
             }
@@ -221,6 +255,7 @@ public final class AgUiEventEncoder {
             out.add(encode(new AgentEvent.TextMessageEnd(emittedId)));
         }
         openTextMessages.clear();
+        textAccumulators.clear();
     }
 
     private void closeAllReasoning(List<String> out) {

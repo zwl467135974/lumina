@@ -1,10 +1,6 @@
 package io.lumina.agent.engine.impl;
 
 import io.agentscope.core.ReActAgent;
-import io.agentscope.core.agent.Event;
-import io.lumina.agent.event.AgentEventTranslator;
-import io.lumina.agent.event.StreamChunkProjector;
-import io.agentscope.core.agent.StreamOptions;
 import io.agentscope.core.message.Base64Source;
 import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.ImageBlock;
@@ -23,7 +19,9 @@ import io.lumina.agent.config.RagProperties;
 import io.lumina.agent.engine.AgentExecutionEngine;
 import io.lumina.agent.engine.PlanExecuteAgent;
 import io.lumina.agent.engine.ProviderFailover;
+import io.lumina.agent.event.AgentEventTranslator;
 import io.lumina.agent.event.AgentTurnEvent;
+import io.lumina.agent.event.StreamChunkProjector;
 import io.lumina.agent.hook.AgentLifecycleHook;
 import io.lumina.agent.hook.HookDecision;
 import io.lumina.common.core.ErrorCode;
@@ -846,12 +844,15 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     }
 
     /**
-     * AgentScope Event → AgentEvent → 旧协议 StreamChunk（单一翻译点，AG-UI 通道共享同一翻译）
+     * AgentScope 细粒度事件 → AgentEvent → 旧协议 StreamChunk（单一翻译点，AG-UI 通道共享同一翻译）
+     *
+     * <p>翻译器有状态（累积工具结果、生成消息 ID），每次订阅各用一个实例。
      */
-    private Flux<StreamChunk> projectChunks(Flux<Event> events) {
-        return events
-                .concatMapIterable(AgentEventTranslator::translate)
-                .mapNotNull(StreamChunkProjector::project);
+    private Flux<StreamChunk> projectChunks(Flux<io.agentscope.core.event.AgentEvent> events) {
+        return Flux.defer(() -> {
+            AgentEventTranslator translator = new AgentEventTranslator();
+            return events.concatMapIterable(translator::translate).mapNotNull(StreamChunkProjector::project);
+        });
     }
 
     /** 上下文溢出的错误签名（跨 provider 的小集合，宁可漏判也不误重试无关错误） */
@@ -1282,18 +1283,14 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             boolean overflowRetryEnabled = agentProperties.getMemory().getCompression()
                     .getMaxOverflowRetries() > 0;
             segmentBuilder = msgs -> {
+                // 订阅 AgentScope 细粒度事件流（streamEvents）：正文/思考/工具调用/工具结果各自独立成事件
                 ReActAgent agent = createReActAgent(agentConfig);
-                StreamOptions options = StreamOptions.builder()
-                        .incremental(true)
-                        .includeReasoningChunk(true)
-                        .includeActingChunk(true)
-                        .build();
-                return projectChunks(agent.stream(msgs, options))
+                return projectChunks(agent.streamEvents(msgs))
                         .onErrorResume(e -> {
                             if (overflowRetryEnabled && isContextOverflow(e) && msgs.size() > 3) {
                                 log.warn("流式上下文溢出（{}），紧急压缩后重试", e.getMessage());
                                 ReActAgent retryAgent = createReActAgent(agentConfig);
-                                return projectChunks(retryAgent.stream(emergencyCompact(msgs), options));
+                                return projectChunks(retryAgent.streamEvents(emergencyCompact(msgs)));
                             }
                             return Flux.error(e);
                         });

@@ -96,11 +96,11 @@
               <div class="acting-text">{{ actingText }}</div>
             </div>
 
-            <div v-if="finalText || streaming" class="msg-item msg-assistant current-response">
+            <div v-if="finalText || liveText || streaming" class="msg-item msg-assistant current-response">
               <div class="msg-avatar">AI</div>
               <div class="msg-body">
                 <div class="msg-role">{{ t('chat.assistant') }}</div>
-                <div class="msg-content">{{ finalText }}<span v-if="streaming" class="cursor">▋</span></div>
+                <div class="msg-content">{{ finalText }}{{ liveText }}<span v-if="streaming" class="cursor">▋</span></div>
               </div>
             </div>
 
@@ -280,7 +280,9 @@ import {
 } from '@/api/modules/agent'
 import {
   createRequestId,
+  isStreamedTerminal,
   parseToolApprovalEvent,
+  parseToolEventPayload,
   type ToolApprovalRequiredEvent,
   type ToolApprovalResultEvent
 } from '@/api/modules/stream-events'
@@ -314,6 +316,13 @@ const streaming = ref(false)
 const reasoningText = ref('')
 const actingText = ref('')
 const finalText = ref('')
+/**
+ * 未定稿正文：自上一个 FINAL / 工具调用以来收到的 TEXT_CHUNK
+ *
+ * 服务端先以 TEXT_CHUNK 逐段下发正文，结束时 FINAL 再下发完整终态（与落库一致）。工具调用之前的正文
+ * 是过程叙述（移入思考区），之后的才是最终回答；所以增量先进这里，FINAL 到达时再决定去留
+ */
+const liveText = ref('')
 const errorMsg = ref('')
 const messagesRef = ref<HTMLElement | null>(null)
 // 失败后保留最近一次发送动作，供用户显式重试（重试带新的幂等键，不会重复插入用户消息）
@@ -382,14 +391,14 @@ const debugStats = computed(() => {
     ? eventLog.value[eventLog.value.length - 1].elapsed
     : 0
   const promptChars = task.value.length
-  const completionChars = finalText.value.length + reasoningText.value.length + actingText.value.length
+  const completionChars = finalText.value.length + liveText.value.length + reasoningText.value.length + actingText.value.length
   const estimatedPromptTokens = Math.ceil(promptChars / 2)
   const estimatedCompletionTokens = Math.ceil(completionChars / 2)
   const estimatedTotalTokens = estimatedPromptTokens + estimatedCompletionTokens
   const estimatedCost = ((estimatedPromptTokens * 0.004 + estimatedCompletionTokens * 0.012) / 1000).toFixed(4)
   return {
     totalMs: total,
-    finalChars: finalText.value.length,
+    finalChars: finalText.value.length + liveText.value.length,
     actingEvents: eventLog.value.filter(e => e.type.includes('ACTING')).length,
     reasoningEvents: eventLog.value.filter(e => e.type.includes('REASONING')).length,
     estimatedPromptTokens,
@@ -642,10 +651,20 @@ const resetStream = () => {
   reasoningText.value = ''
   actingText.value = ''
   finalText.value = ''
+  liveText.value = ''
   errorMsg.value = ''
   failedSend.value = null
   ragSources.value = []
   eventLog.value = []
+}
+
+/**
+ * 工具调用开始：此前的未定稿正文是过程叙述，不是最终回答——移入思考区，答案区只留最终回答
+ */
+const moveLiveTextToProcess = () => {
+  if (!liveText.value) return
+  reasoningText.value += (reasoningText.value ? '\n' : '') + liveText.value
+  liveText.value = ''
 }
 
 // RAG 来源
@@ -665,6 +684,10 @@ const handleChunk = (chunk: StreamChunk) => {
   }
 
   switch (chunk.type) {
+    case 'TEXT_CHUNK':
+      // 正文增量：先进未定稿缓冲（FINAL 到达时按后缀去重，不会重复显示）
+      liveText.value += content
+      break
     case 'REASONING_CHUNK':
     case 'REASONING':
     case 'POST_REASONING':
@@ -675,6 +698,12 @@ const handleChunk = (chunk: StreamChunk) => {
     case 'POST_ACTING':
       actingText.value += content
       break
+    case 'TOOL_CALL_START': {
+      moveLiveTextToProcess()
+      const name = parseToolEventPayload(chunk)?.toolCallName
+      if (name) actingText.value += `🔧 ${name}\n`
+      break
+    }
     case 'ERROR':
       errorMsg.value = content || '执行失败'
       break
@@ -701,7 +730,10 @@ const handleChunk = (chunk: StreamChunk) => {
     }
     case 'FINAL':
     case 'AGENT_RESULT':
-      finalText.value += content
+      // 终态是该段完整回答（与落库一致）。已作为增量显示过的部分直接转正，不再追加一遍；
+      // 没有增量（或终态与增量不一致）时完整显示终态
+      finalText.value += isStreamedTerminal(liveText.value, content) ? liveText.value : content
+      liveText.value = ''
       break
     case 'SUMMARY':
     case 'HINT':
@@ -709,6 +741,9 @@ const handleChunk = (chunk: StreamChunk) => {
       reasoningText.value += content
       break
     case 'TOOL_RESULT':
+    case 'TOOL_RESULT_CHUNK':
+    case 'TOOL_CALL_ARGS':
+    case 'TOOL_CALL_END':
     case 'ALL':
       // 工具结果等过程事件不进正文（调试面板仍可见）
       break

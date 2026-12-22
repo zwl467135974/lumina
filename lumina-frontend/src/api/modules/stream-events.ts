@@ -4,19 +4,38 @@
  * 与后端 StreamEventType 保持一致，避免硬编码字符串。
  */
 
-/** 推理片段（思考过程） */
+/** 思考增量（模型的 thinking/reasoning 内容，不是正文） */
 export const REASONING_CHUNK = 'REASONING_CHUNK'
 export const REASONING = 'REASONING'
 export const POST_REASONING = 'POST_REASONING'
+
+/**
+ * 正文增量（模型输出的可见文本）
+ *
+ * 一段回复的正文先以 TEXT_CHUNK 逐段下发，结束时再由 FINAL 下发完整终态文本（与落库一致）；
+ * 终态与其前的增量重复，展示方用 isStreamedTerminal 去重。工具调用之前的正文是过程叙述，不算最终回答。
+ */
+export const TEXT_CHUNK = 'TEXT_CHUNK'
 
 /** 行动片段（工具调用过程） */
 export const ACTING_CHUNK = 'ACTING_CHUNK'
 export const ACTING = 'ACTING'
 export const POST_ACTING = 'POST_ACTING'
 
-/** 最终结果 */
+/** 最终结果（一段回复的完整终态文本；last=true 表示该段结束） */
 export const FINAL = 'FINAL'
 export const AGENT_RESULT = 'AGENT_RESULT'
+
+/** 工具调用开始（content 为 JSON，见 ToolEventPayload） */
+export const TOOL_CALL_START = 'TOOL_CALL_START'
+/** 工具调用参数增量 */
+export const TOOL_CALL_ARGS = 'TOOL_CALL_ARGS'
+/** 工具调用参数结束 */
+export const TOOL_CALL_END = 'TOOL_CALL_END'
+/** 工具执行结果（过程事件，不进正文） */
+export const TOOL_RESULT = 'TOOL_RESULT'
+/** 工具执行结果增量（流式工具的中间输出） */
+export const TOOL_RESULT_CHUNK = 'TOOL_RESULT_CHUNK'
 
 /** RAG 检索来源 */
 export const RAG_SOURCES = 'RAG_SOURCES'
@@ -48,6 +67,48 @@ export function isFinalResultType(type: string): boolean {
 /** 判断是否为工具审批事件（需要确认 / 审批结果） */
 export function isToolApprovalType(type: string): boolean {
   return type === TOOL_APPROVAL_REQUIRED || type === TOOL_APPROVAL_RESULT
+}
+
+export function isTextDeltaType(type: string): boolean {
+  return type === TEXT_CHUNK
+}
+
+export function isToolCallType(type: string): boolean {
+  return type === TOOL_CALL_START || type === TOOL_CALL_ARGS || type === TOOL_CALL_END || type === TOOL_RESULT
+}
+
+/** 工具调用生命周期事件的 content（TOOL_CALL_START/ARGS/END、TOOL_RESULT、TOOL_RESULT_CHUNK） */
+export interface ToolEventPayload {
+  toolCallId?: string
+  toolCallName?: string
+  /** 参数增量（ARGS）或结果增量（RESULT_CHUNK） */
+  delta?: string
+  /** 结果全文（RESULT） */
+  content?: string
+}
+
+/** 解析工具事件载荷；不是 JSON 对象时返回 null */
+export function parseToolEventPayload(chunk: { content?: string | null }): ToolEventPayload | null {
+  const raw = chunk.content || ''
+  if (!raw.trim().startsWith('{')) return null
+  try {
+    const payload = JSON.parse(raw)
+    return payload && typeof payload === 'object' ? (payload as ToolEventPayload) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 旧协议的终态去重：终态（FINAL 全文）是对已流式增量的重放吗？
+ *
+ * 终态文本由多个文本块以换行拼接，而增量逐块直出，所以比较时忽略换行。
+ * 没有增量时返回 false（终态需要完整显示）；终态为空时视为已包含在增量里。
+ */
+export function isStreamedTerminal(streamed: string, terminal: string): boolean {
+  const s = streamed.replace(/[\r\n]/g, '')
+  const t = terminal.replace(/[\r\n]/g, '')
+  return s.length > 0 && (t.length === 0 || s.endsWith(t))
 }
 
 /** TOOL_APPROVAL_REQUIRED 事件的 content（后端已掩码并截断参数） */

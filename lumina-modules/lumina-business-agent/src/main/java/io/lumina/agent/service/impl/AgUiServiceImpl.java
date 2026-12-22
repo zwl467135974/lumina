@@ -56,11 +56,12 @@ public class AgUiServiceImpl implements AgUiService {
         Flux<StreamChunk> chunks = agentService.executeAgentStream(agentId, task, null, null);
 
         AgUiEventEncoder encoder = new AgUiEventEncoder(objectMapper);
+        StreamChunkEventMapper mapper = new StreamChunkEventMapper(objectMapper);
         AtomicBoolean runErrored = new AtomicBoolean(false);
 
         Flux<String> start = Flux.defer(() -> Flux.fromIterable(encoder.start(threadId, runId)));
         Flux<String> body = chunks
-                .concatMapIterable(chunk -> encodeChunk(encoder, chunk, runErrored))
+                .concatMapIterable(chunk -> encodeChunk(encoder, mapper, chunk, runErrored))
                 .onErrorResume(e -> {
                     log.warn("AG-UI 流式执行失败: agentId={}, threadId={}, runId={}, error={}",
                             agentId, threadId, runId, e.getMessage());
@@ -81,9 +82,10 @@ public class AgUiServiceImpl implements AgUiService {
     /**
      * StreamChunk → AG-UI 事件载荷（ERROR 分片转为 RUN_ERROR 并标记终止）
      */
-    private List<String> encodeChunk(AgUiEventEncoder encoder, StreamChunk chunk, AtomicBoolean runErrored) {
+    private List<String> encodeChunk(AgUiEventEncoder encoder, StreamChunkEventMapper mapper,
+                                      StreamChunk chunk, AtomicBoolean runErrored) {
         List<String> out = new ArrayList<>();
-        for (AgentEvent event : StreamChunkEventMapper.fromChunk(chunk, "assistant")) {
+        for (AgentEvent event : mapper.fromChunk(chunk, "assistant")) {
             if (event instanceof AgentEvent.RunError error) {
                 runErrored.set(true);
                 out.addAll(encoder.error(error.message(), error.code()));

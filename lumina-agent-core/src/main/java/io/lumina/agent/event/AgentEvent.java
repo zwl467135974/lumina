@@ -6,7 +6,7 @@ import io.lumina.agent.model.ExecuteResult;
 /**
  * Agent 运行时事件信封（语义对齐 AG-UI 1.0 事件词汇表）
  *
- * <p>AgentScope 的 {@code Event} 先经 {@link AgentEventTranslator} 翻译成本接口的封闭事件集合，
+ * <p>AgentScope 的细粒度事件（{@code ReActAgent#streamEvents()}）先经 {@link AgentEventTranslator} 翻译成本接口的封闭事件集合，
  * 再由下游按协议投影：旧 SSE 通道经 {@link StreamChunkProjector} 投影为 {@code StreamChunk}，
  * AG-UI 通道经 {@link AgUiEventEncoder} 编码为 AG-UI 事件 JSON。事件类型名（{@link #type()}）
  * 即 AG-UI 协议中的 {@code type} 字段，不再透传 AgentScope 的枚举名。
