@@ -121,6 +121,34 @@ class AgentServiceImplTest {
     }
 
     @Test
+    void reflectiveMemoryWorkerRunsWithTheCapturedTenantContext() {
+        io.lumina.agent.service.ReflectiveMemoryService reflective =
+                org.mockito.Mockito.mock(io.lumina.agent.service.ReflectiveMemoryService.class);
+        java.util.concurrent.atomic.AtomicReference<Long> tenantSeen = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<Long> userSeen = new java.util.concurrent.atomic.AtomicReference<>();
+        org.mockito.Mockito.doAnswer(inv -> {
+            tenantSeen.set(BaseContext.getTenantId());
+            userSeen.set(BaseContext.getUserId());
+            return null;
+        }).when(reflective).extractAndSave(any(), any(), any(), any(), any());
+        org.springframework.test.util.ReflectionTestUtils.setField(agentService, "reflectiveMemoryService", reflective);
+        org.springframework.test.util.ReflectionTestUtils.setField(agentService, "agentTaskExecutor",
+                (java.util.concurrent.Executor) Runnable::run);
+        BaseContext.setCurrent(new io.lumina.common.core.LoginContext(7L, 5L, "alice",
+                new String[]{"TENANT_USER"}, new String[0]));
+
+        org.springframework.test.util.ReflectionTestUtils.invokeMethod(agentService, "triggerReflectiveMemory",
+                10L, "conv-1", "用户消息", "助手回复");
+
+        // worker 线程（这里是同步替身）必须看到租户与用户：记忆的 tenant_id、预算检查、Trace 归属都靠它
+        assertThat(tenantSeen.get()).isEqualTo(7L);
+        assertThat(userSeen.get()).isEqualTo(5L);
+        // 用完即清，不泄漏到复用线程
+        assertThat(BaseContext.getTenantId()).isNull();
+        org.mockito.Mockito.verify(reflective).extractAndSave(5L, 10L, "conv-1", "用户消息", "助手回复");
+    }
+
+    @Test
     void getAgentByIdNotFoundThrows() {
         when(agentMapper.selectById(99L)).thenReturn(null);
 

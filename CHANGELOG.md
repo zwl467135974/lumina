@@ -356,6 +356,36 @@
   页签与绑定码对话框均正常。**目检发现并修复**：亮色主题下 `el-button type="primary" plain` 沿用品牌底上的白字，透明底上看不见——
   在 `index.scss` 的 plain 按钮里按类型补回强调色（触发器页凭据对话框的复制按钮一并受益）；目检用的通道已从界面删除，库恢复基线
 
+#### Q2 加固：内部 LLM 调用收编（影子直连清零）+ 记忆权限越权面核对
+
+- **内部 LLM 调用薄通道** `InternalLlmClient`（`io.lumina.agent.service.support`）：五处影子直连（`ContextSummarizerImpl` /
+  `ReflectiveMemoryServiceImpl` / `ComplexityModelRouter` / `MemoryCompactionJob` / `LlmJudgeScorer`）此前各自
+  `new ReActAgent().call().block()`、各自解析 API Key，绕过熔断 / 预算 / Trace / token 计量；现在统一走薄通道：模型由
+  `ChatModelFactory` 创建（调用方可覆盖模型 / 温度 / maxTokens），经 `LlmResilienceWrapper`（与 Agent 执行共用同一个熔断器）
+  重试与熔断，有归属 Agent 时先 `BudgetService.checkBudget`（预算耗尽与前台一样拒绝），每次调用落一行
+  `agent_type=INTERNAL_LLM`、`agent_name=internal_llm:<purpose>` 的 Trace（含 token 与耗时；`TraceCollector.saveStandalone`
+  不碰调用线程的 ThreadLocal，不会覆盖正在进行的执行 Trace），指标 `agent.internal.llm.calls{purpose,result}` /
+  `agent.internal.llm.tokens{purpose,kind}`；失败上抛、由调用方降级（摘要放弃 / 记忆跳过 / 路由回退默认模型 / 评分回退包含评分）。
+  business-agent 主代码里只剩这一处 `ReActAgent`
+- **Trace 租户归属修复**（收编时暴露）：`AgentTraceSink` 原先在异步落库线程读 `BaseContext`（为空），所有 Trace 的 `tenant_id`
+  都落成 0、`create_by` 为 null（多租户下 Trace 列表按租户过滤查不到）→ 改为取启动线程捕获在 `TraceContext` 上的租户 / 发起人
+  （`TraceCollector.startTrace` 一并补 `createBy` 捕获）
+- **记忆权限越权面核对**：结论——长期记忆 / 反思记忆 / 记忆整理产物都按 `(user_id, agent_id)` 归属存储与读取
+  （`getLongTermMemories` 只查当前登录用户，管理接口按 `user_id` 校验属主，注入引擎时取 `BaseContext.getUserId()`）；匿名入口
+  （公开分享、IM 未绑定用户）`userId` 为空 → 不注入、不提取；租户隔离由租户插件在读写两侧强制；冷启记忆按会话 UUID 加载且入口
+  已做会话属主校验——不存在跨用户 / 跨租户读取面。核对中发现并修复两个真问题：① 反思记忆异步提取线程没有 `BaseContext`，
+  记忆的 `tenant_id` 恒写 0（多租户下租户用户读不到自己的反思记忆）→ `triggerReflectiveMemory` 在调用线程快照 `LoginContext`，
+  worker 线程装上、用完清理（预算检查与 Trace 归属同样受益）；② 记忆整理作业对匿名会话（`user_id` 为空）也会提炼并试图插入
+  （撞 `NOT NULL` 失败，每次运行重复消耗一次 LLM）→ 候选查询排除 `user_id IS NULL`，`compactConversation` 再加一道防御跳过
+- 测试：新增 `InternalLlmClientTest` 9、`TraceCollectorTest` 2（agent-core）、`AgentTraceSinkTest` 3；更新
+  `ContextSummarizerImplTest` 5、`ReflectiveMemoryServiceImplTest` 9、`MemoryCompactionJobTest` 14、`EvaluationScorerTest` 10、
+  `AgentServiceImplTest` 19；设计文档 `docs/zh/design/Q2-内部LLM收编与记忆权限核对设计方案.md`
+
+#### Q2 加固验收记录
+
+- 后端全量回归：1933 项运行（14 跳过，0 失败，0 错误）；前端无改动（338 项仍通过）
+- 无前端改动（本次不涉及界面）
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

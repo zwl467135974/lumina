@@ -11,6 +11,7 @@ import io.lumina.agent.infrastructure.mapper.AgentMapper;
 import io.lumina.agent.model.AgentConfig;
 import io.lumina.agent.model.ExecuteResult;
 import io.lumina.common.core.BaseContext;
+import io.lumina.common.core.LoginContext;
 import io.lumina.framework.storage.FileService;
 import io.lumina.framework.storage.entity.FileDO;
 import io.lumina.agent.model.MultimodalContent;
@@ -1100,12 +1101,18 @@ public class AgentServiceImpl implements AgentService {
             return;
         }
         try {
-            Long userId = BaseContext.getUserId();
+            // 异步线程没有 ThreadLocal 上下文：在调用线程快照 LoginContext，worker 线程装上、用完清掉。
+            // 记忆的 tenant_id（此前 worker 读不到租户，全部写成 tenant 0）、预算检查、Trace 归属都依赖它
+            LoginContext context = BaseContext.current();
+            Long userId = context != null ? context.userId() : BaseContext.getUserId();
             agentTaskExecutor.execute(() -> {
+                BaseContext.setCurrent(context);
                 try {
                     reflectiveMemoryService.extractAndSave(userId, agentId, sessionId, userMsg, assistantReply);
                 } catch (Exception e) {
                     log.debug("反思记忆提取失败（不影响主流程）: {}", e.getMessage());
+                } finally {
+                    BaseContext.clear();
                 }
             });
         } catch (Exception e) {

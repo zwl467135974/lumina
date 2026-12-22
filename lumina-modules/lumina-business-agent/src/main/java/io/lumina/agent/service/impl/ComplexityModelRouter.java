@@ -1,14 +1,11 @@
 package io.lumina.agent.service.impl;
 
-import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
-import io.agentscope.core.model.Model;
-import io.agentscope.core.tool.Toolkit;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.model.AgentConfig;
-import io.lumina.agent.model.ChatModelFactory;
 import io.lumina.agent.service.ModelRouter;
+import io.lumina.agent.service.support.InternalLlmClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,6 +19,8 @@ import java.util.List;
  * <p>用一次轻量 LLM 调用判断用户请求的复杂度（SIMPLE / COMPLEX），
  * 简单问题用便宜模型（如 glm-4-flash），复杂问题用强力模型（如 glm-4）。
  *
+ * <p>判复杂度本身是一次内部 LLM 调用，走 {@link InternalLlmClient}（预算 / 熔断 / Trace 与引擎同一套治理）。
+ *
  * <p>仅在 {@code lumina.agent.model-routing.enabled=true} 时生效。
  *
  * @author Lumina Team
@@ -33,7 +32,7 @@ import java.util.List;
 @ConditionalOnProperty(prefix = "lumina.agent.model-routing", name = "enabled", havingValue = "true")
 public class ComplexityModelRouter implements ModelRouter {
 
-    private final ChatModelFactory chatModelFactory;
+    private final InternalLlmClient llmClient;
     private final LuminaAgentProperties agentProperties;
 
     private static final String COMPLEXITY_PROMPT = """
@@ -104,23 +103,15 @@ public class ComplexityModelRouter implements ModelRouter {
      */
     private String judgeComplexity(String task) {
         AgentConfig.LLMConfig llmConfig = buildClassifierLlmConfig();
-        String apiKey = resolveApiKey();
-        Model model = chatModelFactory.create(llmConfig, agentProperties.getLlm(), apiKey);
-
-        ReActAgent judgeAgent = ReActAgent.builder()
-                .name("ComplexityJudge")
-                .sysPrompt("你是一个请求分类器。只输出 SIMPLE 或 COMPLEX。")
-                .model(model)
-                .toolkit(new Toolkit())
-                .build();
-
-        Msg userMsg = Msg.builder().role(MsgRole.USER)
-                .textContent(String.format(COMPLEXITY_PROMPT, task))
-                .build();
-        Msg response = judgeAgent.call(List.of(userMsg)).block();
-
-        return response != null && response.getTextContent() != null
-                ? response.getTextContent().trim().toUpperCase() : "SIMPLE";
+        InternalLlmClient.Result result = llmClient.complete(InternalLlmClient.Request.builder()
+                .purpose("complexity-router")
+                .systemPrompt("你是一个请求分类器。只输出 SIMPLE 或 COMPLEX。")
+                .messages(List.of(Msg.builder().role(MsgRole.USER)
+                        .textContent(String.format(COMPLEXITY_PROMPT, task)).build()))
+                .llmConfig(llmConfig)
+                .build());
+        String text = result.text();
+        return text != null ? text.trim().toUpperCase() : "SIMPLE";
     }
 
     /**
@@ -136,13 +127,5 @@ public class ComplexityModelRouter implements ModelRouter {
         }
         // simpleModel 未配置才用默认（此时路由本身价值有限，仅做日志）
         return new AgentConfig.LLMConfig();
-    }
-
-    private String resolveApiKey() {
-        String apiKey = agentProperties.getLlm().getApiKey();
-        if (apiKey == null || apiKey.isEmpty()) {
-            apiKey = System.getenv("LLM_API_KEY");
-        }
-        return apiKey;
     }
 }

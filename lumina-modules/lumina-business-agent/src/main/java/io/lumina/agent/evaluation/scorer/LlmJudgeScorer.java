@@ -1,23 +1,18 @@
 package io.lumina.agent.evaluation.scorer;
 
-import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
-import io.agentscope.core.message.TextBlock;
-import io.agentscope.core.model.ChatResponse;
-import io.agentscope.core.model.Model;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.evaluation.model.ScoringMethod;
 import io.lumina.agent.evaluation.model.TestCase;
 import io.lumina.agent.model.AgentConfig;
-import io.lumina.agent.model.ChatModelFactory;
+import io.lumina.agent.service.support.InternalLlmClient;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -26,7 +21,8 @@ import java.util.regex.Pattern;
  * LLM-as-Judge 评分器
  *
  * <p>调用 LLM 对 Agent 输出进行 1-5 分制评分，归一化到 0-1 区间。
- * 当 LLM 不可用或评分解析失败时，回退到关键词包含评分。
+ * 当 LLM 不可用或评分解析失败时，回退到关键词包含评分。LLM 调用走 {@link InternalLlmClient}
+ * （预算 / 熔断 / Trace 与引擎同一套治理）。
  *
  * <p>Judge prompt 要求 LLM 返回格式：
  * <pre>
@@ -63,7 +59,7 @@ public class LlmJudgeScorer implements EvaluationScorer {
 
     private final ContainsScorer containsScorer;
 
-    private final ChatModelFactory chatModelFactory;
+    private final InternalLlmClient internalLlmClient;
 
     private final LuminaAgentProperties agentProperties;
 
@@ -74,8 +70,8 @@ public class LlmJudgeScorer implements EvaluationScorer {
 
     @Override
     public ScoreResult score(TestCase testCase, String actual) {
-        if (chatModelFactory == null || agentProperties == null) {
-            return fallbackToContains(testCase, actual, "ChatModelFactory 未注入");
+        if (internalLlmClient == null || agentProperties == null) {
+            return fallbackToContains(testCase, actual, "InternalLlmClient 未注入");
         }
 
         try {
@@ -87,42 +83,26 @@ public class LlmJudgeScorer implements EvaluationScorer {
     }
 
     private ScoreResult scoreWithLlm(TestCase testCase, String actual) {
-        String apiKey = getApiKey();
-
         AgentConfig.LLMConfig judgeConfig = new AgentConfig.LLMConfig();
         judgeConfig.setModelType(agentProperties.getLlm().getType());
         judgeConfig.setModelName(agentProperties.getLlm().getModel());
-        judgeConfig.setApiKey(apiKey);
         judgeConfig.setBaseUrl(agentProperties.getLlm().getBaseUrl());
         judgeConfig.setTemperature(0.0);
 
-        Model judgeModel = chatModelFactory.create(judgeConfig, agentProperties.getLlm(), apiKey);
-
-        String userPrompt = buildJudgePrompt(testCase, actual);
-
-        Msg systemMsg = Msg.builder()
-                .role(MsgRole.SYSTEM)
-                .textContent(JUDGE_SYSTEM_PROMPT)
-                .build();
-
         Msg userMsg = Msg.builder()
                 .role(MsgRole.USER)
-                .textContent(userPrompt)
+                .textContent(buildJudgePrompt(testCase, actual))
                 .build();
 
-        ChatResponse response = judgeModel.stream(List.of(systemMsg, userMsg), Collections.emptyList(), null)
-                .blockLast();
+        InternalLlmClient.Result result = internalLlmClient.complete(InternalLlmClient.Request.builder()
+                .purpose("llm-judge")
+                .systemPrompt(JUDGE_SYSTEM_PROMPT)
+                .messages(List.of(userMsg))
+                .llmConfig(judgeConfig)
+                .build());
 
-        if (response == null || response.getContent() == null || response.getContent().isEmpty()) {
-            throw new BusinessException(ErrorCode.AGENT_EXECUTE_FAILED, "Judge 模型返回空响应");
-        }
-
-        String judgeText = response.getContent().stream()
-                .filter(block -> block instanceof TextBlock)
-                .map(block -> ((TextBlock) block).getText())
-                .reduce("", String::concat);
-
-        if (judgeText.isBlank()) {
+        String judgeText = result.text();
+        if (judgeText == null || judgeText.isBlank()) {
             throw new BusinessException(ErrorCode.AGENT_EXECUTE_FAILED, "Judge 模型返回内容为空");
         }
 
@@ -167,23 +147,5 @@ public class LlmJudgeScorer implements EvaluationScorer {
         ScoreResult result = containsScorer.score(testCase, actual);
         result.setDetail(result.getDetail() + "（LLM 不可用，回退包含评分: " + reason + "）");
         return result;
-    }
-
-    private String getApiKey() {
-        String apiKey = agentProperties.getLlm().getApiKey();
-        if (apiKey == null || apiKey.isBlank()) {
-            apiKey = System.getenv("LLM_API_KEY");
-        }
-        if (apiKey == null || apiKey.isBlank()) {
-            apiKey = System.getenv("DASHSCOPE_API_KEY");
-            if (apiKey != null && !apiKey.isBlank()) {
-                log.warn("检测到使用 DASHSCOPE_API_KEY 环境变量，该变量已废弃，请改用 LLM_API_KEY");
-            }
-        }
-        if (apiKey == null || apiKey.isBlank()) {
-            log.error("未配置 LLM API Key（lumina.agent.llm.api-key 或 LLM_API_KEY），LLM 评分将不可用");
-            throw new IllegalStateException("LLM API Key 未配置，请在 Nacos 或环境变量中设置 lumina.agent.llm.api-key 或 LLM_API_KEY");
-        }
-        return apiKey;
     }
 }

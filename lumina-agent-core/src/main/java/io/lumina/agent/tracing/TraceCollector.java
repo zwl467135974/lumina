@@ -46,8 +46,9 @@ public class TraceCollector {
     public TraceContext startTrace(String agentName) {
         TraceContext ctx = new TraceContext();
         ctx.setAgentName(agentName);
-        // 租户在启动线程捕获（异步落库/工具使用记录线程无 ThreadLocal）
+        // 租户与发起人在启动线程捕获（异步落库/工具使用记录线程无 ThreadLocal）
         ctx.setTenantId(BaseContext.getTenantId());
+        ctx.setCreateBy(BaseContext.getUserId());
 
         CURRENT.set(ctx);
         return ctx;
@@ -60,6 +61,24 @@ public class TraceCollector {
         if (ctx == null) return;
         CURRENT.remove();  // 清理 ThreadLocal
 
+        persist(ctx);
+    }
+
+    /**
+     * 持久化一次独立的 Trace（不读写调用线程的 ThreadLocal）
+     *
+     * <p>内部 LLM 调用（上下文摘要 / 反思记忆 / 记忆整理 / 复杂度路由 / LLM 评分）不属于任何 Agent 执行链路，
+     * 不能借用 {@link #startTrace}/{@link #finishTrace}：它们操作 ThreadLocal，会覆盖或清掉调用线程上
+     * 正在进行的执行 Trace。归属（租户 / Agent / 会话 / 发起人）由调用方在启动线程填进 ctx。
+     *
+     * @param ctx 已填好归属、步骤与终态的 Trace 上下文
+     */
+    public void saveStandalone(TraceContext ctx) {
+        if (ctx == null) return;
+        persist(ctx);
+    }
+
+    private void persist(TraceContext ctx) {
         // traceSink 可能为 null（如 base 模块测试无 AgentTraceSink），跳过落库
         if (traceSink == null) return;
 

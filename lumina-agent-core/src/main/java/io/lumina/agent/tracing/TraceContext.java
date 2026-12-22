@@ -24,6 +24,8 @@ public class TraceContext {
     private String agentType;
     private Long agentId;
     private Long tenantId;
+    /** 发起人（在启动线程捕获：异步落库线程上没有 BaseContext） */
+    private Long createBy;
     private String conversationUuid;
     private String taskUuid;
 
@@ -99,6 +101,8 @@ public class TraceContext {
     public void setAgentId(Long agentId) { this.agentId = agentId; }
     public Long getTenantId() { return tenantId; }
     public void setTenantId(Long tenantId) { this.tenantId = tenantId; }
+    public Long getCreateBy() { return createBy; }
+    public void setCreateBy(Long createBy) { this.createBy = createBy; }
     public String getConversationUuid() { return conversationUuid; }
     public void setConversationUuid(String conversationUuid) { this.conversationUuid = conversationUuid; }
     public String getTaskUuid() { return taskUuid; }

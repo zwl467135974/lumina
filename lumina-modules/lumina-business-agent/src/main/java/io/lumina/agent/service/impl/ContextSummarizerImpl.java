@@ -1,15 +1,12 @@
 package io.lumina.agent.service.impl;
 
-import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
-import io.agentscope.core.model.Model;
-import io.agentscope.core.tool.Toolkit;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.manager.MemoryManager;
 import io.lumina.agent.model.AgentConfig;
-import io.lumina.agent.model.ChatModelFactory;
 import io.lumina.agent.service.ContextSummarizer;
+import io.lumina.agent.service.support.InternalLlmClient;
 import io.lumina.agent.util.TokenEstimator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,7 +19,7 @@ import java.util.List;
  * 上下文压缩服务实现
  *
  * <p>两级压缩管线的第二级：调用 LLM 生成结构化检查点摘要，替代直接丢弃。
- * 参考 {@link ReflectiveMemoryServiceImpl} 的 LLM 调用模式。
+ * LLM 调用走 {@link InternalLlmClient}（预算 / 熔断 / Trace / token 计量与引擎同一套治理）。
  *
  * @author Lumina Team
  * @since 3.8.0
@@ -32,7 +29,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ContextSummarizerImpl implements ContextSummarizer {
 
-    private final ChatModelFactory chatModelFactory;
+    private final InternalLlmClient llmClient;
     private final LuminaAgentProperties agentProperties;
 
     private static final String LEGACY_SUMMARIZER_PROMPT = """
@@ -199,7 +196,7 @@ public class ContextSummarizerImpl implements ContextSummarizer {
     }
 
     /**
-     * 调用 LLM 生成摘要（构建临时 ReActAgent，空工具集）
+     * 调用 LLM 生成摘要（内部薄通道：预算 / 熔断 / Trace 与引擎一致）
      *
      * @param systemPrompt 系统提示词（检查点路径传会话自己的提示词以命中前缀缓存）
      * @param msgs         完整消息列表（含最后的压缩指令）
@@ -209,36 +206,16 @@ public class ContextSummarizerImpl implements ContextSummarizer {
             AgentConfig.LLMConfig llmConfig = new AgentConfig.LLMConfig();
             // 摘要输出限长（此前配置项未生效，这里补上）
             llmConfig.setMaxTokens(agentProperties.getMemory().getCompression().getSummaryMaxTokens());
-            String apiKey = resolveApiKey();
-            Model model = chatModelFactory.create(llmConfig, agentProperties.getLlm(), apiKey);
-
-            ReActAgent agent = ReActAgent.builder()
-                    .name("ContextSummarizer")
-                    .sysPrompt(systemPrompt)
-                    .model(model)
-                    .toolkit(new Toolkit())
-                    .build();
-
-            Msg response = agent.call(msgs).block();
-
-            return response != null ? response.getTextContent() : null;
+            InternalLlmClient.Result result = llmClient.complete(InternalLlmClient.Request.builder()
+                    .purpose("context-summarizer")
+                    .systemPrompt(systemPrompt)
+                    .messages(msgs)
+                    .llmConfig(llmConfig)
+                    .build());
+            return result.text();
         } catch (Exception e) {
             log.warn("摘要 LLM 调用失败: {}", e.getMessage());
             return null;
         }
-    }
-
-    /**
-     * 解析 API Key（优先全局配置，回退环境变量）
-     */
-    private String resolveApiKey() {
-        String apiKey = agentProperties.getLlm().getApiKey();
-        if (apiKey == null || apiKey.isEmpty()) {
-            apiKey = System.getenv("LLM_API_KEY");
-        }
-        if (apiKey == null || apiKey.isEmpty()) {
-            apiKey = System.getenv("DASHSCOPE_API_KEY");
-        }
-        return apiKey;
     }
 }

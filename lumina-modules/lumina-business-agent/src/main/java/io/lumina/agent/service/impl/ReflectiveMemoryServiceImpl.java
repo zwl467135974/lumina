@@ -2,17 +2,13 @@ package io.lumina.agent.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
-import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
-import io.agentscope.core.model.Model;
-import io.agentscope.core.tool.Toolkit;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.infrastructure.entity.LongTermMemoryDO;
 import io.lumina.agent.infrastructure.mapper.LongTermMemoryMapper;
-import io.lumina.agent.model.AgentConfig;
-import io.lumina.agent.model.ChatModelFactory;
 import io.lumina.agent.service.ReflectiveMemoryService;
+import io.lumina.agent.service.support.InternalLlmClient;
 import io.lumina.agent.util.JsonUtils;
 import io.lumina.common.core.BaseContext;
 import lombok.RequiredArgsConstructor;
@@ -31,7 +27,8 @@ import java.util.stream.Collectors;
  * 反思记忆服务实现
  *
  * <p>对话后异步调用 LLM 提取关键事实，存入 lumina_long_term_memory 表。
- * 简单文本去重（content 完全相同的跳过）。
+ * 简单文本去重（content 完全相同的跳过）。LLM 调用走 {@link InternalLlmClient}（预算 / 熔断 / Trace 同一套治理）；
+ * 记忆按 (user_id, agent_id) 归属，读取只注入当前登录用户自己的记忆。
  *
  * @author Lumina Team
  * @since 3.3.1
@@ -42,7 +39,7 @@ import java.util.stream.Collectors;
 public class ReflectiveMemoryServiceImpl implements ReflectiveMemoryService {
 
     private final LongTermMemoryMapper memoryMapper;
-    private final ChatModelFactory chatModelFactory;
+    private final InternalLlmClient llmClient;
     private final LuminaAgentProperties agentProperties;
 
     private static final Pattern JSON_OBJECT_PATTERN = Pattern.compile("\\{.*}", Pattern.DOTALL);
@@ -85,7 +82,7 @@ public class ReflectiveMemoryServiceImpl implements ReflectiveMemoryService {
             // 调用 LLM 提取事实
             String prompt = String.format(EXTRACTION_PROMPT,
                     config.getMaxFactsPerTurn(), truncatedUser, truncatedReply);
-            String llmResponse = callLlm(prompt);
+            String llmResponse = callLlm(agentId, conversationId, prompt);
 
             if (llmResponse == null || llmResponse.isBlank()) {
                 return;
@@ -155,25 +152,18 @@ public class ReflectiveMemoryServiceImpl implements ReflectiveMemoryService {
     // ==================== 内部方法 ====================
 
     /**
-     * 调用 LLM（构建临时 ReActAgent，空工具集）
+     * 调用 LLM 提取事实（内部薄通道：预算 / 熔断 / Trace 与引擎一致）
      */
-    private String callLlm(String prompt) {
+    private String callLlm(Long agentId, String conversationId, String prompt) {
         try {
-            AgentConfig.LLMConfig llmConfig = new AgentConfig.LLMConfig();
-            String apiKey = resolveApiKey();
-            Model model = chatModelFactory.create(llmConfig, agentProperties.getLlm(), apiKey);
-
-            ReActAgent agent = ReActAgent.builder()
-                    .name("MemoryExtractor")
-                    .sysPrompt("你是一个 JSON 提取助手。只输出 JSON，不输出其他内容。")
-                    .model(model)
-                    .toolkit(new Toolkit())  // 空工具集
-                    .build();
-
-            Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(prompt).build();
-            Msg response = agent.call(List.of(userMsg)).block();
-
-            return response != null ? response.getTextContent() : null;
+            InternalLlmClient.Result result = llmClient.complete(InternalLlmClient.Request.builder()
+                    .purpose("reflective-memory")
+                    .agentId(agentId)
+                    .conversationUuid(conversationId)
+                    .systemPrompt("你是一个 JSON 提取助手。只输出 JSON，不输出其他内容。")
+                    .messages(List.of(Msg.builder().role(MsgRole.USER).textContent(prompt).build()))
+                    .build());
+            return result.text();
         } catch (Exception e) {
             log.warn("反思记忆 LLM 调用失败: {}", e.getMessage());
             return null;
@@ -225,23 +215,6 @@ public class ReflectiveMemoryServiceImpl implements ReflectiveMemoryService {
         return memoryMapper.selectList(wrapper).stream()
                 .map(LongTermMemoryDO::getContent)
                 .collect(Collectors.toSet());
-    }
-
-    private String resolveApiKey() {
-        String apiKey = agentProperties.getLlm().getApiKey();
-        if (apiKey != null && !apiKey.isBlank()) {
-            return apiKey;
-        }
-        apiKey = System.getenv("LLM_API_KEY");
-        if (apiKey != null && !apiKey.isBlank()) {
-            return apiKey;
-        }
-        apiKey = System.getenv("DASHSCOPE_API_KEY");
-        if (apiKey != null && !apiKey.isBlank()) {
-            log.warn("反思记忆使用已废弃的 DASHSCOPE_API_KEY，请改用 LLM_API_KEY");
-            return apiKey;
-        }
-        throw new IllegalStateException("LLM API Key 未配置，无法提取反思记忆");
     }
 
     private String truncate(String text, int maxLength) {

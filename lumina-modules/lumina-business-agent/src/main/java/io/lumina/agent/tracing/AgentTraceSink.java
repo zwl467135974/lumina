@@ -54,9 +54,12 @@ public class AgentTraceSink implements TraceSink {
                 trace.setSteps(objectMapper.writeValueAsString(ctx.getSteps()));
             }
 
-            // 从 BaseContext 补充租户信息
-            trace.setTenantId(BaseContext.getTenantId() != null ? BaseContext.getTenantId() : 0L);
-            trace.setCreateBy(BaseContext.getUserId());
+            // 归属优先用启动线程捕获在 ctx 上的值：save 跑在异步线程上，BaseContext 为空——
+            // 此前直接读 BaseContext 导致所有 Trace 的 tenant_id 都落成 0、create_by 为 null
+            Long tenantId = ctx.getTenantId() != null ? ctx.getTenantId() : BaseContext.getTenantId();
+            trace.setTenantId(tenantId != null ? tenantId : 0L);
+            Long createBy = ctx.getCreateBy() != null ? ctx.getCreateBy() : BaseContext.getUserId();
+            trace.setCreateBy(createBy);
             trace.setCreateTime(LocalDateTime.now());
 
             agentTraceMapper.insert(trace);

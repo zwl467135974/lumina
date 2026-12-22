@@ -1,11 +1,8 @@
 package io.lumina.agent.schedule;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import io.agentscope.core.ReActAgent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.MsgRole;
-import io.agentscope.core.model.Model;
-import io.agentscope.core.tool.Toolkit;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.infrastructure.entity.ConversationDO;
 import io.lumina.agent.infrastructure.entity.LongTermMemoryDO;
@@ -13,8 +10,7 @@ import io.lumina.agent.infrastructure.entity.MessageDO;
 import io.lumina.agent.infrastructure.mapper.ConversationMapper;
 import io.lumina.agent.infrastructure.mapper.LongTermMemoryMapper;
 import io.lumina.agent.infrastructure.mapper.MessageMapper;
-import io.lumina.agent.model.AgentConfig;
-import io.lumina.agent.model.ChatModelFactory;
+import io.lumina.agent.service.support.InternalLlmClient;
 import io.lumina.agent.util.JsonUtils;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.core.LoginContext;
@@ -53,6 +49,10 @@ import java.util.TreeSet;
  * <p>租户上下文：@Scheduled 线程无 BaseContext——按会话归属租户构造 system
  * LoginContext（与 AgentTriggerServiceImpl.fireInternal 同模式），单会话粒度切换。
  *
+ * <p>归属与权限：记忆按会话属主 (user_id, agent_id) 入库，只注入属主自己的会话；匿名会话（user_id 为空）
+ * 不参与整理（插入会撞 NOT NULL，且匿名会话的记忆没有归属人、永远不会被注入）。LLM 调用走
+ * {@link InternalLlmClient}（预算 / 熔断 / Trace 与引擎同一套治理）。
+ *
  * @author Lumina Team
  * @since 3.14.0
  */
@@ -85,7 +85,7 @@ public class MemoryCompactionJob {
     private final ConversationMapper conversationMapper;
     private final MessageMapper messageMapper;
     private final LongTermMemoryMapper memoryMapper;
-    private final ChatModelFactory chatModelFactory;
+    private final InternalLlmClient llmClient;
     private final LuminaAgentProperties agentProperties;
 
     /**
@@ -152,10 +152,14 @@ public class MemoryCompactionJob {
         }
     }
 
-    /** 候选会话：消息数达标 + 闲置超阈值（租户条件由 TenantLineHandler 自动附加） */
+    /**
+     * 候选会话：消息数达标 + 闲置超阈值 + 有属主（匿名会话不整理：记忆无处归属，插入也会撞 NOT NULL）
+     * （租户条件由 TenantLineHandler 自动附加）
+     */
     private List<ConversationDO> findCandidates(LuminaAgentProperties.MemoryCompactionConfig config) {
         LocalDateTime idleBefore = LocalDateTime.now().minusDays(Math.max(0, config.getIdleDays()));
         return conversationMapper.selectList(new LambdaQueryWrapper<ConversationDO>()
+                .isNotNull(ConversationDO::getUserId)
                 .ge(ConversationDO::getMessageCount, config.getMinMessages())
                 .lt(ConversationDO::getUpdateTime, idleBefore)
                 .orderByAsc(ConversationDO::getUpdateTime)
@@ -185,13 +189,18 @@ public class MemoryCompactionJob {
     /** 单会话提炼入库，返回产出记忆条数 */
     private int compactConversation(ConversationDO conversation,
                                     LuminaAgentProperties.MemoryCompactionConfig config) {
+        if (conversation.getUserId() == null) {
+            // 匿名会话的记忆没有归属人：不提炼（省一次 LLM 调用），也不产生 user_id 为空的孤儿记忆
+            log.debug("记忆整理代理：会话 {} 无属主（匿名），跳过", conversation.getConversationUuid());
+            return 0;
+        }
         String transcript = buildTranscript(conversation.getConversationId(), config.getMaxPromptChars());
         if (transcript.isBlank()) {
             return 0;
         }
         String prompt = String.format(DISTILL_PROMPT, config.getMaxFactsPerConversation(),
                 conversation.getTitle() != null ? conversation.getTitle() : "(无标题)", transcript);
-        String llmResponse = callLlm(prompt);
+        String llmResponse = callLlm(conversation.getAgentId(), conversation.getConversationUuid(), prompt);
         List<Map<String, Object>> memories = parseMemories(llmResponse, config.getMaxFactsPerConversation());
         if (memories.isEmpty()) {
             log.debug("记忆整理代理：会话 {} 无值得保留的内容", conversation.getConversationUuid());
@@ -247,21 +256,16 @@ public class MemoryCompactionJob {
         return String.join("\n", lines);
     }
 
-    String callLlm(String prompt) {
+    String callLlm(Long agentId, String conversationUuid, String prompt) {
         try {
-            AgentConfig.LLMConfig llmConfig = new AgentConfig.LLMConfig();
-            String apiKey = resolveApiKey();
-            Model model = chatModelFactory.create(llmConfig, agentProperties.getLlm(), apiKey);
-            ReActAgent agent = ReActAgent.builder()
-                    .name("MemoryCompactor")
-                    .sysPrompt("你是一个记忆整理助手。只输出 JSON，不输出其他内容。")
-                    .model(model)
-                    .toolkit(new Toolkit())
-                    .build();
-            Msg response = agent.call(List.of(
-                            Msg.builder().role(MsgRole.USER).textContent(prompt).build()))
-                    .block();
-            return response != null ? response.getTextContent() : null;
+            InternalLlmClient.Result result = llmClient.complete(InternalLlmClient.Request.builder()
+                    .purpose("memory-compaction")
+                    .agentId(agentId)
+                    .conversationUuid(conversationUuid)
+                    .systemPrompt("你是一个记忆整理助手。只输出 JSON，不输出其他内容。")
+                    .messages(List.of(Msg.builder().role(MsgRole.USER).textContent(prompt).build()))
+                    .build());
+            return result.text();
         } catch (Exception e) {
             log.warn("记忆整理代理 LLM 调用失败: {}", e.getMessage());
             return null;
@@ -314,14 +318,5 @@ public class MemoryCompactionJob {
             return "";
         }
         return value.length() <= max ? value : value.substring(0, max) + "…";
-    }
-
-    private String resolveApiKey() {
-        String apiKey = agentProperties.getLlm().getApiKey();
-        if (apiKey != null && !apiKey.isBlank()) {
-            return apiKey;
-        }
-        apiKey = System.getenv("LLM_API_KEY");
-        return apiKey != null && !apiKey.isBlank() ? apiKey : System.getenv("DASHSCOPE_API_KEY");
     }
 }

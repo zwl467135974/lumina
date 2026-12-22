@@ -8,7 +8,7 @@ import io.lumina.agent.infrastructure.entity.MessageDO;
 import io.lumina.agent.infrastructure.mapper.ConversationMapper;
 import io.lumina.agent.infrastructure.mapper.LongTermMemoryMapper;
 import io.lumina.agent.infrastructure.mapper.MessageMapper;
-import io.lumina.agent.model.ChatModelFactory;
+import io.lumina.agent.service.support.InternalLlmClient;
 import io.lumina.common.core.BaseContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,8 +30,8 @@ import static org.mockito.Mockito.when;
 /**
  * 记忆整理代理单元测试（v3.14 批次 4.1）
  *
- * <p>覆盖：解析与打分纯逻辑、摘录装填纪律、租户白名单双闸门、
- * 幂等跳过、上下文清理。LLM 调用走失败降级路径（mock 工厂返回 null 模型）。
+ * <p>覆盖：解析与打分纯逻辑、摘录装填纪律、租户白名单双闸门、匿名会话跳过、
+ * 幂等跳过、上下文清理。LLM 调用走 {@link InternalLlmClient}（mock 返回固定文本或走失败降级）。
  *
  * @author Lumina Team
  * @since 3.14.0
@@ -42,6 +42,7 @@ class MemoryCompactionJobTest {
     private ConversationMapper conversationMapper;
     private MessageMapper messageMapper;
     private LongTermMemoryMapper memoryMapper;
+    private InternalLlmClient llmClient;
     private MemoryCompactionJob job;
 
     @BeforeEach
@@ -51,8 +52,8 @@ class MemoryCompactionJobTest {
         conversationMapper = Mockito.mock(ConversationMapper.class);
         messageMapper = Mockito.mock(MessageMapper.class);
         memoryMapper = Mockito.mock(LongTermMemoryMapper.class);
-        job = new MemoryCompactionJob(conversationMapper, messageMapper, memoryMapper,
-                Mockito.mock(ChatModelFactory.class), props);
+        llmClient = Mockito.mock(InternalLlmClient.class);
+        job = new MemoryCompactionJob(conversationMapper, messageMapper, memoryMapper, llmClient, props);
         // 纯单测环境无 Spring/MyBatis 上下文：手动初始化 TableInfo，
         // 否则 LambdaQueryWrapper 解析 LongTermMemoryDO（含 FieldFill）会因缺 lambda 缓存抛异常
         com.baomidou.mybatisplus.core.MybatisConfiguration mpConfig =
@@ -172,7 +173,7 @@ class MemoryCompactionJobTest {
         props.getMemory().getCompaction().setTenantWhitelist(Set.of(7L));
         stubConversations(conversation(1, "u1", 30));
         stubCompactedExisting();
-        // LLM 失败降级路径：ChatModelFactory 返回 null 模型 → callLlm 捕获返回 null → 0 记忆入库
+        // LLM 失败降级路径：llmClient.complete 未打桩返回 null → callLlm 捕获异常返回 null → 0 记忆入库
 
         job.compact();
 
@@ -223,12 +224,18 @@ class MemoryCompactionJobTest {
         message.setContent("我们项目要用 Java 24，帮我记住");
         when(messageMapper.selectList(any(Wrapper.class))).thenReturn(List.of(message));
 
-        MemoryCompactionJob spyJob = Mockito.spy(job);
-        Mockito.doReturn("{\"memories\":[{\"content\":\"用户项目使用 Java 24\",\"importance\":0.9},"
-                        + "{\"content\":\"打分越界的条目\",\"importance\":1.5}]}")
-                .when(spyJob).callLlm(org.mockito.ArgumentMatchers.anyString());
+        when(llmClient.complete(any())).thenReturn(new InternalLlmClient.Result(
+                "{\"memories\":[{\"content\":\"用户项目使用 Java 24\",\"importance\":0.9},"
+                        + "{\"content\":\"打分越界的条目\",\"importance\":1.5}]}", 10, 5, 15, 8));
 
-        spyJob.compact();
+        job.compact();
+
+        org.mockito.ArgumentCaptor<InternalLlmClient.Request> request =
+                org.mockito.ArgumentCaptor.forClass(InternalLlmClient.Request.class);
+        verify(llmClient).complete(request.capture());
+        assertThat(request.getValue().purpose()).isEqualTo("memory-compaction");
+        assertThat(request.getValue().agentId()).isEqualTo(9L);
+        assertThat(request.getValue().conversationUuid()).isEqualTo("u1");
 
         org.mockito.ArgumentCaptor<LongTermMemoryDO> captor =
                 org.mockito.ArgumentCaptor.forClass(LongTermMemoryDO.class);
@@ -257,11 +264,59 @@ class MemoryCompactionJobTest {
         message.setContent("内容");
         when(messageMapper.selectList(any(Wrapper.class))).thenReturn(List.of(message));
 
-        MemoryCompactionJob spyJob = Mockito.spy(job);
-        Mockito.doReturn("LLM 抽风输出非 JSON").when(spyJob).callLlm(org.mockito.ArgumentMatchers.anyString());
+        when(llmClient.complete(any())).thenReturn(new InternalLlmClient.Result("LLM 抽风输出非 JSON", 1, 1, 2, 1));
 
-        spyJob.compact();
+        job.compact();
 
+        verify(memoryMapper, never()).insert(any(LongTermMemoryDO.class));
+    }
+
+    // ==================== 归属与匿名会话 ====================
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void candidateQueryExcludesAnonymousConversations() {
+        props.getMemory().getCompaction().setTenantWhitelist(Set.of(7L));
+        stubConversations();
+        stubCompactedExisting();
+
+        job.compact();
+
+        org.mockito.ArgumentCaptor<Wrapper<ConversationDO>> captor = org.mockito.ArgumentCaptor.forClass(Wrapper.class);
+        verify(conversationMapper).selectList(captor.capture());
+        String sql = ((com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ConversationDO>) captor.getValue())
+                .getSqlSegment();
+        // 匿名会话（user_id 为空）的记忆没有归属人：候选查询直接排除
+        assertThat(sql).contains("user_id IS NOT NULL");
+    }
+
+    @Test
+    void anonymousConversationIsNeverCompacted() {
+        props.getMemory().getCompaction().setTenantWhitelist(Set.of(7L));
+        ConversationDO anonymous = conversation(2, "u-anon", 30);
+        anonymous.setUserId(null);
+        stubConversations(anonymous);
+        stubCompactedExisting();
+
+        job.compact();
+
+        // 不发 LLM 请求（省一次调用），也不产生 user_id 为空的孤儿记忆
+        verify(llmClient, never()).complete(any());
+        verify(memoryMapper, never()).insert(any(LongTermMemoryDO.class));
+    }
+
+    @Test
+    void conversationsWithoutOwnerAreSkippedEvenIfTheySlipIntoTheList() {
+        props.getMemory().getCompaction().setTenantWhitelist(Set.of(7L));
+        ConversationDO anonymous = conversation(2, "u-anon", 30);
+        anonymous.setUserId(null);
+        // 模拟候选列表里混进了匿名会话（例如查询条件被改动）：入库前仍有一道防御
+        when(conversationMapper.selectList(any(Wrapper.class))).thenReturn(List.of(anonymous));
+        stubCompactedExisting();
+
+        job.compact();
+
+        verify(llmClient, never()).complete(any());
         verify(memoryMapper, never()).insert(any(LongTermMemoryDO.class));
     }
 }

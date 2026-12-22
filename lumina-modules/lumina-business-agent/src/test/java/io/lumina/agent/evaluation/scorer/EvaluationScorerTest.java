@@ -1,8 +1,12 @@
 package io.lumina.agent.evaluation.scorer;
 
+import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.evaluation.model.ScoringMethod;
 import io.lumina.agent.evaluation.model.TestCase;
+import io.lumina.agent.service.support.InternalLlmClient;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
 
@@ -85,6 +89,45 @@ class EvaluationScorerTest {
         assertThat(scorer.getMethod()).isEqualTo(ScoringMethod.LLM_JUDGE);
         assertThat(result.getScore()).isBetween(0.0, 1.0);
         assertThat(result.getDetail()).contains("LLM 不可用");
+    }
+
+    @Test
+    void llmJudgeCallsInternalClientAndNormalizesTheScore() {
+        InternalLlmClient client = Mockito.mock(InternalLlmClient.class);
+        LuminaAgentProperties props = new LuminaAgentProperties();
+        Mockito.when(client.complete(Mockito.any())).thenReturn(
+                new InternalLlmClient.Result("分数：4\n理由：基本正确", 20, 10, 30, 15));
+        LlmJudgeScorer scorer = new LlmJudgeScorer(new ContainsScorer(), client, props);
+        TestCase tc = new TestCase();
+        tc.setInput("什么是 Lumina");
+        tc.setExpected("Lumina 是 Agent 平台");
+
+        ScoreResult result = scorer.score(tc, "Lumina 是一个智能体平台");
+
+        assertThat(result.getScore()).isEqualTo(0.75);
+        assertThat(result.getDetail()).contains("4/5").contains("基本正确");
+        ArgumentCaptor<InternalLlmClient.Request> captor = ArgumentCaptor.forClass(InternalLlmClient.Request.class);
+        Mockito.verify(client).complete(captor.capture());
+        assertThat(captor.getValue().purpose()).isEqualTo("llm-judge");
+        assertThat(captor.getValue().systemPrompt()).contains("评分");
+        // 评分要求确定性输出
+        assertThat(captor.getValue().llmConfig().getTemperature()).isEqualTo(0.0);
+        assertThat(captor.getValue().messages()).hasSize(1);
+        assertThat(captor.getValue().messages().get(0).getTextContent())
+                .contains("什么是 Lumina").contains("Lumina 是一个智能体平台");
+    }
+
+    @Test
+    void llmJudgeFallsBackWhenTheClientFails() {
+        InternalLlmClient client = Mockito.mock(InternalLlmClient.class);
+        Mockito.when(client.complete(Mockito.any())).thenThrow(new IllegalStateException("budget exceeded"));
+        LuminaAgentProperties props = new LuminaAgentProperties();
+        LlmJudgeScorer scorer = new LlmJudgeScorer(new ContainsScorer(), client, props);
+
+        ScoreResult result = scorer.score(testCase("Lumina"), "Lumina 平台");
+
+        assertThat(result.getScore()).isBetween(0.0, 1.0);
+        assertThat(result.getDetail()).contains("LLM 不可用").contains("budget exceeded");
     }
 
     @Test
