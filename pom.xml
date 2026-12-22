@@ -84,8 +84,9 @@
         <testcontainers.version>1.20.6</testcontainers.version>
         <jacoco.version>0.8.13</jacoco.version>
 
-        <!-- MCP -->
-        <mcp.sdk.version>0.11.3</mcp.sdk.version>
+        <!-- MCP：必须与 agentscope 2.0.0 声明的版本一致——0.11.x 的服务端路径用 json-schema-validator 1.x，
+             而 AgentScope 的 ToolValidator 用 2.x，同一类路径上只能活一个 -->
+        <mcp.sdk.version>0.17.0</mcp.sdk.version>
     </properties>
 
     <dependencyManagement>

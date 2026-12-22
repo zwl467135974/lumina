@@ -6,6 +6,7 @@ import io.modelcontextprotocol.client.transport.HttpClientSseClientTransport;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.client.transport.ServerParameters;
 import io.modelcontextprotocol.client.transport.StdioClientTransport;
+import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.spec.McpClientTransport;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -188,7 +189,7 @@ public class McpClientRegistry {
         if (env != null && !env.isEmpty()) {
             builder.env(env);
         }
-        return new StdioClientTransport(builder.build());
+        return new StdioClientTransport(builder.build(), McpJsonMapper.getDefault());
     }
 
     /**
@@ -210,7 +211,7 @@ public class McpClientRegistry {
     /**
      * 创建 Streamable HTTP 传输层
      *
-     * <p>SDK 0.11.3 类名：{@link HttpClientStreamableHttpTransport}，
+     * <p>类名 {@link HttpClientStreamableHttpTransport}（SDK 0.17.0），
      * headers 注入方式与 HTTP/SSE 一致。
      */
     private McpClientTransport createStreamableHttpTransport(McpServerProperties.McpServerConfig server) {
