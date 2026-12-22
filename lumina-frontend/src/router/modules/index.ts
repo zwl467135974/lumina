@@ -144,11 +144,11 @@ export const agentRoutes: AppRouteRecordRaw[] = [
         }
       },
       {
-        path: 'triggers',
-        name: 'AgentTriggers',
-        component: () => import('@/views/trigger/index.vue'),
-        meta: {
-          title: '定时触发器',
+          path: 'triggers',
+          name: 'AgentTriggers',
+          component: () => import('@/views/trigger/index.vue'),
+          meta: {
+            title: '触发器',
           requiresAuth: true,
           keepAlive: true,
           permissions: ['agent:trigger']

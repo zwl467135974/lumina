@@ -24,11 +24,20 @@ import java.util.List;
 public interface AgentTriggerMapper extends BaseMapper<AgentTriggerDO> {
 
     /**
-     * poller 查询：跨租户扫描启用的且到时间的触发器
+     * poller 查询：跨租户扫描启用的且到时间的 CRON 触发器（Webhook 触发器由回调驱动，不进扫描）
      */
     @InterceptorIgnore(tenantLine = "true")
-    @Select("SELECT * FROM lumina_agent_trigger WHERE enabled = 1 AND next_fire_at <= NOW() AND is_deleted = 0")
+    @Select("SELECT * FROM lumina_agent_trigger WHERE trigger_type = 'CRON' AND enabled = 1 "
+            + "AND next_fire_at <= NOW() AND is_deleted = 0")
     List<AgentTriggerDO> selectDueTriggers();
+
+    /**
+     * 按公开地址标识全局查询 Webhook 触发器（匿名回调没有租户上下文，之后以触发器归属租户执行）
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM lumina_agent_trigger WHERE webhook_token = #{token} "
+            + "AND trigger_type = 'WEBHOOK' AND is_deleted = 0 LIMIT 1")
+    AgentTriggerDO selectByWebhookTokenIgnoreTenant(@Param("token") String token);
 
     /**
      * 触发成功：重置失败计数并前进 next_fire_at

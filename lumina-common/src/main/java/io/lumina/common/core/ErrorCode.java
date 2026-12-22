@@ -117,6 +117,12 @@ public enum ErrorCode {
     AGENT_LIFECYCLE_TRANSITION_INVALID(400, 20015, "不允许的生命周期状态转换"),
     AGENT_CREDENTIAL_NOT_FOUND(404, 20080, "Agent 凭据不存在"),
     AGENT_CREDENTIAL_INVALID_SCOPE(400, 20081, "凭据权限范围超出限制（仅支持 agent:execute）"),
+    AGENT_TRIGGER_TYPE_INVALID(400, 20082, "触发器类型与参数不匹配"),
+    AGENT_TRIGGER_WEBHOOK_UNAUTHORIZED(401, 20083, "Webhook 签名无效或已过期"),
+    AGENT_TRIGGER_WEBHOOK_REPLAYED(409, 20084, "Webhook 请求重复（nonce 已使用）"),
+    AGENT_TRIGGER_WEBHOOK_RATE_LIMITED(429, 20085, "Webhook 请求过于频繁，请稍后重试"),
+    AGENT_TRIGGER_WEBHOOK_TOO_LARGE(413, 20086, "Webhook 请求体过大"),
+    AGENT_TRIGGER_WEBHOOK_DISABLED(409, 20087, "Webhook 触发器已停用"),
 
     // -- Tool 20050-20099 --
     TOOL_NOT_FOUND(404, 20050, "工具不存在"),

@@ -9,6 +9,7 @@ import io.lumina.agent.infrastructure.mapper.AgentTaskMapper;
 import io.lumina.agent.infrastructure.mapper.AgentTriggerMapper;
 import io.lumina.agent.service.AgentService;
 import io.lumina.agent.service.AgentTaskService;
+import io.lumina.agent.service.support.WebhookPayloadRenderer;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.core.LoginContext;
 import io.lumina.common.exception.BusinessException;
@@ -85,7 +86,8 @@ class AgentTriggerServiceImplTest {
     void setUp() {
         triggerService = new AgentTriggerServiceImpl(
                 agentTriggerMapper, agentTaskMapper, agentTaskService, agentService,
-                redissonClient, notificationEventPublisher, directExecutor, instanceRegistry);
+                redissonClient, notificationEventPublisher, directExecutor, instanceRegistry,
+                new WebhookPayloadRenderer(new com.fasterxml.jackson.databind.ObjectMapper()));
     }
 
     @AfterEach

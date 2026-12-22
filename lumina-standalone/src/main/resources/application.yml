@@ -169,13 +169,20 @@ lumina:
       - /api/v1/base/auth/oauth2/**
       # 公开分享访问（凭分享 token，服务层校验 token/启用/过期/租户并限频）
       - /api/v1/public/shares/**
+      # Webhook 入站触发（匿名凭 HMAC 签名，服务层校验签名/时间窗/nonce 防重放/启用/租户并限频）
+      - /api/v1/public/webhooks/**
       - /actuator/health
       - /actuator/info
 
-  # Agent 定时触发器（cron 触发，Redisson 锁防多实例重复）
+  # Agent 触发器（CRON：poller 扫描 + Redisson 锁防多实例重复；WEBHOOK：入站回调 /api/v1/public/webhooks/triggers/{token}）
   trigger:
     enabled: ${LUMINA_TRIGGER_ENABLED:true}
     poll-interval-ms: ${LUMINA_TRIGGER_POLL_MS:30000}
+    webhook:
+      # 每个 Webhook 触发器每来源 IP 每分钟最大请求数（<=0 不限制）
+      rate-limit-per-minute: ${LUMINA_TRIGGER_WEBHOOK_RATE_LIMIT:60}
+      # 入站请求体上限（字节），超出直接 413
+      max-body-bytes: ${LUMINA_TRIGGER_WEBHOOK_MAX_BODY_BYTES:65536}
 
   # 公开分享（匿名凭 token 访问 /api/v1/public/shares/**）
   share:

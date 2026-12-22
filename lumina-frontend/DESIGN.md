@@ -139,6 +139,11 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 ### Tables
 - Action column: 前 2 个高频按钮 + `el-dropdown` 折叠其余
 - `overflow-x: auto` on page-content
+- 1440 宽视口下表格容器约 1074px：列宽合计压到这个数以内（el-tag 列 ≥ 104px、`YYYY-MM-DD HH:mm` 列 ≥ 146px、三个链接按钮的操作列 190px）
+
+### 一次性凭据对话框（API Token / Webhook 密钥）
+- `el-alert(type="warning" show-icon)` 说明"只显示一次" + 若干"标签 + 等宽代码 + 复制按钮"行（背景 `--lumina-bg-elevated`）+ 可选的 `pre` 示例块
+- 密钥只放在对话框自己的状态里，`@close` 清空，不进列表数据、不进 localStorage；示例文本用 `$SECRET` 占位符，不放真实密钥
 
 ### Buttons (v2 — 纯色企业级)
 - Primary: `background: var(--lumina-primary)` 纯色，hover 变 `--lumina-primary-dark`

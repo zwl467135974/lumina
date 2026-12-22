@@ -238,6 +238,8 @@ lumina:
       - /mcp
       # 公开分享访问：跳过 JWT 认证，凭分享 token 访问（服务层校验 token/启用/过期/租户并限频）
       - /api/v1/public/shares/**
+      # Webhook 入站触发：跳过 JWT 认证，凭 HMAC 签名触发（服务层校验签名/时间窗/防重放/启用/租户并限频）
+      - /api/v1/public/webhooks/**
   gateway:
     cors:
       # 生产环境务必改为实际前端域名，禁止通配符

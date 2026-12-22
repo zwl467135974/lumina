@@ -81,10 +81,13 @@ lumina:
       # 逗号分隔的旧令牌，只在轮转期使用
       previous-tokens: ${LUMINA_GATEWAY_PREVIOUS_TOKENS:}
 
-  # Agent 定时触发器（cron 触发，Redisson 锁防多实例重复）
+  # Agent 触发器（CRON：poller 扫描 + Redisson 锁防多实例重复；WEBHOOK：入站回调 /api/v1/public/webhooks/triggers/{token}）
   trigger:
     enabled: ${LUMINA_TRIGGER_ENABLED:true}
     poll-interval-ms: ${LUMINA_TRIGGER_POLL_MS:30000}
+    webhook:
+      rate-limit-per-minute: ${LUMINA_TRIGGER_WEBHOOK_RATE_LIMIT:60}   # 每触发器每来源 IP 每分钟（<=0 不限制）
+      max-body-bytes: ${LUMINA_TRIGGER_WEBHOOK_MAX_BODY_BYTES:65536}   # 入站请求体上限（字节）
 
   # 公开分享（匿名凭 token 访问 /api/v1/public/shares/**）
   share:

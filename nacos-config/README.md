@@ -73,6 +73,8 @@
 | `ROCKETMQ_NAME_SERVER` | `localhost:9876` | RocketMQ NameServer（broker 不可用时消费者后台重试，见配置说明"RocketMQ 消费者韧性"） |
 | `ROCKETMQ_AUDIT_LOG_ENABLED` | `true` | 审计日志消费者是否启用（关闭时审计落库走本地事件） |
 | `LUMINA_SHARE_RATE_LIMIT` | `20` | 公开分享对话限频：每分享每访客 IP 每分钟最大请求数 |
+| `LUMINA_TRIGGER_WEBHOOK_RATE_LIMIT` | `60` | 入站 Webhook 触发器限频：每触发器每来源 IP 每分钟最大请求数（签名校验之前先计数；`<=0` 不限制，超出 429） |
+| `LUMINA_TRIGGER_WEBHOOK_MAX_BODY_BYTES` | `65536` | 入站 Webhook 请求体上限（字节；超出返回 413，不读入内存） |
 | `MCP_SERVER_ENABLED` | `true` | Lumina 作为 MCP Server（`POST /mcp`，Streamable HTTP 无状态；关闭后端点、Servlet、守卫一并不装配） |
 | `MCP_SERVER_ENDPOINT` | `/mcp` | MCP 端点路径；修改时 `lumina-gateway.yaml` 的路由 `lumina-agent-mcp-server-route` 与 JWT 白名单 `/mcp` 必须同步 |
 | `MCP_SERVER_ALLOWED_ORIGINS` | (空) | 允许的浏览器来源（逗号分隔）；带 `Origin` 的请求必须命中，否则 403（防 DNS rebinding） |

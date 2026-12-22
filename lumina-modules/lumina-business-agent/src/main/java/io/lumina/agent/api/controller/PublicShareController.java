@@ -15,7 +15,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
-import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -61,7 +60,7 @@ public class PublicShareController {
                                                    @Valid @RequestBody PublicChatRequestDTO dto,
                                                    HttpServletRequest request,
                                                    HttpServletResponse response) {
-        String clientIp = resolveClientIp(request);
+        String clientIp = ClientIpSupport.resolve(request);
         PublicShareService.PublicShareChatResult result = publicShareService.chat(token, dto, clientIp);
         response.setHeader(CONVERSATION_ID_HEADER, result.conversationId());
         log.info("公开分享对话: shareTokenPrefix={}, conversationId={}",
@@ -71,23 +70,5 @@ public class PublicShareController {
                 .event(chunk.type())
                 .data(chunk)
                 .build());
-    }
-
-    /**
-     * 提取访客 IP（网关 / 反向代理优先取 X-Forwarded-For 首跳）
-     */
-    private String resolveClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(forwarded)) {
-            String first = forwarded.split(",")[0].trim();
-            if (StringUtils.hasText(first)) {
-                return first;
-            }
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (StringUtils.hasText(realIp)) {
-            return realIp.trim();
-        }
-        return request.getRemoteAddr();
     }
 }

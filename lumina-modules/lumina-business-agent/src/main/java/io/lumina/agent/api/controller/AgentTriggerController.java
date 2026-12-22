@@ -26,13 +26,16 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
 
 /**
- * Agent 定时触发器 Controller
+ * Agent 触发器 Controller
+ *
+ * <p>定时（CRON）与 Webhook 两类触发器的管理入口；Webhook 的入站回调在 {@link WebhookTriggerController}（匿名，凭签名）。
+ * 密钥明文只在创建与轮换的响应里出现一次，日志不输出。
  *
  * @author Lumina Team
  * @since 3.5.0
  */
 @Slf4j
-@Tag(name = "Agent 触发器", description = "Agent 定时触发器：创建/暂停/恢复/手动触发")
+@Tag(name = "Agent 触发器", description = "Agent 触发器（定时 / Webhook）：创建/暂停/恢复/手动触发/轮换 Webhook 密钥与地址")
 @RestController
 @RequirePermission("agent:trigger")
 @RequestMapping("/api/v1/agents/triggers")
@@ -43,13 +46,14 @@ public class AgentTriggerController {
     private final AgentTriggerService agentTriggerService;
 
     /**
-     * 创建定时触发器
+     * 创建触发器
      */
-    @Operation(summary = "创建定时触发器")
+    @Operation(summary = "创建触发器（triggerType：CRON 定时 / WEBHOOK 入站回调）")
     @PostMapping
-    @Audit(module = "agent_trigger", action = "CREATE", description = "创建定时触发器")
+    @Audit(module = "agent_trigger", action = "CREATE", description = "创建触发器")
     public R<AgentTriggerVO> createTrigger(@Valid @RequestBody CreateAgentTriggerDTO dto) {
-        log.info("创建定时触发器: name={}, agentId={}, cron={}", dto.getName(), dto.getAgentId(), dto.getCronExpr());
+        log.info("创建触发器: name={}, type={}, agentId={}, cron={}",
+                dto.getName(), dto.getTriggerType(), dto.getAgentId(), dto.getCronExpr());
         return R.success(agentTriggerService.createTrigger(dto));
     }
 
@@ -78,9 +82,9 @@ public class AgentTriggerController {
      */
     @Operation(summary = "删除触发器")
     @DeleteMapping("/{id}")
-    @Audit(module = "agent_trigger", action = "DELETE", description = "删除定时触发器", targetIdParam = "id")
+    @Audit(module = "agent_trigger", action = "DELETE", description = "删除触发器", targetIdParam = "id")
     public R<Void> deleteTrigger(@PathVariable("id") Long id) {
-        log.info("删除定时触发器: id={}", id);
+        log.info("删除触发器: id={}", id);
         agentTriggerService.deleteTrigger(id);
         return R.success();
     }
@@ -90,9 +94,9 @@ public class AgentTriggerController {
      */
     @Operation(summary = "暂停触发器")
     @PutMapping("/{id}/pause")
-    @Audit(module = "agent_trigger", action = "UPDATE", description = "暂停定时触发器", targetIdParam = "id")
+    @Audit(module = "agent_trigger", action = "UPDATE", description = "暂停触发器", targetIdParam = "id")
     public R<Void> pause(@PathVariable("id") Long id) {
-        log.info("暂停定时触发器: id={}", id);
+        log.info("暂停触发器: id={}", id);
         agentTriggerService.pause(id);
         return R.success();
     }
@@ -102,9 +106,9 @@ public class AgentTriggerController {
      */
     @Operation(summary = "恢复触发器")
     @PutMapping("/{id}/resume")
-    @Audit(module = "agent_trigger", action = "UPDATE", description = "恢复定时触发器", targetIdParam = "id")
+    @Audit(module = "agent_trigger", action = "UPDATE", description = "恢复触发器", targetIdParam = "id")
     public R<Void> resume(@PathVariable("id") Long id) {
-        log.info("恢复定时触发器: id={}", id);
+        log.info("恢复触发器: id={}", id);
         agentTriggerService.resume(id);
         return R.success();
     }
@@ -114,9 +118,31 @@ public class AgentTriggerController {
      */
     @Operation(summary = "手动立即触发一次")
     @PostMapping("/{id}/trigger-now")
-    @Audit(module = "agent_trigger", action = "EXECUTE", description = "手动触发定时触发器", targetIdParam = "id")
+    @Audit(module = "agent_trigger", action = "EXECUTE", description = "手动触发触发器", targetIdParam = "id")
     public R<Map<String, Boolean>> triggerNow(@PathVariable("id") Long id) {
-        log.info("手动触发定时触发器: id={}", id);
+        log.info("手动触发触发器: id={}", id);
         return R.success(Map.of("submitted", agentTriggerService.triggerNow(id)));
+    }
+
+    /**
+     * 轮换 Webhook 签名密钥（新密钥明文只在本次响应里出现；旧密钥立即失效）
+     */
+    @Operation(summary = "轮换 Webhook 签名密钥")
+    @PostMapping("/{id}/webhook-secret/rotate")
+    @Audit(module = "agent_trigger", action = "UPDATE", description = "轮换 Webhook 签名密钥", targetIdParam = "id")
+    public R<AgentTriggerVO> rotateWebhookSecret(@PathVariable("id") Long id) {
+        log.info("轮换 Webhook 签名密钥: id={}", id);
+        return R.success(agentTriggerService.rotateWebhookSecret(id));
+    }
+
+    /**
+     * 轮换 Webhook 地址标识（旧地址立即 404）
+     */
+    @Operation(summary = "轮换 Webhook 地址标识")
+    @PostMapping("/{id}/webhook-token/rotate")
+    @Audit(module = "agent_trigger", action = "UPDATE", description = "轮换 Webhook 地址标识", targetIdParam = "id")
+    public R<AgentTriggerVO> rotateWebhookToken(@PathVariable("id") Long id) {
+        log.info("轮换 Webhook 地址标识: id={}", id);
+        return R.success(agentTriggerService.rotateWebhookToken(id));
     }
 }

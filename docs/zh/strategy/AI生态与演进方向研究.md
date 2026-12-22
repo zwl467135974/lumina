@@ -270,7 +270,12 @@ B1 残余（审批等待/工具执行移入虚拟线程调度器）、B2（EMAIL
 json-schema-validator 上主版本冲突，服务端路径无法启动；这次对齐是修正现状类路径的不一致，不是下文的依赖升级窗口）。
 第五节 A2 里"升级 0.11.3 → 2.x"与"叠 Spring Security 边界"两条据此修正：边界由端点守卫（Servlet Filter）承担，复用网关信任与身份链路，
 无需引入 Spring Security；SDK 2.x 仍按依赖升级窗口的触发条件另行评估。设计文档：`docs/zh/design/A2-MCP服务端化设计方案.md`。
-B4 入站 Webhook、B5 通道 SPI 待落地。
+B4 已完成——入站 Webhook 触发器：触发器增加 `WEBHOOK` 类型（V65，存量全部按 CRON 处理），外部系统签名回调
+`POST /api/v1/public/webhooks/triggers/{token}` 即提交一次 Agent 任务（HMAC-SHA256 over `timestamp.nonce.报文原始字节` + 5 分钟时间窗 +
+nonce 防重放 + 每触发器每 IP 限频 + 请求体上限）；拒绝返回真实 HTTP 状态码（外部系统按状态码决定重试）；密钥只存密文、明文只返回一次、
+密钥与地址均可轮换；真实进程 74 项冒烟通过（界面给出的签名示例原样执行、真实模型完成任务）。第五节 B4 里"通用 Webhook 接入"的
+平台专有回调（钉钉 / 企微 / 飞书的加密回调与 URL 验证）不在这里做特判，归入 B5 通道 SPI。设计文档：`docs/zh/design/B4-入站Webhook触发器设计方案.md`。
+B5 通道 SPI 待落地。
 
 **版本原则**：每个版本必须有最终用户可感知的交付物；引擎类重构（线 C）搭车进版本，不单列版本主题。
 

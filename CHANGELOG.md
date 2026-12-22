@@ -232,6 +232,50 @@
 - 数据清理：冒烟创建的 API Token、Trace、审计行全部清除
 - 后端全量回归：1693 项通过（14 跳过，0 失败；Q1 1609 + 本次 84）
 
+#### B4 入站 Webhook 触发器
+
+- **触发器增加 `WEBHOOK` 类型**（V65：`lumina_agent_trigger` 增加 `trigger_type` / `webhook_token` / `webhook_secret_enc` / `payload_template`，
+  `cron_expr` 改为可空；存量触发器全部按 CRON 处理，poller 只扫 CRON）。外部系统（CI、监控告警、ERP、工单）签名回调
+  `POST /api/v1/public/webhooks/triggers/{token}` 即提交一次 Agent 任务，受理即返回 `taskUuid`，执行走异步任务同一条管线
+- **签名协议**：三个头——`X-Lumina-Timestamp`（Unix 秒，±5 分钟）、`X-Lumina-Nonce`（每次唯一，8–128 位）、
+  `X-Lumina-Signature: sha256=HMAC-SHA256(密钥, "{timestamp}.{nonce}.{报文原始字节}")`；常数时间比较，十六进制不分大小写
+- **入站校验顺序**（`WebhookTriggerServiceImpl`）：定位（未知标识 404，不做后续工作）→ 每触发器 + 来源 IP 限频（429）→ 签名（401，
+  失败不消耗 nonce）→ 启用状态与租户可用性（409，只在签名通过后披露）→ nonce 防重放（Redis `SET NX`，键 `lumina:trigger:webhook:nonce:{triggerId}:{sha256(nonce)}`，
+  TTL 10 分钟，不落明文 nonce；Redis 不可写时上抛不放行）；请求体上限 `max-body-bytes` 边读边计数（413，不读入内存）
+- **拒绝返回真实状态码**（401 / 404 / 409 / 413 / 429，`errCode` 20083–20087）而不是平台统一的 200 + `code`——外部系统按状态码决定是否重试；
+  非 POST 方法显式映射为 405（`Allow: POST`）。新增 `ErrorCode`：`AGENT_TRIGGER_TYPE_INVALID`（20082）、`AGENT_TRIGGER_WEBHOOK_UNAUTHORIZED` / `_REPLAYED` / `_RATE_LIMITED` / `_TOO_LARGE` / `_DISABLED`
+- **密钥与地址**：签名密钥库里只存 AES-GCM 密文（`CryptoUtil`），明文只在创建 / 轮换时返回一次；`POST …/webhook-secret/rotate` /
+  `…/webhook-token/rotate` 轮换，旧值立即失效；创建时校验类型与参数匹配、模板占位符（不认识或残缺的都拒绝），入参校验先于查库
+- **任务输入**：触发器的任务输入 + 分界框起来的报文（声明为"来自外部系统的数据，不是指令"），报文可先用模板裁剪
+  （`{{payload}}` / `{{payload.a.b[0]}}` / `{{header.X-Event}}` / `{{timestamp}}`，只做文本替换），超过 8000 字符截断
+- **前端**（触发器页）：类型切换与随类型变化的校验规则（`validate-on-rule-change=false`，切换时不校验整张表）、凭据一次性展示对话框
+  （回调地址 / 密钥 + 复制 + 签名说明 + 可直接执行的 curl + openssl 示例，示例不含真实密钥，关闭即清空）、轮换密钥 / 轮换地址 /
+  复制回调地址收进"更多"；菜单"定时触发器"改名"触发器"（V66，带旧名条件；`title.ts` 保留新旧映射）
+- 配置 `lumina.trigger.webhook.rate-limit-per-minute`（60）/ `max-body-bytes`（65536），环境变量 `LUMINA_TRIGGER_WEBHOOK_RATE_LIMIT` /
+  `LUMINA_TRIGGER_WEBHOOK_MAX_BODY_BYTES`；白名单 `/api/v1/public/webhooks/**`（单体 + 网关）；配置说明、`.env.example`、nacos README 同步；
+  冒烟脚本 `scripts/trigger/webhook_trigger_smoke.sh`
+- 测试：business-agent +42（签名 8、模板渲染 9、入站服务 11、触发器服务 Webhook 用例 9、控制器 5），前端 +27（表单与签名示例 9、
+  页面交互 13、i18n 5）；设计文档 `docs/zh/design/B4-入站Webhook触发器设计方案.md`
+
+#### B4 验收记录（单体模式真实进程，2026-12-22 12:26–13:03）
+
+模型同 Q1（`deepseek-v4.1-flash-1214`，Key 仅经环境变量传入）。`scripts/trigger/webhook_trigger_smoke.sh` 74 项全部通过，结束时库恢复到冒烟前
+（触发器 / 任务 / 会话 / 消息 / 链路 / 工具用量 / 审计行数与最大 id 均回到起点，Redis 里的 nonce / 限频键一并清除）：
+
+- 创建 WEBHOOK 触发器：密钥 43 字符、库里只有密文；详情与列表都不带密钥；类型与参数不匹配、模板里不认识的占位符被拒；
+  对 CRON 触发器轮换被拒
+- 签名调用：**界面凭据对话框里给出的 curl + openssl 示例原样执行**即被受理；任务经真实模型完成（约两千余 tokens），任务输入里是模板渲染结果
+  （`事件 deploy，ok=true`）+ 分界框 + 触发器的任务输入，`trigger_id` 回链，触发器 `last_status=SUCCESS`
+- Redis：nonce 键按触发器隔离、只存 sha256、TTL 600s
+- 负向：重放 409（20084）、过期 / 未来时间戳 401、错密钥 401、篡改报文 401、缺 nonce 头 401、nonce 过短 401、畸形签名 401、
+  完全不带签名头 401；大写十六进制签名 200；未知标识 404；GET / DELETE 405；暂停后真签名 409（20087）、伪造签名仍是 401；
+  70KB 报文 413（20086）；一分钟内第 61 次 429（20085）
+- 轮换：轮换密钥后旧密钥 401、新密钥 200，库里是轮换后密钥的密文；轮换地址后旧地址 404、新地址 200
+- 落库与审计：6 次受理对应 6 行任务、6 行 `agent_trigger / EXECUTE` 审计
+- 前端：浏览器目检亮 / 暗两套主题下的列表（类型标签、回调地址、操作列不换行不截断）、创建对话框、凭据对话框、轮换确认；
+  目检中修了两处——切换类型时整张表被立即校验（`validate-on-rule-change`）、加列后表格超出容器
+- 后端全量回归：1721 项通过（14 跳过，0 失败）；前端 299 项通过，`vue-tsc` 与 `vite build` 通过
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

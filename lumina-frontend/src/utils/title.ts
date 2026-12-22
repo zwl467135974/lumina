@@ -41,6 +41,7 @@ const titleKeyMap: Record<string, string> = {
   'A/B 测试': 'menu.abTest',
   '长期记忆': 'menu.memory',
   '定时触发器': 'menu.trigger',
+  '触发器': 'menu.trigger',
   'Webhook 订阅': 'menu.webhook',
   'API Token': 'menu.apiToken'
 }

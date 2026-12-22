@@ -24,7 +24,12 @@
 - Action: 事件载荷类型与解析函数放 `stream-events.ts`，`agent.ts` 只留网络函数；组件从 `stream-events` 导入解析器，测试把 `agent.ts` 整体 mock 成"抓住回调"的桩（`vi.hoisted` 持有回调），再逐片喂事件。取替身实例写小助手 `stubOf(wrapper, selector)`（内部 `as VueWrapper`），用 `vm.$emit('update:modelValue', v)` 触发；带 `methods: { clear: vi.fn() }` 的替身给被父组件调方法的组件（如 `LumUploader.clear`）。"自动"（YOLO）切换前 `ElMessageBox.confirm`，取消则不改状态，且不落 localStorage。卡片加 `handled` 态（已在别处处理，等待执行结果），流里的结果事件优先于本地状态与倒计时；决定进行中忽略重复点击
 - Confidence: high
 
-## 2026-07-08 — BOM Encoding Issue
+## 2026-12-22 — 触发器页的 Webhook 类型与一次性凭据对话框（Q2 B4）
+- Observation: vue-i18n 把 `{{payload}}` 当成插值语法，文案里要原样显示双花括号必须写字面量插值 `{'{{payload}}'}`；组件测试里 `useI18n` 被 mock 成 `key => key`，这种编译错误只有用真实 `createI18n` 渲染才暴露。模板里直接写导入的函数名（`<pre>{{ signingExample }}</pre>`）不会报错，渲染出来是函数源码而不是返回值。`el-dialog` 替身用 `v-if="modelValue"` 时，对话框里的 `ref="formRef"` 在对话框打开前是 null，`handleSubmit` 静默返回。`ElMessageBox.confirm` 的类型是重载联合，`vi.mocked(...).mockResolvedValue(...)` 要 `as never` 才过 vue-tsc
+- Action: 带花括号的文案单独写一个 i18n 测试（真实 `createI18n` + 断言输出里仍是 `{{...}}` 且没有 `{'` 残留，并做中英文键对齐）。模板要用的派生值一律 `computed`，导入的纯函数起动词名（`buildXxx`）避免和同名 computed 混淆。提交类用例先 `vm.handleCreate()` + `await nextTick()` 再 `handleSubmit()`；`el-form` 替身给 `validate: done => done(true)`。密钥类数据只放在对话框自己的 reactive 状态里，`@close` 清空，不进列表数据
+- Observation（浏览器目检才发现）: `el-form` 的 `rules` 用 computed 随类型切换时，默认的 `validate-on-rule-change` 会在规则对象变化的那一刻校验整张表——没碰过的字段全红；加一列之后表格超出容器，右侧固定列盖住末列，而 el-tag、日期、链接按钮各自有最小宽度（"Webhook" 标签要 104px 列，`YYYY-MM-DD HH:mm` 要 146px 列，三个链接按钮要 190px），宽度算错时标签被截成 "Webhook …"、日期折成两行、"更多"掉到第二行
+- Action: 规则对象会变的表单显式写 `:validate-on-rule-change="false"`。1440 宽视口下表格容器约 1074px（侧栏 220 + 卡片内边距），列宽合计要压到这个数以内，并在页面里量 `.el-scrollbar__wrap` 的 `scrollWidth === clientWidth` 与被截断的 `.cell`；列表里的时间用 `formatDate(dt, 'YYYY-MM-DD HH:mm')`，原始 ISO 串带 T 且更长
+- Confidence: high
 - Observation: PowerShell `Set-Content` corrupts Chinese characters in `.vue` files, causing vue-tsc parse failures ("Could not find declaration file for module")
 - Action: Use `[System.IO.File]::WriteAllBytes` with UTF8 encoding for bulk file edits, or use the Edit tool instead of PowerShell
 - Confidence: high
