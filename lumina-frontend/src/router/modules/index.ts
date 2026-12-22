@@ -155,6 +155,17 @@ export const agentRoutes: AppRouteRecordRaw[] = [
         }
       },
       {
+        path: 'channels',
+        name: 'AgentChannels',
+        component: () => import('@/views/channel/index.vue'),
+        meta: {
+          title: '通道',
+          requiresAuth: true,
+          keepAlive: true,
+          permissions: ['agent:channel']
+        }
+      },
+      {
         path: 'trace',
         name: 'AgentTrace',
         component: () => import('@/views/agent/trace.vue'),

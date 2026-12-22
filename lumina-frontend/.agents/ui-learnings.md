@@ -3,26 +3,24 @@
 > This file is read before every UI task and updated after.
 > Keep entries specific and actionable. Prune at ~80 lines.
 
-## 2026-07-08 — Initial Setup
-- Observation: Luminous theme uses 130+ CSS variables in `--lumina-*` namespace, mapped to Element Plus `--el-*` vars in `index.scss`
-- Action: Always use `--lumina-*` tokens, never hardcode hex. EP components auto-inherit via remapping.
-- Confidence: high
-
 ## 2026-12-21 — 登录页租户字段、HTTP 503 与"不自动重试"的流式请求
 
 - Observation: `@microsoft/fetch-event-source` 在 `onerror` 不 throw 时按退避自动重连（最多 5 次），对 POST 流就是重复执行；`onopen` 非 2xx 时 `response` 已被消耗，要 `response.text()` 再 `JSON.parse` 取后端 `R.msg` 才有可读提示。给 `el-input` 做对象替身时，`size="large"` / `prefix-icon` 等未声明的属性会透传到原生 `<input>`，触发 "Failed setting prop size" 警告。`request.ts` 拦截器此前只认 401：503（会话撤销存储不可用，fail-closed）落进 default 分支被误当普通错误处理。登录页的 `formRules` 里租户字段是否必填取决于异步拿到的 `login-config`，不能写成静态 `required`
 - Action: 执行类 POST 流统一走 `openStream`：`onerror` 一律 `cb.onError` 后 `throw`（主动 `abort` 除外）、`onclose` 在 aborted 时不回调；失败保留一次发送记录，由对话页的显式"重试"按钮重新发送（新的 `requestId`，不重复插入用户消息）。HTTP 错误判定抽成纯函数 `resolveHttpError(status, body)` 单测：502/503/504 不登出、401 必登出、其余优先展示服务端 `msg`。替身 `el-input` 把 `size`/`prefixIcon`/`placeholder` 声明成 props；校验规则用 `validator` 读响应式状态。流函数测试 mock `@microsoft/fetch-event-source` 抓住 `init` 直接调用 `onopen/onerror/onclose/onmessage`
 - Confidence: high
 
+
 ## 2026-12-21 — 按权限显隐（页签 / 按钮 / 路由）与对应测试
 - Observation: `v-permission` 是在 `mounted` 时把 DOM 节点移除，用在 `el-tab-pane` 上页签头仍会注册进 `el-tabs`。后端接口按权限返回 403 时，路由没有 `meta.permissions` 的话用户能打开页面但满屏报错——后端注解一改，前端路由权限必须对齐
 - Action: 按钮用 `v-permission`；页签 / 区块用 `computed(() => permissionStore.hasPermission('x'))` 配 `v-if`，对应的接口调用也用它短路。测试里 `setActivePinia(createPinia())` 后 `usePermissionStore().setPermissions([...])`，并注册真实指令 `directives: { permission }`；只验证页签时给 `el-tabs` 写 `{ template: '<div><slot /></div>' }` 替身、`el-tab-pane` 写只渲染 `name` 的替身。路由集合的类型用 `@/types/router` 的 `AppRouteRecordRaw`，不是 vue-router 的 `RouteRecordRaw`（与项目里可选的 `redirect` 不兼容，vue-tsc 报 TS2322）
 - Confidence: high
 
+
 ## 2026-12-21 — 对话内的审批卡（ToolApprovalCard / AgentChat）与对应测试
 - Observation: `AgentChat.handleChunk` 的 `default` 分支把未知事件当正文追加，新事件的 JSON 载荷会直接显示成回答。`stream-events.ts` 是无依赖的纯模块，而 `agent.ts` 依赖 axios 实例——解析函数放在 `agent.ts` 里的话，组件测试没法在整体 mock `agent.ts` 的同时用真实解析器。VTU 的 `findComponent('.selector')` 返回 `WrapperLike`，`.vm` 过不了 vue-tsc；`findComponent({ name })` 对 `global.stubs` 里的对象替身匹配不到。会话模式是受控开关（`:model-value` + `@update:model-value`），确认框被取消时不会自动回弹。决定接口返回 false 只表示"已被别处处理或已超时"，卡片不能据此显示"已超时"
 - Action: 事件载荷类型与解析函数放 `stream-events.ts`，`agent.ts` 只留网络函数；组件从 `stream-events` 导入解析器，测试把 `agent.ts` 整体 mock 成"抓住回调"的桩（`vi.hoisted` 持有回调），再逐片喂事件。取替身实例写小助手 `stubOf(wrapper, selector)`（内部 `as VueWrapper`），用 `vm.$emit('update:modelValue', v)` 触发；带 `methods: { clear: vi.fn() }` 的替身给被父组件调方法的组件（如 `LumUploader.clear`）。"自动"（YOLO）切换前 `ElMessageBox.confirm`，取消则不改状态，且不落 localStorage。卡片加 `handled` 态（已在别处处理，等待执行结果），流里的结果事件优先于本地状态与倒计时；决定进行中忽略重复点击
 - Confidence: high
+
 
 ## 2026-12-22 — 触发器页的 Webhook 类型与一次性凭据对话框（Q2 B4）
 - Observation: vue-i18n 把 `{{payload}}` 当成插值语法，文案里要原样显示双花括号必须写字面量插值 `{'{{payload}}'}`；组件测试里 `useI18n` 被 mock 成 `key => key`，这种编译错误只有用真实 `createI18n` 渲染才暴露。模板里直接写导入的函数名（`<pre>{{ signingExample }}</pre>`）不会报错，渲染出来是函数源码而不是返回值。`el-dialog` 替身用 `v-if="modelValue"` 时，对话框里的 `ref="formRef"` 在对话框打开前是 null，`handleSubmit` 静默返回。`ElMessageBox.confirm` 的类型是重载联合，`vi.mocked(...).mockResolvedValue(...)` 要 `as never` 才过 vue-tsc
@@ -34,82 +32,97 @@
 - Action: Use `[System.IO.File]::WriteAllBytes` with UTF8 encoding for bulk file edits, or use the Edit tool instead of PowerShell
 - Confidence: high
 
+
 ## 2026-07-08 — vue-i18n in Tests
 - Observation: Components using `useI18n()` fail in tests with "Need to install with `app.use` function" if vue-i18n isn't mocked
 - Action: Add `vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))` to test files
 - Confidence: high
+
 
 ## 2026-12-18 — 表格/列表里的条件操作按钮（ToolApprovalActions）
 - Observation: `v-if="isX(row)"` 用普通布尔函数时，vue-tsc 不会收窄 `row.refId`（`string | undefined`），传给要求 `string` 的 prop 报 TS2322。测试里 `mount(Comp, { stubs })` 不生效，stubs 必须放在 `global.stubs`；给 `el-table-column` 做替身时用 `h()` + 插槽会因返回类型与 `h` 的 children 类型不兼容被 vue-tsc 拒绝。多行通知正文里的 `\n` 在弹层里会挤成一行
 - Action: 谓词写成类型守卫 `function isX(row): row is T & { refId: string }`，模板里 `v-if` 之后直接用 `row.refId`。替身写法：`{ data: () => ({ row }), template: '<div><slot :row="row" /></div>' }`。操作按钮根节点加 `@click.stop`，避免触发条目的点击（标记已读 / 跳转）。展示 `\n` 分隔的正文要加 `white-space: pre-line`
 - Confidence: high
 
+
 ## 2026-07-08 — Store Import Paths
 - Observation: Dark theme redesign reintroduced `@/stores/app` import paths that don't resolve
 - Action: Always use `@/stores` barrel export, not individual store files
 - Confidence: high
+
 
 ## 2026-07-09 — Fixed 布局的三大陷阱（方案 C → 方案 A 迁移）
 - Observation: Header/Sidebar 都用 `position: fixed` 导致：① z-index 战争（Sidebar 1001 > Header 1000 遮挡折叠按钮）② 需 margin-left + padding-top 手动补偿 ③ 三层 `overflow:hidden` 锁死横向滚动
 - Action: 中后台布局统一用 **flex**（方案 A）：`.lumina-layout { display: flex }` + Sidebar `flex-shrink:0` + Header `sticky` + `.main-container { flex:1; min-width:0 }`。`min-width:0` 是允许 flex 子项收缩的关键
 - Confidence: high
 
+
 ## 2026-07-09 — transition: all 的标准化替代
 - Observation: index.scss 有 13 处 `transition: all var(--lumina-transition-xxx)`，违反 DESIGN.md 且影响性能（触发不必要的重绘）
 - Action: 在 mixins.scss 加 `@mixin transition-colors($duration)` 和 `@mixin transition-interact($duration)`（含 transform），批量替换。Button 用 interact（有 translateY），其余用 colors
 - Confidence: high
+
 
 ## 2026-07-09 — 表格操作列 dropdown 折叠模式
 - Observation: prompt/workflow 主表 6 个按钮塞 280px 列，user 5 个塞 320px，英文 i18n 后更糟
 - Action: 按钮 ≥ 4 时，前 2 个高频按钮直接显示 + `el-dropdown` 折叠其余。`@command="(cmd, row) => handleRowCommand(cmd, row)"` 统一分发。列宽收到 180-200px。`v-permission` 在 `el-dropdown-item` 上同样生效
 - Confidence: high
 
-## 2026-07-09 — v2 设计语言迁移 "Studio Indigo"
-- Observation: v1 "Luminous"（紫×琥珀双色渐变 + 暗色唯一 + glow 泛滥）太花哨，不符合企业级定位
-- Action: 整体迁移到 Tailwind Indigo #4f46e5 单色 + 亮色默认/暗色可切 + 去 glow（改 focus ring）+ 去 button 渐变（改纯色）。variables.scss 完全重写，:root 为亮色，.dark 覆盖暗色。EP 的 dark/css-vars.css 已引入配合 .dark class
-- Confidence: high
 
 ## 2026-07-09 — 主题切换实现要点
 - Observation: 从"暗色唯一"改"亮色默认+暗色可切"时，scoped :root 重复定义会覆盖全局 token
 - Action: ① 删除 login/dashboard 的 scoped :root 重复定义（它们强制暗色）② app store 加 theme 状态 + applyTheme 操作 document.documentElement.classList ③ main.ts 在 pinia 后 initTheme() 恢复 localStorage ④ EP 的 dark/css-vars.css 配合 html.dark 自动切换 EP 组件
 - Confidence: high
 
+
 ## 2026-07-09 — LumTablePanel 迁移的标签嵌套陷阱
 - Observation: 从 el-card+el-table 迁移到 LumTablePanel 时，`</el-table></el-card>` 被替换为 `</LumTablePanel>`，但原来的最后一个 `</el-table-column>`（操作列关闭）仍保留，导致 `</el-table-column>` 出现两次，Vue SFC 编译报 "Invalid end tag"
 - Action: 迁移时检查操作列的 `</el-table-column>` 是否重复。vue-tsc 不报此错，只有 vite build 会报
 - Confidence: high
 
-## 2026-07-09 — 登录页暗色→亮色重做
-- Observation: 登录页整体是暗色设计（glow orbs + glass morphism + 暗色卡片/输入框 + 渐变按钮），简单替换颜色不够——整体视觉结构需要重做
-- Action: 完全重写：去 glow orbs/glass/渐变/pulse 动画，改用 --lumina-bg-page 浅灰背景 + 白色实色卡片 + 标准 EP 输入框 + 纯色按钮。493→210 行。间距/字体全部 token 化
-- Confidence: high
 
 ## 2026-07-09 — 废弃 CSS 清理时机
 - Observation: dashboard 迁移到 LumStatCard 后，28 处 stat-card CSS 成为死代码（129 行），但不影响功能。留着增加维护噪音
 - Action: 迁移组件后立即清理废弃 CSS，不要留到"以后"。用 PowerShell `[System.IO.File]::ReadAllLines` + 按行删除大范围 CSS 最可靠
 - Confidence: high
 
+
 ## 2026-07-20 — 功能迭代期的暗色硬编码残留
 - Observation: v1→v2 主题迁移做了 variables.scss 重写，但 dashboard/workflow designer 等后期加的功能页仍残留 v1 暗色硬编码（rgba(51,65,85)、rgba(15,23,42)、#dcdfe6、#fff 节点背景），亮色主题下是突兀深色横线/黑遮罩，暗色下 designer 节点是白块
 - Action: 加功能时颜色必须 grep 确认用了 token。批量扫描：`node` 脚本扫 `.vue`/`.scss` 的 `#[0-9a-f]` 和 `rgba(15|51|224...` 即可定位残留。loading 遮罩用 `var(--lumina-bg-mask)`，表格边框用 `var(--lumina-border-light)`
 - Confidence: high
+
 
 ## 2026-07-20 — 不存在的 token 与 CSS var 回退陷阱
 - Observation: webhooks.vue/api-tokens.vue 写了 `var(--lumina-bg-secondary, #f5f7fa)`，但 `--lumina-bg-secondary` 从未定义，永远回退 #f5f7fa 浅灰，暗色下刺眼。CSS var 带回退值会掩盖"token 不存在"的 bug
 - Action: 用 token 前先 grep variables.scss 确认存在。另外 `--lumina-text-inverse` 在暗色是 #0f172a（深色），印在饱和品牌色按钮上会丢对比度——品牌色上的白字必须用 `--lumina-text-on-brand`（亮暗同值 #fff）
 - Confidence: high
 
+
 ## 2026-09-17 — axios 拦截器对 blob 下载的误判
 - Observation: request.ts 响应拦截器统一按 R 结构解包（res.code === 200 判断），文件下载（responseType: 'blob'）没有 code 字段会掉进业务错误分支直接报"请求失败"
 - Action: 下载需求必须在拦截器最前面加 `if (response.config.responseType === 'blob') return response` 直通分支，调用方用 `res.data as Blob` + URL.createObjectURL 触发下载；不要为绕过拦截器另建 axios 实例（会丢 token 注入）
 - Confidence: high
+
 
 ## 2026-12-21 — 公开分享页 / 嵌入页 / 分享与身份管理面板（Q1 B3 + D5）
 - Observation: 公开页没有登录态，复用 `request.ts` 的 axios 实例会在 401 时清本地 Token 并跳 `/login`（分享 token 失效也会被误当登录失效）；`fetchEventSource` 的 `onopen` 能拿到 `X-Conversation-Id` 响应头（需后端 CORS `exposedHeaders` 才跨域可读）。iframe 嵌入被 `nginx.conf` 的 `X-Frame-Options: SAMEORIGIN` 拒绝——`/embed/` 必须单独 location 改 CSP `frame-ancestors *`（location 一旦写 add_header 就不再继承 server 级头）。Element Plus `el-input` 测试替身渲染 `<input>` 会把 textarea 也变成 input，多输入表单按 `findAll('input')` 下标取值要按实际渲染顺序；同文案按钮（"签发凭据"在页头与弹窗 footer 各一个）用 `findAll('button').find(text)` 会点到第一个。`defineExpose` 的 `computed` 在 VTU `wrapper.vm` 上自动解包，断言直接读值不再 `.value`
 - Action: 匿名 API 新建无拦截器的 `public-share.ts`（`fetch` + `fetchEventSource`，不自动重试，错误以 `PublicShareHttpError(status,message)` 抛出，视图同时处理非 2xx 与 body.code）；嵌入页单独 nginx location；管理面板/身份面板用 `usePermissionStore().hasPermission('agent:update')` 控制可编辑区，测试通过 `defineExpose` 暴露命令方法验证启停/重置/撤销/签发等交互，弹窗内按钮在 `.stub-dialog` 范围内查找
 - Confidence: high
 
+
 ## 2026-12-22 — 聊天页正文流式与过程归属（Q1 A1 加固）
 - Observation: 旧协议把模型正文与思考都塞在 `REASONING_CHUNK` 里，`finalText` 只在 `FINAL` 到达时一次性出现——"打字机效果"其实发生在折叠的推理区，且服务端每段结束会把全文重发一遍，推理区文本重复。正文增量（`TEXT_CHUNK`）不能直接 `+=` 到 `finalText`：`FINAL` 会再下发一遍全文，且工具调用之前的正文是过程叙述、不属于最终回答（落库只有 `FINAL`）
 - Action: 增量先进"未定稿正文"（`liveText`）并与 `finalText` 并排渲染；`TOOL_CALL_START` 到达时把 `liveText` 移入思考区、工具名进"工具调用"区；`FINAL` 用 `isStreamedTerminal`（忽略换行的后缀比较，与后端 AG-UI 编码器同一规则）识别已显示过的部分不重复追加，多段 `FINAL` 逐段保留；气泡的 `v-if` 必须包含 `liveText`，否则流中断时已输出正文随气泡消失。VTU 在 `onChunk` 之后断言 DOM 前要 `await flushPromises()`
+- Confidence: high
+
+
+## 2026-12-22 — 通道管理页与"个人中心 → IM 账号绑定"面板（Q2 B5）
+
+- Observation: 同一表单里"创建"与"编辑"两套凭据语义（创建必填 / 编辑留空=不改、填任一则整体替换）让 `el-form` 的 `validator` 不能只看单字段——必填项在编辑态整体留空时合法，但动了任意一项就必须填齐，单字段规则看不到"其它必填项是否留空"，要在提交处再做一次完整性检查并提示缺哪些键。`el-table-column` 替身不绑定 `row` 时插槽里的 `row.xxx` 直接抛 TypeError，要 `data: () => ({ row })`。`Record<ChannelType, ...>[row.channelType]` 在插槽 `row: any` 下报 TS7053，收窄成小函数 `typeTag(type)`。`el-table-column` 里 `@change` 用 `(cmd: string) =>` 写命令分发时，`defineExpose` 要额外暴露 `handleCopy` / `handleUnbind`（下拉里点不到的入口测试直接调）
+- Action: 编辑态凭据对话框顶部用 `el-alert` 写明"已配置：键名，全部留空保持不变；填任一则整体替换"；`validate-on-rule-change=false` + 提交时完整性检查（`secretsIncomplete`）。切换平台用 `resetSecretFields(form)` 清空上一家的键并 `clearValidate()`。表格列宽继续按 1440 视口 1074px 预算排（名称 110 / 平台 92 / Agent 110 / 回调 min 200 / 匿名 92 / 状态 78 / 时间 146 / 操作 190）。平台配置步骤在语言包里按平台存成 `
+` 分隔的一段文本，`setupSteps()` 拆成 `<ol>` 列表；i18n 测试同时校验中英文键一致（含嵌套 `secretHints`）与每条文案可编译且零告警
+- Observation（浏览器目检才发现）: `el-button type="primary" plain` 在亮色主题下是白字 + 透明底（`.el-button--primary` 的 `color: var(--lumina-text-on-brand)` 被 `&.is-plain` 只重置了背景）——凭据对话框里的"复制"按钮几乎看不见；`&.is-plain` 必须按按钮类型把文字换回对应强调色（`index.scss` 已修）
+- Action: 新增带 `plain` 的按钮后，在亮 / 暗两套主题下都目检一遍；`el-dialog` 里的复制按钮这种高频小控件尤其要看
+- Confidence: high
 - Confidence: high

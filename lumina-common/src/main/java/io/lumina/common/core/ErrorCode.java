@@ -123,6 +123,14 @@ public enum ErrorCode {
     AGENT_TRIGGER_WEBHOOK_RATE_LIMITED(429, 20085, "Webhook 请求过于频繁，请稍后重试"),
     AGENT_TRIGGER_WEBHOOK_TOO_LARGE(413, 20086, "Webhook 请求体过大"),
     AGENT_TRIGGER_WEBHOOK_DISABLED(409, 20087, "Webhook 触发器已停用"),
+    CHANNEL_NOT_FOUND(404, 20088, "通道不存在或回调地址已失效"),
+    CHANNEL_TYPE_INVALID(400, 20089, "不支持的通道类型"),
+    CHANNEL_CALLBACK_REJECTED(401, 20090, "通道回调校验失败"),
+    CHANNEL_SECRETS_INVALID(400, 20091, "通道平台凭据不完整或格式不对"),
+    CHANNEL_DISABLED(409, 20092, "通道已停用"),
+    CHANNEL_RATE_LIMITED(429, 20093, "消息过于频繁，请稍后再试"),
+    CHANNEL_BIND_CODE_INVALID(400, 20094, "绑定码无效或已过期"),
+    CHANNEL_BIND_CODE_LOCKED(429, 20095, "绑定尝试次数过多，请稍后再试"),
 
     // -- Tool 20050-20099 --
     TOOL_NOT_FOUND(404, 20050, "工具不存在"),

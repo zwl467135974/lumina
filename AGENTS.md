@@ -125,6 +125,8 @@
 - [ ] **数据持久化**: 新采集的数据（token/metadata/usage）必须确认写入 DB，不能只留在内存或 ExecuteResult
 - [ ] **API 路径**: RESTful 命名 + 检查 Gateway 路由是否覆盖
 - [ ] **编译验证**: `mvn compile` 通过
+- [ ] **线程池 Bean 声明类型**: 新增线程池 Bean 的声明返回类型保持 `Executor`（与 auditExecutor / agentTaskExecutor 一致）；声明成 `ThreadPoolTaskExecutor` 会让 Spring Boot 不再创建 `applicationTaskExecutor`，Flowable 流程引擎按名强依赖它，应用起不来
+- [ ] **Lombok 实体的便捷方法**: `@Data` 实体不要手写 `isXxx()` 与字段 getter 同名（如 `isEnabled()` 撞 `getEnabled()`）——MyBatis 反射抛 ambiguous getter，插入 / 查询全失败；用 `ChannelEntityMappingTest` 里的 `Reflector` 方式在单测里守护
 
 ## Git 推送规则
 

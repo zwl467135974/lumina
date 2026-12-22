@@ -47,7 +47,8 @@ class ControllerPermissionTest {
             "FileController",            // 文件：按属主与租户校验
             "LongTermMemoryController",  // 长期记忆：按 Agent 归属校验
             "PublicShareController",     // 公开分享：凭分享 token 访问，服务层校验 token/启用/过期/租户并限频，强制 PLAN 模式
-            "WebhookTriggerController"   // Webhook 入站：凭触发器签名密钥访问，服务层校验 HMAC/时间窗/nonce 防重放/启用/租户并限频
+            "WebhookTriggerController",   // Webhook 入站：凭触发器签名密钥访问，服务层校验 HMAC/时间窗/nonce 防重放/启用/租户并限频
+            "ChannelCallbackController"   // IM 通道回调：凭平台签名 / 加密访问，适配器验签解密，服务层校验启用/租户并去重限频
     );
 
     private static List<Class<?>> controllerClasses() {

@@ -75,6 +75,12 @@
 | `LUMINA_SHARE_RATE_LIMIT` | `20` | 公开分享对话限频：每分享每访客 IP 每分钟最大请求数 |
 | `LUMINA_TRIGGER_WEBHOOK_RATE_LIMIT` | `60` | 入站 Webhook 触发器限频：每触发器每来源 IP 每分钟最大请求数（签名校验之前先计数；`<=0` 不限制，超出 429） |
 | `LUMINA_TRIGGER_WEBHOOK_MAX_BODY_BYTES` | `65536` | 入站 Webhook 请求体上限（字节；超出返回 413，不读入内存） |
+| `LUMINA_CHANNEL_RATE_LIMIT` | `20` | 入站通道限频：每通道每平台用户每分钟最大消息数（`<=0` 不限制；超限消息丢弃并提示一次） |
+| `LUMINA_CHANNEL_MAX_BODY_BYTES` | `65536` | IM 平台回调请求体上限（字节；超出返回 400，不读入内存） |
+| `LUMINA_CHANNEL_SEEN_TTL_SECONDS` | `600` | IM 消息去重窗口（秒）：平台重试同一条消息只处理一次 |
+| `LUMINA_CHANNEL_BIND_CODE_TTL_SECONDS` | `600` | IM 账号绑定码有效期（秒），一次性 |
+| `LUMINA_CHANNEL_BIND_MAX_ATTEMPTS` | `5` | 同一 IM 发送者连续输错绑定码的上限（超过后一个有效期内拒绝再试） |
+| `LUMINA_CHANNEL_WORKER_CORE_SIZE` / `LUMINA_CHANNEL_WORKER_MAX_SIZE` | `8` / `32` | 通道线程池：回调线程只验签入队，Agent 执行在独立线程池（满了直接拒绝并提示稍后重试） |
 | `MCP_SERVER_ENABLED` | `true` | Lumina 作为 MCP Server（`POST /mcp`，Streamable HTTP 无状态；关闭后端点、Servlet、守卫一并不装配） |
 | `MCP_SERVER_ENDPOINT` | `/mcp` | MCP 端点路径；修改时 `lumina-gateway.yaml` 的路由 `lumina-agent-mcp-server-route` 与 JWT 白名单 `/mcp` 必须同步 |
 | `MCP_SERVER_ALLOWED_ORIGINS` | (空) | 允许的浏览器来源（逗号分隔）；带 `Origin` 的请求必须命中，否则 403（防 DNS rebinding） |

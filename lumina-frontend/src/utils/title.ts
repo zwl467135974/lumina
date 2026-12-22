@@ -42,6 +42,7 @@ const titleKeyMap: Record<string, string> = {
   '长期记忆': 'menu.memory',
   '定时触发器': 'menu.trigger',
   '触发器': 'menu.trigger',
+  '通道': 'menu.channel',
   'Webhook 订阅': 'menu.webhook',
   'API Token': 'menu.apiToken'
 }

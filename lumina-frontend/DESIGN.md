@@ -145,6 +145,11 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - `el-alert(type="warning" show-icon)` 说明"只显示一次" + 若干"标签 + 等宽代码 + 复制按钮"行（背景 `--lumina-bg-elevated`）+ 可选的 `pre` 示例块
 - 密钥只放在对话框自己的状态里，`@close` 清空，不进列表数据、不进 localStorage；示例文本用 `$SECRET` 占位符，不放真实密钥
 
+### 只进不出的平台凭据（入站通道页）
+- 平台凭据（钉钉 appSecret / 企微 aesKey / 飞书 encryptKey…）后端不回显：编辑对话框顶部 `el-alert(info)` 写明"已配置：键名，全部留空保持不变；填任一则整体替换"，输入框标签直接用凭据键名（等宽）+ 下方一行用途提示
+- 回调地址对话框沿用"一次性凭据对话框"的排版，额外用 `<ol>` 列出该平台的配置步骤（语言包里按平台存成 `\n` 分隔的一段文本，`setupSteps()` 拆开）
+- 个人自助的"IM 账号绑定"放在个人中心页签（`ChannelBindingPanel`），一次性绑定码对话框只显示一次、`@close` 清空
+
 ### Buttons (v2 — 纯色企业级)
 - Primary: `background: var(--lumina-primary)` 纯色，hover 变 `--lumina-primary-dark`
 - **去渐变、去微光伪元素、去 glow shadow、去 translateY**

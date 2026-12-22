@@ -276,6 +276,86 @@
   目检中修了两处——切换类型时整张表被立即校验（`validate-on-rule-change`）、加列后表格超出容器
 - 后端全量回归：1721 项通过（14 跳过，0 失败）；前端 299 项通过，`vue-tsc` 与 `vite build` 通过
 
+#### B5 入站通道（钉钉 / 企业微信 / 飞书对话入口）
+
+- **通道抽象（`io.lumina.agent.channel`）**：`InboundChannel` SPI（`type / requiredSecretKeys / optionalSecretKeys / validateSecrets /
+  parse / ack / send / verify / maxMessageChars`）+ `InboundChannelRegistry`；三个适配器：
+  - `DingTalkChannel`：`timestamp`（±1 小时）+ `sign = Base64(HMAC-SHA256(appSecret, timestamp + "\n" + appSecret))` 验签；只收 `text`，
+    群聊必须 `isInAtList`；用 `sessionWebhook` 主动发 markdown（回复地址限定 `https://*.dingtalk.com`，不跟随重定向）；
+    "验证凭据"调 `oauth2/accessToken`
+  - `WeComChannel`：`msg_signature = sha1(sort(token, timestamp, nonce, encrypt))`；GET `echostr` 地址验证；POST 支持 XML（`<Encrypt>`）
+    与 JSON（`encrypt`）载体，AES-256-CBC + 32 字节分组 PKCS#7 解密并校验 `receiveid == corpId`（明文 XML 解析关 DTD / 外部实体）；
+    `message/send` 发 markdown（access_token 按 `sha256(corpId\nsecret)` 缓存）；应答纯文本 `success`
+  - `FeishuChannel`：事件 v2 `im.message.receive_v1`，`header.token` 校验、`encrypt` 体解密（AES-256-CBC，密钥 SHA-256(encryptKey)）、
+    `X-Lark-Signature` 校验；`url_verification` 回 `challenge`；群聊必须 @ 机器人并去掉 `@_user_N` 占位；
+    `im/v1/messages/{id}/reply` 回 `interactive` 卡片（失败退回按 `chat_id` 发文本）；`baseUrl` 只接受飞书 / Lark 官方域名
+  - 三个适配器共用 `ChannelHttp`（JDK HttpClient，连接 5s / 请求 15s、不跟随重定向）与 `ChannelTokenStore`（平台 token 经
+    `RedisCacheManager` 共享缓存，Redis 不可用时降级直取）；token 失效类错误码清缓存重试一次
+- **公开回调** `GET|POST /api/v1/public/channels/{type}/{token}`（`ChannelCallbackController`，白名单 `/api/v1/public/channels/**`）：
+  定位（未知或类型不符 404）→ 验签解密（失败 401，详细原因只进日志）→ 启用状态与租户可用性（409，验签之后才看）→ 握手验证原样应答 /
+  无需处理按成功应答 / 去重后入队并立即应答；拒绝返回真实 HTTP 状态码（非 GET/POST 显式 405），请求体超限 400 不读入内存；
+  应答体按 UTF-8 字节写出（企微要纯文本 `success`、飞书要 JSON）
+- **调度**（`InboundMessageDispatcherImpl`）：回调线程只去重（`lumina:channel:seen:*`，600s）与入队，处理在独立线程池
+  `channelExecutor`（队列 0 + AbortPolicy，满了直接拒并回"稍后重试"）；同一发送者串行；顺序：每通道每用户限频（超限丢弃、只在刚好超限
+  那一条提示一次）→ 指令（帮助 / 绑定 / 解绑 / 新对话，忽略大小写与句尾标点）→ 身份解析（绑定用户用本人身份与通道会话模式；未绑定按
+  `allow_unbound` 匿名并强制 PLAN，否则回绑定指引）→ 会话映射（超时 / 属主变更新开一轮；私聊新开一轮先发欢迎语）→
+  `executeAgentStream` 只取 FINAL / ERROR 分片（`TOOL_APPROVAL_REQUIRED` 提示一次）→ 按平台上限分片主动回复；业务异常换算成友好提示；
+  每条被调度的消息写 `inbound_channel / EXECUTE / requestMethod=IM` 审计（不记内容），指标 `agent.channel.message / process / callback`
+- **身份绑定**：一次性绑定码（`XXXX-XXXX`，40 bit，Redis 600s，值绑定到签发人 + 租户，消费即删；输错按发送者计数 5 次锁定）；
+  `POST /api/v1/channels/bindings/{channelId}/bind-code`（`agent:execute`，普通用户自助）；绑定 / 解绑同时作废该发送者的会话映射；
+  解绑渠道三条：IM 指令、管理员、用户自助；绑定用户身份优先取登录态快照、缺失或跨租户回源数据库，停用 / 不存在拒绝
+- **数据模型（V67）**：`lumina_inbound_channel`（凭据 AES-GCM 密文 `secrets_enc`，`callback_token` 唯一）、`lumina_channel_identity`
+  （`(channel_id, platform_user_id)` 唯一）、`lumina_channel_conversation`（`(channel_id, platform_chat_id, platform_user_id)` 唯一）；
+  权限种子 `agent:channel`（菜单"通道"，授 SUPER_ADMIN 与 TENANT_ADMIN）
+- **管理接口** `InboundChannelController`（`/api/v1/agents/channels`，`agent:channel`，`@Audit(module="inbound_channel")`）：
+  创建 / 分页 / 详情 / 更新（类型不可改；secrets 传了就整体替换）/ 删除（级联清绑定与映射）/ 轮换回调地址 / 验证凭据 / 绑定分页 / 解绑 /
+  会话分页；`ChannelBindingController`（`/api/v1/channels/bindings`，`agent:execute`）：可绑定通道、我的绑定、签发绑定码、解绑我的。
+  凭据明文任何响应都不回显（只给 `secretKeys`）；新增 `ErrorCode` `CHANNEL_*`（20088–20095）
+- **前端**：通道管理页（`/agent/channels`，菜单"通道"：列表 / 新建编辑（凭据不回显、全部留空保持原值、填任一则整体替换）/
+  回调地址与平台配置步骤对话框 / 验证凭据 / 轮换地址 / 启停 / 账号绑定与会话记录弹窗）；个人中心新增"IM 账号绑定"页签
+  （`ChannelBindingPanel`：可绑定通道、绑定状态、一次性绑定码、解绑）；i18n 中英文案（`channel.*`、`binding.*`、`menu.channel`、`profile.imBinding`）
+- 配置 `lumina.channel.*`（限频 / 请求体上限 / 去重窗口 / 绑定码 TTL 与尝试上限 / 消息上限 / 线程池），环境变量 `LUMINA_CHANNEL_*`；
+  网关新增 `lumina-agent-channel-binding-route`（`/api/v1/channels/**`）；配置说明、`.env.example`、`.env.standalone.example`、nacos README 同步；
+  冒烟脚本 `scripts/channel/channel_smoke.sh`
+- **两个排查出来的坑**：① 通道线程池 Bean 的声明类型须保持 `Executor`——声明成 `ThreadPoolTaskExecutor` 时 Spring Boot 不再创建
+  `applicationTaskExecutor`，Flowable 流程引擎按名强依赖它导致应用起不来（集成测试暴露）；② Lombok `@Data` 实体不要手写
+  `isXxx()` 与字段 getter 同名（`isEnabled()` 撞 `getEnabled()`），MyBatis 反射抛 "ambiguous getter" 导致插入全失败（真进程冒烟暴露），
+  新增 `ChannelEntityMappingTest` 用 MyBatis `Reflector` 守护；另修复绑定用户的指令（如解绑）审计归属落到匿名上下文的问题
+- 测试：business-agent +148（适配器 65，其中 `ChannelCryptoTest` 用企业微信官方文档的签名 / 密文已知答案逐字节比对；调度器 26、
+  回调服务 8、回调控制器 6、绑定服务 17、会话映射 8、通道管理 16、实体反射 2），对齐测试 +2 并更新 `ControllerPermissionTest.EXEMPT`
+  与网关白名单用例；前端 +39（表单与 DTO 12、通道页 15、绑定面板 4、i18n 8），路由权限用例补 `AgentChannels`；设计文档
+  `docs/zh/design/B5-入站通道设计方案.md`
+
+#### B5 验收记录（单体模式真实进程，2026-12-22 16:26–16:31）
+
+模型同 Q1（`deepseek-v4.1-flash-1214`，Key 仅经环境变量传入）。`scripts/channel/channel_smoke.sh` 155 项全部通过（进程带
+`LUMINA_CHANNEL_RATE_LIMIT=3`），结束时库与 Redis 恢复到冒烟前（通道 / 绑定 / 映射 / 会话 / 消息 / 链路 / 工具用量 / 审计行数与最大 id
+均回到起点，`lumina:channel:*` 键清除；通道流程不产生 `agent_task` 行）：
+
+- 通道管理：创建（凭据加密入库、响应只给键名、`secrets_enc` 不含明文、默认值、43 字符回调标识）；类型非法 / 缺必填凭据 / 未知凭据键 /
+  不存在的 Agent 均被拒；列表不回显凭据；"验证凭据"调真钉钉接口返回失败说明且不回显凭据；不带 secrets 更新密文不变
+- 钉钉回调（假密钥自签名）：未知地址 404、类型不符 404、PUT 405、缺签名头 / 过期时间戳 / 错签名 / 错时间戳签名 401、未签名的管理接口约定不受影响；
+  群聊未 @ / 非文本消息 200 应答但不产生审计；未绑定且不允许匿名 → 拒绝（无会话、审计 `rejected`）；允许匿名 → 真实模型回答并落库
+  （匿名会话无属主、用户 + 助手消息、审计 `username=channel#{id}:s2`）；第二条消息复用同一会话（`message_count=2`）；"新对话"删映射；
+  "帮助"不建会话；伪造 `sessionWebhook` 域名被白名单拦下（日志"回复地址不在平台域名内"）；限频：3 条放行、第 4 条 `rate_limited` 并打限频日志；
+  停用后真签名 409、伪造签名仍 401；轮换凭据旧密钥 401 新密钥 200；轮换地址旧地址 404 新地址 200
+- 身份绑定：签发绑定码（格式 / TTL 600）→ "绑定 CODE" 后绑定到签发人、Redis 绑定码被消费；同一绑定码复用不再绑任何人；
+  绑定后消息以 `admin` 身份执行（会话 `user_id=1`、审计 `user_id=1 username=admin`）；管理接口能查到绑定（带用户名）与会话映射；
+  "解绑"清绑定与会话映射，审计仍归到 `admin`
+- 企业微信（现场生成 43 位 aesKey）：`echostr` 地址验证解密回显；加密 XML 与 JSON 两种载体均被解密并走真实模型；错误签名 / 错 token /
+  另一个 corpId 的密文均 401；非文本消息 `success` 应答且不产生审计
+- 飞书（配置 Encrypt Key）：明文 `url_verification` 回 `challenge`、错 token 401；明文事件与"加密体 + 正确签名头"均被受理并走真实模型；
+  坏签名 / 错 encryptKey 密文 401；群聊未 @ 机器人、机器人自己的消息 200 应答且不产生审计
+- 落库与审计：`inbound_channel` 的 IM 审计行数与被调度消息数一致（管理动作的审计同模块但 `request_method` 不同，不混入计数）；回复发送失败（假凭据必然失败）
+  被吞掉且审计仍记为 `replied`
+- **真实模型偶发**：冒烟中一次模型调用卡了 5 分钟才失败（引擎记"流式执行失败"），通道侧仍把错误说明回复出去并记 `replied`——
+  通道链路不受影响；冒烟脚本的等待窗口据此调到 300 秒
+- 后端全量回归：1908 项运行（14 跳过，0 失败，0 错误）；前端 338 项通过，`vue-tsc` 与 `vite build` 通过
+- 前端浏览器目检（亮 / 暗两套主题，1440 视口）：列表 8 列在 1074px 容器内不换行不截断；创建 / 编辑对话框（平台切换、凭据提示、
+  编辑态"已配置，留空则不修改"）、回调地址对话框（地址 + 复制 + 平台配置步骤）、验证凭据结果、删除确认、个人中心"IM 账号绑定"
+  页签与绑定码对话框均正常。**目检发现并修复**：亮色主题下 `el-button type="primary" plain` 沿用品牌底上的白字，透明底上看不见——
+  在 `index.scss` 的 plain 按钮里按类型补回强调色（触发器页凭据对话框的复制按钮一并受益）；目检用的通道已从界面删除，库恢复基线
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

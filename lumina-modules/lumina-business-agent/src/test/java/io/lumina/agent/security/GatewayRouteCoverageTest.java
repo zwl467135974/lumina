@@ -114,6 +114,17 @@ class GatewayRouteCoverageTest {
                 .contains(endpoint);
     }
 
+    /**
+     * IM 平台回调是服务器到服务器的调用，没有登录态：网关必须跳过 JWT，否则钉钉 / 企微 / 飞书的回调
+     * 一律 401（企微配置回调地址时直接报"URL验证失败"）。访问控制由适配器验签解密承担。
+     */
+    @Test
+    void channelCallbackSkipsJwtAuthentication() throws IOException {
+        assertThat(gatewayWhitelist())
+                .as("IM 通道回调 /api/v1/public/channels/** 不在 JWT 白名单里")
+                .contains("/api/v1/public/channels/**");
+    }
+
     @SuppressWarnings("unchecked")
     private static List<String> gatewayWhitelist() throws IOException {
         Map<String, Object> config;

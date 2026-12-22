@@ -56,6 +56,7 @@ const expected: Record<string, string[]> = {
   AgentEdit: ['agent:update'],
   AgentTasks: ['agent:list', 'agent:execute'],
   AgentTriggers: ['agent:trigger'],
+  AgentChannels: ['agent:channel'],
   AgentTrace: ['agent:trace'],
   Knowledge: ['knowledge:list'],
   MonitorTools: ['monitor'],

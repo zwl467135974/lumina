@@ -180,6 +180,12 @@ spring:
           predicates: [Path=/api/v1/public/**]
           filters: [StripPrefix=0]
 
+        # IM 账号绑定路由（普通用户自助绑定钉钉 / 企微 / 飞书账号，需登录 + agent:execute）
+        - id: lumina-agent-channel-binding-route
+          uri: lb://lumina-agent-service
+          predicates: [Path=/api/v1/channels/**]
+          filters: [StripPrefix=0]
+
         # 通知中心路由（随 base 服务部署）
         - id: lumina-notification-route
           uri: lb://lumina-business-base
@@ -240,6 +246,8 @@ lumina:
       - /api/v1/public/shares/**
       # Webhook 入站触发：跳过 JWT 认证，凭 HMAC 签名触发（服务层校验签名/时间窗/防重放/启用/租户并限频）
       - /api/v1/public/webhooks/**
+      # IM 通道回调：跳过 JWT 认证，凭平台签名 / 加密访问（适配器验签解密，服务层校验启用/租户并去重限频）
+      - /api/v1/public/channels/**
   gateway:
     cors:
       # 生产环境务必改为实际前端域名，禁止通配符

@@ -69,13 +69,21 @@ class PermissionEnforcementWiringTest {
                 "/api/v1/agents/triggers",    // 定时触发器
                 "/api/v1/ab-tests",           // A/B 测试
                 "/api/v1/tools/stats",        // 工具监控
-                "/api/v1/agent-traces"        // 推理追踪
+                "/api/v1/agent-traces",       // 推理追踪
+                "/api/v1/agents/channels"     // 入站通道管理（租户级功能，普通用户只走自助绑定）
         };
         for (String path : paths) {
             mockMvc.perform(as(get(path), "TENANT_USER", "agent:list,agent:execute"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.code").value(403));
         }
+    }
+
+    @Test
+    void tenantUserCanSelfServiceBindImAccounts() throws Exception {
+        // 绑定是"把自己的 IM 账号关联到自己的 Lumina 账号"，与对话入口同一权限即可
+        mockMvc.perform(as(get("/api/v1/channels/bindings/options"), "TENANT_USER", "agent:list,agent:execute"))
+                .andExpect(jsonPath("$.code").value(200));
     }
 
     @Test

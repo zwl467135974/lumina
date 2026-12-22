@@ -75,6 +75,13 @@
           </el-form>
         </el-card>
       </el-tab-pane>
+
+      <!-- IM 账号绑定：普通用户自助（需 agent:execute） -->
+      <el-tab-pane :label="t('profile.imBinding')" name="imBinding">
+        <el-card shadow="never">
+          <ChannelBindingPanel />
+        </el-card>
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -87,6 +94,7 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useUserStore, useAppStore } from '@/stores'
 import { updateUser, changePassword } from '@/api/modules/system-user'
 import { PageHeader } from '@/components/common'
+import ChannelBindingPanel from '@/views/channel/ChannelBindingPanel.vue'
 
 const { t, locale } = useI18n()
 const router = useRouter()

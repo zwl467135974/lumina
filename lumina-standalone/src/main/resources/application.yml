@@ -171,6 +171,8 @@ lumina:
       - /api/v1/public/shares/**
       # Webhook 入站触发（匿名凭 HMAC 签名，服务层校验签名/时间窗/nonce 防重放/启用/租户并限频）
       - /api/v1/public/webhooks/**
+      # IM 通道回调（钉钉 / 企微 / 飞书匿名回调，适配器验签解密，服务层校验启用/租户并去重限频）
+      - /api/v1/public/channels/**
       - /actuator/health
       - /actuator/info
 
@@ -188,6 +190,24 @@ lumina:
   share:
     # 每分享每访客 IP 每分钟最大对话请求数
     rate-limit-per-minute: ${LUMINA_SHARE_RATE_LIMIT:20}
+
+  # 入站通道（B5：钉钉 / 企业微信 / 飞书作为对话入口，回调 /api/v1/public/channels/{type}/{token}）
+  channel:
+    # 每通道每平台用户每分钟最大消息数（<=0 不限制）
+    rate-limit-per-minute: ${LUMINA_CHANNEL_RATE_LIMIT:20}
+    # 回调请求体上限（字节），超出直接 400，不读入内存
+    max-body-bytes: ${LUMINA_CHANNEL_MAX_BODY_BYTES:65536}
+    # 平台重试同一条消息的去重窗口（秒）
+    seen-ttl-seconds: ${LUMINA_CHANNEL_SEEN_TTL_SECONDS:600}
+    # 绑定码有效期（秒），一次性
+    bind-code-ttl-seconds: ${LUMINA_CHANNEL_BIND_CODE_TTL_SECONDS:600}
+    # 同一发送者连续输错绑定码的上限
+    bind-max-attempts: ${LUMINA_CHANNEL_BIND_MAX_ATTEMPTS:5}
+    worker:
+      # 回调线程只验签入队；Agent 执行在独立线程池，满了直接拒绝（不让回调线程自己跑）
+      core-pool-size: ${LUMINA_CHANNEL_WORKER_CORE_SIZE:8}
+      max-pool-size: ${LUMINA_CHANNEL_WORKER_MAX_SIZE:32}
+      keep-alive-seconds: 60
 
   # 文件存储（默认本地磁盘，无 MinIO 依赖）
   storage:
