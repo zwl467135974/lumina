@@ -23,9 +23,9 @@
 
 | 文件 | Nacos Data ID | 服务 | 内容 |
 |------|---------------|------|------|
-| `lumina-gateway.yaml` | `lumina-gateway.yaml` | Gateway (8080) | 网关路由 + Redis + JWT + 限流 + 网关信任令牌（`lumina.security.gateway.token`） |
+| `lumina-gateway.yaml` | `lumina-gateway.yaml` | Gateway (8080) | 网关路由 + Redis + JWT + 限流 + 网关信任令牌（`lumina.security.gateway.token`）；MCP Server 端点路由 `lumina-agent-mcp-server-route`（`Path=/mcp`，只接受 sk- Token） |
 | `lumina-business-base.yaml` | `lumina-business-base.yaml` | Base (8082) | MySQL + Flyway + MyBatis + JWT |
-| `lumina-agent-service.yaml` | `lumina-agent-service.yaml` | Agent (8081) | MySQL + RocketMQ + LLM + RAG + 存储 + 工具安全与审批（`lumina.agent.tool.security`，默认非只读操作需确认；回退 `ask-non-readonly: false`） |
+| `lumina-agent-service.yaml` | `lumina-agent-service.yaml` | Agent (8081) | MySQL + RocketMQ + LLM + RAG + 存储 + 工具安全与审批（`lumina.agent.tool.security`，默认非只读操作需确认；回退 `ask-non-readonly: false`）+ MCP 服务端（`lumina.mcp.server`） |
 
 ## Nacos 配置
 
@@ -73,6 +73,10 @@
 | `ROCKETMQ_NAME_SERVER` | `localhost:9876` | RocketMQ NameServer（broker 不可用时消费者后台重试，见配置说明"RocketMQ 消费者韧性"） |
 | `ROCKETMQ_AUDIT_LOG_ENABLED` | `true` | 审计日志消费者是否启用（关闭时审计落库走本地事件） |
 | `LUMINA_SHARE_RATE_LIMIT` | `20` | 公开分享对话限频：每分享每访客 IP 每分钟最大请求数 |
+| `MCP_SERVER_ENABLED` | `true` | Lumina 作为 MCP Server（`POST /mcp`，Streamable HTTP 无状态；关闭后端点、Servlet、守卫一并不装配） |
+| `MCP_SERVER_ENDPOINT` | `/mcp` | MCP 端点路径；修改时 `lumina-gateway.yaml` 的路由 `lumina-agent-mcp-server-route` 与 JWT 白名单 `/mcp` 必须同步 |
+| `MCP_SERVER_ALLOWED_ORIGINS` | (空) | 允许的浏览器来源（逗号分隔）；带 `Origin` 的请求必须命中，否则 403（防 DNS rebinding） |
+| `MCP_SERVER_ALLOWED_HOSTS` | (空) | 允许的 `Host` 头（含端口，逗号分隔）；留空不校验，生产建议配置 |
 | `NOTIFICATION_EMAIL_ENABLED` | `false` | 是否启用邮件通知渠道（EMAIL 类 webhook 的 url 为收件人邮箱） |
 | `NOTIFICATION_EMAIL_HOST` / `NOTIFICATION_EMAIL_PORT` | (空) / `587` | SMTP 服务器与端口（587=STARTTLS，465=SMTPS） |
 | `NOTIFICATION_EMAIL_USERNAME` / `NOTIFICATION_EMAIL_PASSWORD` | (空) | SMTP 认证凭据（用户名留空表示匿名发信） |

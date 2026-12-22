@@ -144,4 +144,79 @@ class ApiTokenAuthGlobalFilterTest {
         verify(chain).filter(exchange);
         verify(validationClient, never()).validate(any());
     }
+
+    // ==================== MCP Server 端点 /mcp ====================
+
+    private static MockServerWebExchange mcpRequest(String path, String authorization) {
+        MockServerHttpRequest.BaseBuilder<?> request = MockServerHttpRequest.post(path);
+        if (authorization != null) {
+            request.header(HttpHeaders.AUTHORIZATION, authorization);
+        }
+        return MockServerWebExchange.from(request.build());
+    }
+
+    @Test
+    void openApiPathsCoverOpenAiAndTheMcpServerButNotLookAlikes() {
+        assertThat(ApiTokenAuthGlobalFilter.isOpenApiPath("/v1/models")).isTrue();
+        assertThat(ApiTokenAuthGlobalFilter.isOpenApiPath("/v1/chat/completions")).isTrue();
+        assertThat(ApiTokenAuthGlobalFilter.isOpenApiPath("/mcp")).isTrue();
+        assertThat(ApiTokenAuthGlobalFilter.isOpenApiPath("/mcp/")).isTrue();
+        // 只是前缀相似的路径不能被当成开放 API（否则会绕过 JWT 认证）
+        assertThat(ApiTokenAuthGlobalFilter.isOpenApiPath("/mcpx")).isFalse();
+        assertThat(ApiTokenAuthGlobalFilter.isOpenApiPath("/api/v1/mcp/servers")).isFalse();
+        assertThat(ApiTokenAuthGlobalFilter.isOpenApiPath("/api/v1/agents")).isFalse();
+        assertThat(ApiTokenAuthGlobalFilter.isOpenApiPath("/")).isFalse();
+    }
+
+    @Test
+    void mcpEndpointIsUnreachableWithoutAnApiKey() {
+        MockServerWebExchange exchange = mcpRequest("/mcp", null);
+
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        // /mcp 在 JWT 白名单里：没有 sk- Token 时既不能匿名通过，也不能拿 JWT 顶替
+        verify(chain, never()).filter(any());
+        verify(validationClient, never()).validate(any());
+    }
+
+    @Test
+    void mcpEndpointDoesNotAcceptAJwtInPlaceOfAnApiKey() {
+        MockServerWebExchange exchange = mcpRequest("/mcp", "Bearer eyJhbGciOiJIUzI1NiJ9.payload.signature");
+
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain, never()).filter(any());
+        verify(validationClient, never()).validate(any());
+    }
+
+    @Test
+    void mcpEndpointRejectsAnInvalidApiKey() {
+        MockServerWebExchange exchange = mcpRequest("/mcp", "Bearer sk-bad");
+        when(validationClient.validate("sk-bad")).thenReturn(Mono.empty());
+
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void mcpEndpointForwardsAValidatedTokenWithItsScopes() {
+        ApiTokenUser owner = tokenOwner();
+        owner.setScopes("agent:execute,workflow:execute");
+        MockServerWebExchange exchange = mcpRequest("/mcp", "Bearer sk-ok");
+        when(validationClient.validate("sk-ok")).thenReturn(Mono.just(owner));
+        ArgumentCaptor<ServerWebExchange> downstream = ArgumentCaptor.forClass(ServerWebExchange.class);
+        when(chain.filter(downstream.capture())).thenReturn(Mono.empty());
+
+        StepVerifier.create(filter.filter(exchange, chain)).verifyComplete();
+
+        // scope 即下游 MCP 工具的权限来源（已在 base 侧收敛到属主权限之内）
+        assertThat(downstream.getValue().getRequest().getHeaders().getFirst("X-Permissions"))
+                .isEqualTo("agent:execute,workflow:execute");
+        assertThat(downstream.getValue().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo("7");
+        assertThat(downstream.getValue().getRequest().getURI().getPath()).as("StripPrefix=0，路径原样透传").isEqualTo("/mcp");
+    }
 }

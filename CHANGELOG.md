@@ -161,6 +161,77 @@
 
 - 后端全量回归：1609 项通过（14 跳过，0 失败；Q1 初版 1589 + A1 加固 20），前端 272 项通过（29 文件），`vue-tsc --noEmit` 与 `pnpm build` 通过
 
+### 路线图 Q2：供给方定位（A2 / B4 / B5）
+
+#### 安全修复：API Token 的 scope 不能超过属主权限
+
+- **问题**：`ApiTokenServiceImpl.createToken` 把 DTO 里的 `scopes` 原样落库、校验时原样下发——任何能建 Token 的用户都能给自己签任意
+  scope。此前 sk- 令牌只被 `/v1/**` 认可（只看 `agent:execute`），影响面有限；MCP 服务端把 `workflow:execute` 等更多权限带到 sk- 面之后，
+  这个缺口就成了提权路径
+- **签发**：scope 去空白、去重，逐项校验不超过创建者自己的权限（`BaseContext.hasPermission`，支持通配），否则 403
+  `API_TOKEN_SCOPE_EXCEEDS_OWNER`（`errCode=1008`）并列出超出的项
+- **校验**：每次校验（含缓存命中）都与属主当前权限取交集——`UserIdentityService.currentPermissions`（优先身份快照，无快照回源数据库，
+  超级管理员折叠为 `*`）。缓存里始终保存 Token 自身申请的 scope；属主权限被收回则 Token 立即失去对应 scope，不等 5 分钟缓存过期；
+  属主重新获得权限后自动恢复。Agent 凭据不走属主收敛（scope 由凭据签发规则约束）
+- **存量 Token**：升级前签发、超出属主权限的不会沿用，也不会整体作废——收敛为交集（可能为空）
+- 测试：base +13（`ApiTokenServiceImplScopeTest` 13）、`UserIdentityServiceImplTest` +5
+
+#### 依赖对齐：MCP SDK 0.11.3 → 0.17.0
+
+- **原因**：AgentScope 2.0.0 自己声明 `json-schema-validator 2.0.0`（`ToolValidator` 用 2.x API），MCP SDK 0.11.3 的服务端路径依赖
+  1.5.7（`SpecVersion$VersionFlag`）——同一类路径上二者只能活一个：服务端 Bean 构造时 `NoClassDefFoundError`；把 networknt 钉回 1.x
+  会打断 AgentScope 的工具参数校验（核心执行路径）。对齐到 AgentScope 声明的 0.17.0 后冲突消失（`mcp-json-jackson2` → networknt 2.0.0）
+- **差异**：客户端仅 `StdioClientTransport` 构造器改为 `(ServerParameters, McpJsonMapper)`；服务端 `McpTransportContext` 迁到
+  `io.modelcontextprotocol.common` 且不可变、`Tool.builder().inputSchema(..)` 接收 `JsonSchema` 记录、传输构建器用 `jsonMapper(McpJsonMapper)`
+- 这是修正现状类路径的不一致，不是路线图里的依赖升级窗口（AgentScope 2.1 / MCP SDK 2.x / A2A 1.0），后者仍按原触发条件评估
+
+#### A2 MCP 服务端化（Lumina 作为 MCP Server）
+
+- **端点** `POST /mcp`（`lumina.mcp.server.*`，默认开启）：Streamable HTTP **无状态**（SDK `HttpServletStatelessServerTransport`）——
+  网关后多实例轮询不需要粘性会话、每个请求独立认证、服务端不保留会话状态；`GET /mcp` 返回 405（无服务端主动通知）。
+  工具在请求线程内联执行，`BaseContext`（租户隔离 / 权限）在调用期间始终有效；JSON 走应用统一的 `ObjectMapper`
+- **守卫** `McpGuardFilter`（原生 Servlet 不经过 MVC 拦截器链，SDK 传输自身不认证、不校验 Origin）：方法白名单（`OPTIONS` 405）、
+  `allowed-origins`（带 `Origin` 必须命中，403）、`allowed-hosts`、网关信任（复用 `GatewayTrustInterceptor.isTrusted`，伪造身份头 401）、
+  认证（`TenantIsolationInterceptor.populateContext` 恢复上下文并固化为 `McpCaller`，匿名 401 JSON-RPC `-32001`）
+- **响应护栏** `McpTransportShieldFilter`：SDK 0.17.0 在处理失败时把 `McpError` 异常对象连同 `stackTrace` 序列化给客户端（500），
+  对未声明能力的方法也是这条路径。护栏缓冲响应并只改写这类报文：未支持方法 → 200 + `-32601 Method not found`；其它服务端失败 →
+  500 + `-32603`（只带查日志用的 reference）；请求格式问题 → 保留 4xx + `-32600`
+- **工具目录** `McpToolCatalog` / `LuminaMcpTool`（6 个）：
+
+  | 工具 | 权限（任一） | 注解 | 审计 |
+  |---|---|---|---|
+  | `lumina_list_agents` | `agent:list` / `agent:execute` | 只读 | 否 |
+  | `lumina_execute_agent` | `agent:execute` | 非只读、开放世界 | 是 |
+  | `lumina_list_workflows` | `workflow:list` / `workflow:execute` | 只读 | 否 |
+  | `lumina_run_workflow` | `workflow:execute` | 非只读、destructiveHint | 是 |
+  | `lumina_search_knowledge` | `knowledge:list` | 只读 | 否 |
+  | `lumina_list_skills` | `skill:list` | 只读 | 否 |
+
+  发现类工具同时接受执行权限（与 `/v1/models` 口径一致，默认 scope 的 Token 才能用起来）；权限按 OR 校验，注解与
+  `ReadOnlyToolClassifier` 同语义；参数按声明的 Schema 做结构校验（未声明 / 缺失必填在进工具前拦下，Schema 装配期解析）；
+  未预期异常的 message 不下发（只给 reference）；会改变状态的工具无论成败都写审计（`module=mcp_server`，权限拒绝同样记录，
+  Agent 凭据按 `agentId` 归因）；会话模式只开放 PLAN / BUILD；Agent 凭据不能调用 `lumina_execute_agent`（恒为自执行）
+- **网关 / 单体**：`ApiTokenAuthGlobalFilter.isOpenApiPath` 覆盖 `/mcp`（`/mcpx` 这类前缀相似路径不算）；`nacos-config/lumina-gateway.yaml`
+  新增路由 `lumina-agent-mcp-server-route`、JWT 白名单 `/mcp`（网关模式 `/mcp` 只接受 sk- Token）；`GatewayTrustInterceptor.isTrusted` /
+  `TenantIsolationInterceptor.populateContext` 抽为可复用入口；配置块与 `.env.example` / `.env.standalone.example` /
+  `nacos-config/README.md` / `docs/zh/deployment/配置说明.md` 说明；冒烟脚本 `scripts/mcp/mcp_server_smoke.sh`
+- 测试：business-agent +59（守卫 8、协议级 10、工具目录 17、六个工具 20、工具定义对账 4），对账测试 +2（网关路由覆盖 `/mcp`、
+  MCP 工具权限码存在性），gateway +5，客户端回归 40；设计文档 `docs/zh/design/A2-MCP服务端化设计方案.md`
+
+#### A2 验收记录（单体模式真实进程，2026-12-22 11:27–11:40）
+
+模型同 Q1（`deepseek-v4.1-flash-1214`，Key 仅经环境变量传入）。`scripts/mcp/mcp_server_smoke.sh` 47 项全部通过：
+
+- sk- Token 经 `StandaloneJwtFilter` 进入 `/mcp`：`initialize`（`serverInfo=lumina`、tools 能力）/ `tools/list`（6 个工具）/
+  `tools/call` 正常；`lumina_execute_agent` 经真实模型约 1s 返回 `pong`（1512 tokens，用量入 `lumina_agent_trace`）
+- 权限：默认 scope（`agent:execute`）可发现 Agent、不能跑工作流（`isError` + "Permission denied"）；仅 `agent:list` 的 Token 能列不能执行；
+  未声明参数被拒（"Unknown argument(s)"）
+- 负向：匿名 401、外来 Origin 403、GET 405、畸形 JSON 400（`-32600`）、未支持方法 200（`-32601`，无堆栈）、吊销后 401
+- 审计：`module=mcp_server` 记录 3 次拒绝（含权限不足的原因）+ 1 次成功执行，只读工具不写
+- 自环：Lumina 自己的 MCP 客户端（SDK 0.17.0 streamable-http，运行时注册 `lumina-self`）从 Lumina 服务端拉到 6 个工具
+- 数据清理：冒烟创建的 API Token、Trace、审计行全部清除
+- 后端全量回归：1693 项通过（14 跳过，0 失败；Q1 1609 + 本次 84）
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

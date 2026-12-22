@@ -1,5 +1,6 @@
 package io.lumina.agent.security;
 
+import io.lumina.agent.mcp.server.LuminaMcpServerProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
@@ -93,6 +94,36 @@ class GatewayRouteCoverageTest {
         assertThat(unrouted)
                 .as("微服务模式下这些端点经网关不可达（404）：请在 " + GATEWAY_CONFIG + " 补路由")
                 .isEmpty();
+    }
+
+    /**
+     * MCP Server 端点是原生 Servlet，不在 Controller 扫描范围内，上面的对账覆盖不到它：
+     * 路由缺失是 404，JWT 白名单缺失则会被 JwtAuthentication 当成需要登录的页面接口（401），
+     * 两种情况 MCP 客户端都连不上。
+     */
+    @Test
+    void mcpServerEndpointIsRoutedAndSkipsJwtAuthentication() throws IOException {
+        String endpoint = new LuminaMcpServerProperties().getEndpoint();
+        PathPatternParser parser = new PathPatternParser();
+        List<PathPattern> routes = gatewayPathPredicates().stream().map(parser::parse).toList();
+
+        assertThat(routes.stream().anyMatch(route -> route.matches(PathContainer.parsePath(endpoint))))
+                .as("网关路由表里没有 MCP Server 端点 %s 的路由", endpoint).isTrue();
+        assertThat(gatewayWhitelist())
+                .as("%s 不在 JWT 白名单里：它只接受 sk- API Token，由 ApiTokenAuthGlobalFilter 校验", endpoint)
+                .contains(endpoint);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> gatewayWhitelist() throws IOException {
+        Map<String, Object> config;
+        try (InputStream in = Files.newInputStream(gatewayConfigFile())) {
+            config = new Yaml().load(in);
+        }
+        Map<String, Object> lumina = (Map<String, Object>) config.get("lumina");
+        Map<String, Object> whitelist = (Map<String, Object>) lumina.get("whitelist");
+        return whitelist == null || whitelist.get("paths") == null ? List.of()
+                : (List<String>) whitelist.get("paths");
     }
 
     /** 路由表里全部 Path 断言的模式（简写与展开两种写法都支持） */

@@ -129,6 +129,13 @@ spring:
           predicates: [Path=/api/v1/mcp/**]
           filters: [StripPrefix=0]
 
+        # Lumina 作为 MCP Server 的 Streamable HTTP 端点（无状态，可多实例轮询）
+        # 鉴权：Bearer sk- API Token / sk-agent- 凭据，由 ApiTokenAuthGlobalFilter 校验（见白名单 /mcp）
+        - id: lumina-agent-mcp-server-route
+          uri: lb://lumina-agent-service
+          predicates: [Path=/mcp]
+          filters: [StripPrefix=0]
+
         # 以下四类路径不落在 /api/v1/agents/** 之内，必须单独路由，否则微服务模式下
         # 技能管理、Agent 模板、推理追踪、模型定价四个页面经网关全部 404
         - id: lumina-agent-skills-route
@@ -227,6 +234,8 @@ lumina:
       - /actuator/info
       # OpenAI 兼容端点：跳过 JWT 认证，由 ApiTokenAuthGlobalFilter 兜底校验 sk- Token
       - /v1/**
+      # MCP Server 端点：同上，由 ApiTokenAuthGlobalFilter 校验 sk- Token / Agent 凭据（端点自身另有守卫）
+      - /mcp
       # 公开分享访问：跳过 JWT 认证，凭分享 token 访问（服务层校验 token/启用/过期/租户并限频）
       - /api/v1/public/shares/**
   gateway:

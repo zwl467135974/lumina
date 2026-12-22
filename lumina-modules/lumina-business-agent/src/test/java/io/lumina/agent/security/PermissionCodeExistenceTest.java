@@ -1,6 +1,7 @@
 package io.lumina.agent.security;
 
 import io.lumina.agent.BaseIntegrationTest;
+import io.lumina.agent.mcp.server.LuminaMcpTool;
 import io.lumina.common.annotation.RequirePermission;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -82,6 +83,26 @@ class PermissionCodeExistenceTest extends BaseIntegrationTest {
         assertThat(used).as("扫描到的权限码数量异常，classpath 可能有问题").hasSizeGreaterThan(40);
         assertThat(missing)
                 .as("注解引用了权限表里不存在的权限码；新权限必须先补种子迁移，再在注解里使用")
+                .isEmpty();
+    }
+
+    @Test
+    void everyPermissionCodeUsedByMcpToolsExistsInThePermissionTable() {
+        // MCP 工具不走 @RequirePermission，权限码以字符串声明在工具类里：同样必须能在角色管理里被授权
+        Set<String> used = new TreeSet<>();
+        for (LuminaMcpTool tool : McpToolDefinitionTest.allTools()) {
+            used.addAll(Arrays.asList(tool.requiredPermissions()));
+        }
+
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        Set<String> existing = new LinkedHashSet<>(jdbcTemplate.queryForList(
+                "SELECT permission_code FROM lumina_permission WHERE deleted = 0", String.class));
+        Set<String> missing = new TreeSet<>(used);
+        missing.removeAll(existing);
+
+        assertThat(used).hasSizeGreaterThanOrEqualTo(5);
+        assertThat(missing)
+                .as("MCP 工具声明了权限表里不存在的权限码（写错了权限码等于把工具变成仅超级管理员可用）")
                 .isEmpty();
     }
 }

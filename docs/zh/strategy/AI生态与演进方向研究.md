@@ -263,6 +263,15 @@ B1 残余（审批等待/工具执行移入虚拟线程调度器）、B2（EMAIL
 `agent_id` 审计归因 + WAG 形状说明）均已完成并验收。设计文档：`docs/zh/design/A1-事件信封与AG-UI适配设计方案.md`、
 `docs/zh/design/B3-公开分享与嵌入设计方案.md`、`docs/zh/design/D5-Agent身份与注册表设计方案.md`；变更明细见 `CHANGELOG.md`。
 
+**Q2 落地记录（v3.15.0，2026-12-22，进行中）**：A2 已完成——Lumina 作为 MCP Server（`POST /mcp`，Streamable HTTP 无状态，
+6 个工具：Agent 执行 / 工作流触发 / 知识库检索 / 技能目录 + 两个发现类只读工具；守卫 + 响应护栏；网关与单体放行；真实进程 47 项冒烟通过，
+含 Lumina 客户端 ↔ Lumina 服务端自环互通）。落地时先堵住两个前置问题：**API Token 的 scope 不能超过属主权限**（此前任何能建 Token 的
+用户都能给自己签任意 scope，MCP 把更多权限带到 sk- 面后会放大）、**MCP SDK 对齐到 0.17.0**（0.11.x 与 AgentScope 2.0.0 在
+json-schema-validator 上主版本冲突，服务端路径无法启动；这次对齐是修正现状类路径的不一致，不是下文的依赖升级窗口）。
+第五节 A2 里"升级 0.11.3 → 2.x"与"叠 Spring Security 边界"两条据此修正：边界由端点守卫（Servlet Filter）承担，复用网关信任与身份链路，
+无需引入 Spring Security；SDK 2.x 仍按依赖升级窗口的触发条件另行评估。设计文档：`docs/zh/design/A2-MCP服务端化设计方案.md`。
+B4 入站 Webhook、B5 通道 SPI 待落地。
+
 **版本原则**：每个版本必须有最终用户可感知的交付物；引擎类重构（线 C）搭车进版本，不单列版本主题。
 
 **优先做的四件小事**（无论其余怎么排）：收编 5 处影子直连（治理盲区）；审批异步化（线程池饿死）；MCP SDK 升级评估（安全债）；记忆权限越权面核对（12-18 增量，微软共享记忆风险的同类问题）。

@@ -46,13 +46,7 @@ public class GatewayTrustInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws Exception {
-        List<String> accepted = properties.acceptedTokens();
-        if (accepted.isEmpty()) {
-            // 显式关闭（required=false 且未配置令牌）：启动时已告警
-            return true;
-        }
-        String presented = request.getHeader(GATEWAY_TOKEN_HEADER);
-        if (presented != null && matchesAny(accepted, presented)) {
+        if (isTrusted(request)) {
             return true;
         }
 
@@ -62,6 +56,21 @@ public class GatewayTrustInterceptor implements HandlerInterceptor {
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.getOutputStream().write(REJECTED_BODY.getBytes(StandardCharsets.UTF_8));
         return false;
+    }
+
+    /**
+     * 请求是否经网关转发：附带受信任的内部令牌。未配置令牌（显式关闭）时恒为 true。
+     *
+     * <p>独立于拦截器机制暴露，供不走 Spring MVC 拦截器链的入口（如原生 Servlet 端点）复用同一信任判定。
+     */
+    public boolean isTrusted(HttpServletRequest request) {
+        List<String> accepted = properties.acceptedTokens();
+        if (accepted.isEmpty()) {
+            // 显式关闭（required=false 且未配置令牌）：启动时已告警
+            return true;
+        }
+        String presented = request.getHeader(GATEWAY_TOKEN_HEADER);
+        return presented != null && matchesAny(accepted, presented);
     }
 
     /** 常数时间比较：逐个比较当前令牌与仍被接受的旧令牌，不因前缀相同而提前返回 */

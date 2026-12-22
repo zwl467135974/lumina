@@ -29,7 +29,21 @@ public class TenantIsolationInterceptor implements HandlerInterceptor {
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-        // 从 Gateway 传递的 Header 中提取用户信息
+        populateContext(request);
+        log.debug("租户隔离拦截器: userId={}, username={}, tenantId={}, agentId={}",
+                BaseContext.getUserId(), BaseContext.getUsername(), BaseContext.getTenantId(),
+                BaseContext.getAgentId());
+
+        return true;
+    }
+
+    /**
+     * 从网关/认证过滤器传递的身份头初始化 {@code BaseContext}
+     *
+     * <p>独立于拦截器机制暴露，供不走 Spring MVC 拦截器链的入口（如原生 Servlet 端点）复用：
+     * 这些入口同样需要请求线程上有身份，租户 SQL 过滤与权限判定才有依据。
+     */
+    public static void populateContext(HttpServletRequest request) {
         String userIdHeader = request.getHeader("X-User-Id");
         String usernameHeader = request.getHeader("X-Username");
         String tenantIdHeader = request.getHeader("X-Tenant-Id");
@@ -41,12 +55,6 @@ public class TenantIsolationInterceptor implements HandlerInterceptor {
         // 初始化 BaseContext
         BaseContext.initFromHeaders(userIdHeader, usernameHeader, tenantIdHeader, rolesHeader, permissionsHeader,
                 agentIdHeader);
-
-        log.debug("租户隔离拦截器: userId={}, username={}, tenantId={}, agentId={}",
-                BaseContext.getUserId(), BaseContext.getUsername(), BaseContext.getTenantId(),
-                BaseContext.getAgentId());
-
-        return true;
     }
 
     @Override

@@ -368,6 +368,18 @@ lumina:
   mcp:
     enabled: ${MCP_ENABLED:false}
     tool-prefix: ${MCP_TOOL_PREFIX:mcp__}
+    # Lumina 作为 MCP Server（Streamable HTTP 无状态端点 /mcp）：把 Agent / 工作流 / 知识库 / 技能暴露为 MCP tools。
+    # 鉴权复用现有链路（Bearer sk- API Token、sk-agent- 凭据或 JWT）；SDK 传输自身不校验 Origin，由端点守卫叠加。
+    # 不要把 /mcp 加入 lumina.security.whitelist.paths（否则匿名可达）。
+    server:
+      enabled: ${MCP_SERVER_ENABLED:true}
+      endpoint: ${MCP_SERVER_ENDPOINT:/mcp}
+      name: lumina
+      version: 3.15.0
+      # 允许的浏览器来源；MCP 客户端不是浏览器，正常不带 Origin，带了就必须命中白名单
+      allowed-origins: ${MCP_SERVER_ALLOWED_ORIGINS:}
+      # 允许的 Host 头（含端口）；留空不校验，生产建议配置
+      allowed-hosts: ${MCP_SERVER_ALLOWED_HOSTS:}
 
 logging:
   level:

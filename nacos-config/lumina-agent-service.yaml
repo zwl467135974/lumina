@@ -238,6 +238,15 @@ lumina:
   mcp:
     enabled: ${MCP_ENABLED:false}
     tool-prefix: ${MCP_TOOL_PREFIX:mcp__}
+    # Lumina 作为 MCP Server（Streamable HTTP 无状态端点 /mcp，网关路由 lumina-agent-mcp-server-route）
+    # 鉴权复用现有链路（网关：Bearer sk- API Token / sk-agent- 凭据）；SDK 传输自身不校验 Origin，由端点守卫叠加
+    server:
+      enabled: ${MCP_SERVER_ENABLED:true}
+      endpoint: ${MCP_SERVER_ENDPOINT:/mcp}
+      name: lumina
+      version: 3.15.0
+      allowed-origins: ${MCP_SERVER_ALLOWED_ORIGINS:}
+      allowed-hosts: ${MCP_SERVER_ALLOWED_HOSTS:}
     # 健康检查：定时 listTools 探活，失败自动按 server 的 reconnect 配置重连
     health-check:
       enabled: ${MCP_HEALTH_CHECK_ENABLED:true}

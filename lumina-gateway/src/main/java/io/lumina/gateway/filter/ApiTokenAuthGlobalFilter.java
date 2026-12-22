@@ -22,12 +22,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
- * API Token 认证过滤器（OpenAI 兼容端点 /v1/**）
+ * API Token 认证过滤器（OpenAI 兼容端点 /v1/** 与 MCP Server 端点 /mcp）
  *
- * <p>拦截 {@code /v1/**} 开放 API 路径，校验 {@code Authorization: Bearer sk-xxx}，
+ * <p>拦截开放 API 路径，校验 {@code Authorization: Bearer sk-xxx}（用户 API Token 或 {@code sk-agent-} 凭据），
  * 通过后注入身份头（X-User-Id 等）传递给下游服务，401 时返回 OpenAI 风格错误体。
  *
- * <p>{@code /v1/**} 已加入 JWT 白名单，JwtAuthentication 过滤器（order=1，已统一剥离
+ * <p>{@code /v1/**} 与 {@code /mcp} 已加入 JWT 白名单，JwtAuthentication 过滤器（order=1，已统一剥离
  * 客户端伪造身份头）先执行放行，本过滤器（order=10）随后注入已校验的身份头。
  *
  * @author Lumina Team
@@ -44,6 +44,11 @@ public class ApiTokenAuthGlobalFilter implements GlobalFilter, Ordered {
     private static final String OPENAI_PATH_PREFIX = "/v1/";
 
     /**
+     * Lumina 作为 MCP Server 的 Streamable HTTP 端点
+     */
+    private static final String MCP_SERVER_PATH = "/mcp";
+
+    /**
      * API Token 明文前缀（Bearer 后）
      */
     private static final String TOKEN_PREFIX = "sk-";
@@ -52,12 +57,21 @@ public class ApiTokenAuthGlobalFilter implements GlobalFilter, Ordered {
 
     private final ApiTokenValidationClient apiTokenValidationClient;
 
+    /**
+     * 是否属于开放 API 路径（只接受 sk- Token，不走 JWT）
+     */
+    static boolean isOpenApiPath(String path) {
+        return path.startsWith(OPENAI_PATH_PREFIX)
+                || path.equals(MCP_SERVER_PATH)
+                || path.startsWith(MCP_SERVER_PATH + "/");
+    }
+
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
         String path = exchange.getRequest().getURI().getPath();
 
-        // 只拦截 /v1/** 开放 API 路径
-        if (!path.startsWith(OPENAI_PATH_PREFIX)) {
+        // 只拦截开放 API 路径
+        if (!isOpenApiPath(path)) {
             return chain.filter(exchange);
         }
 
