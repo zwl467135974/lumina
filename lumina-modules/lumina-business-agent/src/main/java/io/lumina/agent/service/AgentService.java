@@ -1,6 +1,7 @@
 package io.lumina.agent.service;
 
 import io.lumina.agent.domain.model.Agent;
+import io.lumina.agent.model.AgentConfig;
 import io.lumina.agent.model.MultimodalImage;
 import io.lumina.agent.model.StreamChunk;
 import io.lumina.common.core.PageResult;
@@ -172,4 +173,11 @@ public interface AgentService {
     default Flux<StreamChunk> executeAgentStream(Long agentId, String task) {
         return executeAgentStream(agentId, task, null);
     }
+
+    /**
+     * 构建 Agent 的完整执行配置（Agent ID / DB 生效 Prompt / LLM / 工具 / 权限范围 / 子 Agent / 知识库），
+     * 与在线执行同一套装配；评测等离线入口用它执行被测 Agent（之前评测自建的精简配置缺 Prompt 与工具，
+     * 实际跑的是 classpath 默认提示词，不是被测 Agent）
+     */
+    AgentConfig buildExecutionConfig(Long agentId);
 }

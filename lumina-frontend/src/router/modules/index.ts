@@ -535,6 +535,19 @@ export const evaluationRoutes: AppRouteRecordRaw[] = [
       keepAlive: true,
       permissions: ['evaluation:list']
     }
+  },
+  {
+    path: '/evaluation/gate',
+    name: 'EvaluationGate',
+    component: () => import('@/views/evaluation/gate.vue'),
+    meta: {
+      title: '评测门禁',
+      icon: 'CircleCheck',
+      requiresAuth: true,
+      keepAlive: true,
+      activeMenu: '/evaluation',
+      permissions: ['evaluation:list']
+    }
   }
 ]
 

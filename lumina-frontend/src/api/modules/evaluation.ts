@@ -1,5 +1,5 @@
 import request from '../request'
-import type { R } from '@/types/api'
+import type { R, PageResult } from '@/types/api'
 
 export type ScoringMethod = 'EXACT_MATCH' | 'CONTAINS' | 'SEMANTIC_SIMILARITY' | 'LLM_JUDGE'
 
@@ -172,4 +172,132 @@ export function markBaseline(runId: number) {
  */
 export function comparePromptVersions(name: string, vA: number, vB: number) {
   return request.get<R<PromptDiffResult>>('/api/v1/evaluations/prompts/compare', { params: { name, vA, vB } })
+}
+
+// ==================== 评测门禁与轨迹抽样评分（v3.15 D3） ====================
+
+export interface EvalGate {
+  id: number
+  name: string
+  datasetId: number
+  datasetName?: string | null
+  agentId: number
+  scoringMethod: ScoringMethod
+  threshold: number
+  minPassRate: number
+  baselineRunId?: number | null
+  maxRegressed: number
+  enabled: boolean
+  description?: string | null
+  createTime?: string
+  updateTime?: string
+}
+
+export interface EvalGateDTO {
+  name: string
+  datasetId: number
+  agentId: number
+  scoringMethod: ScoringMethod
+  threshold?: number
+  minPassRate: number
+  baselineRunId?: number | null
+  maxRegressed?: number
+  enabled?: boolean
+  description?: string | null
+}
+
+export interface EvalGateVerdict {
+  id: number
+  gateId: number
+  gateName?: string
+  datasetId?: number
+  runId?: number | null
+  baselineRunId?: number | null
+  verdict: 'PASS' | 'FAIL'
+  passRate: number
+  avgScore: number
+  totalCases: number
+  passedCases: number
+  regressedCases: number
+  reasons: string[]
+  triggerSource: string
+  createTime?: string
+}
+
+export interface TraceScore {
+  id: number
+  traceUuid: string
+  agentId?: number | null
+  agentName?: string | null
+  inputText?: string | null
+  outputText?: string | null
+  score: number
+  passed: boolean
+  reason?: string | null
+  judgeModel?: string | null
+  createTime?: string
+}
+
+export interface TraceSampleDTO {
+  agentId?: number
+  limit?: number
+  onlyFailed?: boolean
+}
+
+export interface TraceSampleResult {
+  sampled: number
+  skipped: number
+  failed: number
+  scores: TraceScore[]
+}
+
+export interface TraceToDatasetDTO {
+  datasetId: number
+  expected: string
+  category?: string
+}
+
+export interface EvalDatasetCase {
+  datasetId: number
+  caseId: string
+  caseCount: number
+}
+
+export function listEvalGates() {
+  return request.get<R<EvalGate[]>>('/api/v1/evaluations/gates')
+}
+
+export function createEvalGate(data: EvalGateDTO) {
+  return request.post<R<EvalGate>>('/api/v1/evaluations/gates', data)
+}
+
+export function updateEvalGate(id: number, data: EvalGateDTO) {
+  return request.put<R<EvalGate>>(`/api/v1/evaluations/gates/${id}`, data)
+}
+
+export function deleteEvalGate(id: number) {
+  return request.delete<R<void>>(`/api/v1/evaluations/gates/${id}`)
+}
+
+export function checkEvalGate(id: number, source?: string) {
+  return request.post<R<EvalGateVerdict>>(`/api/v1/evaluations/gates/${id}/check`, null, {
+    params: { source },
+    timeout: 300000
+  })
+}
+
+export function listEvalGateVerdicts(id: number, params?: { pageNum?: number; pageSize?: number }) {
+  return request.get<R<PageResult<EvalGateVerdict>>>(`/api/v1/evaluations/gates/${id}/verdicts`, { params })
+}
+
+export function sampleTraces(data?: TraceSampleDTO) {
+  return request.post<R<TraceSampleResult>>('/api/v1/evaluations/trace-scores/sample', data || {}, { timeout: 300000 })
+}
+
+export function listTraceScores(params?: { agentId?: number; passed?: boolean; pageNum?: number; pageSize?: number }) {
+  return request.get<R<PageResult<TraceScore>>>('/api/v1/evaluations/trace-scores', { params })
+}
+
+export function traceScoreToDataset(id: number, data: TraceToDatasetDTO) {
+  return request.post<R<EvalDatasetCase>>(`/api/v1/evaluations/trace-scores/${id}/to-dataset`, data)
 }

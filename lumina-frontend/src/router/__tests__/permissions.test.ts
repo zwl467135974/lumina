@@ -71,6 +71,7 @@ const expected: Record<string, string[]> = {
   Cost: ['cost:view'],
   Budget: ['budget:list'],
   Evaluation: ['evaluation:list'],
+  EvaluationGate: ['evaluation:list'],
   AbTest: ['ab-test:view'],
   SystemUser: ['system:user:list'],
   SystemRole: ['system:role:list'],

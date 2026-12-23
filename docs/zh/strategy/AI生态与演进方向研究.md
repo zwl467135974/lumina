@@ -294,7 +294,7 @@ nonce 防重放 + 每触发器每 IP 限频 + 请求体上限）；拒绝返回�
 设计文档第 3 节逐平台核对回调地址、URL 验证、群聊 @ 行为与回复格式）；v1 只走主动回复，卡片式交互、媒体消息、钉钉
 `sessionWebhook` 本地过期判断列为后续。设计文档：`docs/zh/design/B5-入站通道设计方案.md`。
 
-**Q3 落地记录（v3.15.0，2026-12-23；进行中：D1、C2、C5、D6 已完成，D3 待做）**：D1 已完成——审计导出 CSV（流式写出、UTF-8 BOM、
+**Q3 落地记录（v3.15.0，2026-12-23；D1、C2、C5、D6、D3 全部完成）**：D1 已完成——审计导出 CSV（流式写出、UTF-8 BOM、
 公式注入中和、行数上限、导出权限 `system:audit:export` 单独授予、导出本身是一条审计）+ AI 事件视图（审计与工具用量带 Trace / 会话；
 补上模型路由、检索证据、审批发起 / 超时等运行时审计；审批台账 `lumina_tool_approval`）；收尾中修掉跨域读不到下载响应头、下载接口的
 错误体被当文件、全站文字链按钮是实心块三处；真实进程冒烟 147 项通过，浏览器目检亮 / 暗。C2 已完成——会话事件日志：模型实际收到的
@@ -320,8 +320,19 @@ Trace 行在执行结束时才落库，进行中 / 中途死亡的执行在推�
 （查看 `system:policy`、管理 `system:policy:manage`、复核 `system:policy:review`，V72）、运行时审计 `policy / APPLY`（只记规则与命中次数）；
 前端「系统管理 → 策略护栏」页（规则管理、自然语言编译、扣留复核）。**真实进程冒烟 57 项通过**（真实模型：输入 / 输出脱敏、中断、扣留与复核、
 流式不泄漏、自然语言编译、审计不含原文），浏览器目检亮 / 暗。设计文档：`docs/zh/design/D6-输出侧策略效果设计方案.md`。
+D3 已完成——评测门禁 + 轨迹抽样评分：门禁规则（数据集 + 被测 Agent + 打分方式 / 分数线 + 最低通过率 + 可选基线 run + 允许的回归
+用例数，V73 `lumina_eval_gate`）+ 检查（同步跑一次评测，纯函数判定 PASS / FAIL 与逐条原因，结论落库 `lumina_eval_gate_verdict`）
++ **CI 入口**（`POST /gates/{id}/check?source=CI` 与 `scripts/eval/eval_gate.sh`，退出码 0 / 1 / 2）+ **轨迹抽样评分**
+（`lumina_eval_trace_score`，`InternalLlmClient` 评审 1-5 分归一化成 0..1，同一条轨迹只评一次，跳过内部 LLM 调用）+
+**bad case 转数据集**（追加用例到 `cases_yaml`，重复转换 409）；权限沿用 `evaluation:list / create / delete / run`，V73 只新增
+菜单可见性权限 `evaluation:gate`；前端「Agent 评估 → 评测门禁」页（门禁列表 / 检查结果 / 历史结论 / 新建表单 / 轨迹评分 /
+转数据集对话框）。**顺带修复的既有评测缺陷**：回归阈值 `0.0005` → `0.05`、批量回归按新建 run 与显式 / 数据集基线比对
+（不再按时间猜最新）、失败 run 报告空安全、**评测执行配置改走 `AgentService.buildExecutionConfig`**（此前评测跑的是 classpath
+默认提示词，不是被测 Agent 的生效 Prompt / 工具——真实进程冒烟抓到）。**真实进程冒烟 88 项通过**（真实模型：CRUD 与校验、
+PASS / FAIL / 回归对比、CI 脚本退出码、轨迹评审与去重、转数据集与冲突），浏览器目检亮 / 暗。设计文档：
+`docs/zh/design/D3-评测门禁设计方案.md`。
 Q3 设计文档：`docs/zh/design/D1-审计导出与AI事件视图设计方案.md`、`docs/zh/design/C2-C5-会话事件轨迹与断点续跑设计方案.md`、
-`docs/zh/design/D6-输出侧策略效果设计方案.md`；变更明细见 `CHANGELOG.md`。
+`docs/zh/design/D6-输出侧策略效果设计方案.md`、`docs/zh/design/D3-评测门禁设计方案.md`；变更明细见 `CHANGELOG.md`。
 
 **版本原则**：每个版本必须有最终用户可感知的交付物；引擎类重构（线 C）搭车进版本，不单列版本主题。
 

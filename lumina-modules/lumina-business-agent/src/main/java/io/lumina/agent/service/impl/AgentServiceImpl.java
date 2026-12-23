@@ -273,6 +273,11 @@ public class AgentServiceImpl implements AgentService {
     }
 
     @Override
+    public AgentConfig buildExecutionConfig(Long agentId) {
+        return buildExecutionConfig(getAgentById(agentId), null, null);
+    }
+
+    @Override
     public PageResult<Agent> pageAgents(String agentName, String agentType, Integer pageNum, Integer pageSize) {
         log.info("分页查询 Agent: name={}, type={}, pageNum={}, pageSize={}",
                 agentName, agentType, pageNum, pageSize);

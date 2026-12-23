@@ -302,7 +302,9 @@
         </el-descriptions>
         <el-table v-if="regressionResult.datasetResults" :data="regressionResult.datasetResults" size="small" style="margin-top: 12px">
           <el-table-column prop="datasetId" :label="t('evaluation.datasetName')" width="80" />
-          <el-table-column prop="passRate" :label="t('evaluation.passRate')" width="80" />
+          <el-table-column :label="t('evaluation.passRate')" width="80">
+            <template #default="{ row }">{{ percent(row.passRate) }}</template>
+          </el-table-column>
           <el-table-column prop="passedCases" :label="t('evaluation.passed')" width="60" />
           <el-table-column prop="regressed" :label="t('evaluation.regress')" width="60" />
           <el-table-column prop="status" :label="t('common.status')" />

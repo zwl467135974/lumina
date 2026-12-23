@@ -84,6 +84,12 @@ public class EvaluationServiceImpl implements EvaluationService {
     @Autowired(required = false)
     private WebhookSender webhookSender;
 
+    /**
+     * 构建被测 Agent 的完整执行配置（DB 生效 Prompt / LLM / 工具 / 知识库）；单测里未注入时退回精简配置
+     */
+    @Autowired(required = false)
+    private io.lumina.agent.service.AgentService agentService;
+
     public EvaluationServiceImpl(EvaluationDatasetMapper datasetMapper,
                                  EvaluationRunMapper runMapper,
                                  AgentMapper agentMapper,
@@ -327,12 +333,12 @@ public class EvaluationServiceImpl implements EvaluationService {
         report.setDatasetName(run.getDatasetName());
         report.setAgentId(run.getAgentId());
         report.setAgentType(run.getAgentType());
-        report.setScoringMethod(ScoringMethod.valueOf(run.getScoringMethod()));
-        report.setThreshold(run.getThresholdValue().doubleValue());
-        report.setTotalCases(run.getTotalCases());
-        report.setPassedCases(run.getPassedCases());
-        report.setPassRate(run.getPassRate().doubleValue());
-        report.setAvgScore(run.getAvgScore().doubleValue());
+        report.setScoringMethod(run.getScoringMethod() != null ? ScoringMethod.valueOf(run.getScoringMethod()) : ScoringMethod.EXACT_MATCH);
+        report.setThreshold(run.getThresholdValue() != null ? run.getThresholdValue().doubleValue() : 0.7);
+        report.setTotalCases(run.getTotalCases() != null ? run.getTotalCases() : 0);
+        report.setPassedCases(run.getPassedCases() != null ? run.getPassedCases() : 0);
+        report.setPassRate(run.getPassRate() != null ? run.getPassRate().doubleValue() : 0.0);
+        report.setAvgScore(run.getAvgScore() != null ? run.getAvgScore().doubleValue() : 0.0);
         report.setAvgLatencyMs(run.getAvgLatencyMs() == null ? 0L : run.getAvgLatencyMs());
         report.setTotalTokens(run.getTotalTokens() == null ? 0 : run.getTotalTokens());
         report.setResults(parseResults(run.getResultsJson()));
@@ -433,7 +439,10 @@ public class EvaluationServiceImpl implements EvaluationService {
         caseResult.setExpected(testCase.getExpected());
         caseResult.setCategory(testCase.getCategory());
         try {
-            AgentConfig evalConfig = buildEvalConfig(agent);
+            // 与在线执行同一套配置装配（生效 Prompt / LLM / 工具 / 知识库），否则评测跑的是 classpath 默认提示词
+            AgentConfig evalConfig = agentService != null
+                    ? agentService.buildExecutionConfig(agent.getAgentId())
+                    : buildEvalConfig(agent);
             ExecuteResult executeResult = agentExecutionEngine.executeSync(agent.getAgentType(), testCase.getInput(), evalConfig, null);
             String actualOutput = outputSanitizer != null ? outputSanitizer.sanitize(executeResult.getResult()) : executeResult.getResult();
             caseResult.setActual(actualOutput);
@@ -566,7 +575,12 @@ public class EvaluationServiceImpl implements EvaluationService {
             return List.of();
         }
         try {
-            return jsonMapper.readValue(resultsJson, new TypeReference<List<CaseResult>>() {});
+            JsonNode node = jsonMapper.readTree(resultsJson);
+            if (node == null || !node.isArray()) {
+                // 失败的 run 存的是 {"error": ...} 而不是结果数组：没有用例结果可读，不当坏数据报错
+                return List.of();
+            }
+            return jsonMapper.convertValue(node, new TypeReference<List<CaseResult>>() {});
         } catch (JsonProcessingException e) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, e);
         }
@@ -634,12 +648,9 @@ public class EvaluationServiceImpl implements EvaluationService {
                 // 执行评估
                 RunReport report = runEvaluation(datasetId, runDto);
 
-                // 查询刚创建的 run
-                LambdaQueryWrapper<EvaluationRunDO> wrapper = new LambdaQueryWrapper<>();
-                wrapper.eq(EvaluationRunDO::getDatasetId, datasetId)
-                        .eq(EvaluationRunDO::getAgentId, dto.getAgentId())
-                        .orderByDesc(EvaluationRunDO::getCreateTime).last("LIMIT 1");
-                EvaluationRunDO latestRun = runMapper.selectOne(wrapper);
+                // 刚创建的那次 run：按 runEvaluation 返回的 runId 取（不再按 createTime 猜最新一条：
+                // DATETIME 秒级精度下并发 / 同秒的多次 run 会取错）
+                EvaluationRunDO latestRun = report.getRunId() != null ? runMapper.selectById(report.getRunId()) : null;
 
                 Map<String, Object> dsResult = new HashMap<>();
                 dsResult.put("datasetId", datasetId);
@@ -657,6 +668,15 @@ public class EvaluationServiceImpl implements EvaluationService {
                                 .last("LIMIT 1"));
                 Long baselineRunId = dto.getBaselineRunId() != null ? dto.getBaselineRunId()
                         : (rule != null ? rule.getBaselineRunId() : null);
+                if (baselineRunId == null) {
+                    // 再回退到数据集当前标记的基线 run（没有基线就不算回归）
+                    EvaluationRunDO datasetBaseline = runMapper.selectOne(new LambdaQueryWrapper<EvaluationRunDO>()
+                            .eq(EvaluationRunDO::getDatasetId, datasetId)
+                            .eq(EvaluationRunDO::getIsBaseline, 1)
+                            .orderByDesc(EvaluationRunDO::getCreateTime).last("LIMIT 1"));
+                    baselineRunId = datasetBaseline != null ? datasetBaseline.getId() : null;
+                }
+                dsResult.put("baselineRunId", baselineRunId);
                 if (baselineRunId != null) {
                     EvaluationRunDO baseline = runMapper.selectById(baselineRunId);
                     if (baseline != null && latestRun != null) {
@@ -732,14 +752,19 @@ public class EvaluationServiceImpl implements EvaluationService {
         }
     }
 
+    /** 回归判定的通过率降幅阈值：5 个百分点（passRate 存的是 0..1 的比例） */
+    static final double REGRESSION_PASS_RATE_DROP = 0.05;
+
     /**
-     * 对比两次 run 的回归用例数（简化版：基于 passRate 变化判定）
+     * 对比两次 run 的回归用例数：passRate 下降超过 5 个百分点时，按通过用例数的减少量计回归
+     *
+     * <p>passRate 落库是 0..1 的比例（两位小数），阈值也必须是同一量纲——此前写的是 5.0（当成百分数），
+     * 分支永远走不到，回归判定恒为 0、门禁恒为 pass。
      */
-    private int compareRegressed(EvaluationRunDO baseline, EvaluationRunDO current) {
-        // 简化判定：如果 passRate 下降超过 5%，算回归
+    static int compareRegressed(EvaluationRunDO baseline, EvaluationRunDO current) {
         if (baseline.getPassRate() != null && current.getPassRate() != null) {
             double diff = baseline.getPassRate().doubleValue() - current.getPassRate().doubleValue();
-            if (diff > 5.0) {
+            if (diff > REGRESSION_PASS_RATE_DROP) {
                 int baselinePassed = baseline.getPassedCases() != null ? baseline.getPassedCases() : 0;
                 int currentPassed = current.getPassedCases() != null ? current.getPassedCases() : 0;
                 return Math.max(0, baselinePassed - currentPassed);

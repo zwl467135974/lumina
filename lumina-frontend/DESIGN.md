@@ -179,6 +179,14 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - 自然语言编译对话框：输入框 → 「编译」→ 草稿表（与规则表同样的标签写法）+ 每条警告一行 `el-alert(type="warning")` → 「保存全部草稿」（逐条创建，失败时提示已保存几条）
 - 扣留详情对话框：`el-descriptions`（复核单号 / 命中规则 / 状态 / Agent / 发起人 / 扣留原因）+ 原文用 `pre` 等宽块（最高 240px 内部滚动）+ 待复核时可填复核意见与「通过 / 拒绝」，已处理显示复核人与时间
 
+### 评测门禁页（Agent 评估 → 评测门禁，D3）
+- `el-card` + `el-tabs` 两个页签：评测门禁 / 轨迹抽样评分；路由 `/evaluation/gate`，`activeMenu: '/evaluation'`（侧边栏高亮「评测门禁」，菜单权限 `evaluation:gate` 挂在 `evaluation` 下 path = gate）
+- 门禁表：门禁名称 / 数据集 / Agent / 打分方式 / 最低通过率 / 允许回归用例数 / 启用 / 操作（检查、历史结论、编辑、删除，操作列 240px）；停用的门禁「检查」置灰并用 `el-tooltip` 包一层 `span` 说明原因
+- 检查结果对话框：`el-alert`（success / error 标题「通过 / 未通过 · 门禁名」）+ `el-descriptions`（通过率 / 平均分 / 通过用例 / 回归用例 / 评测 Run / 基线 Run）+ 每条原因一行 `el-alert`；底部「关闭」（`evalGate.close`）+「历史结论」
+- 历史结论对话框（1080px）：时间 / 结论标签（`effect="plain"` success / danger）/ 通过率 / 平均分 / 通过用例 / 回归用例 / Run / 触发方式 / 原因（多条分行）+ 分页
+- 新建 / 编辑表单对话框（620px，`top="5vh"`）：数据集 / Agent 下拉、打分方式、两个滑杆（分数线 / 最低通过率）、允许回归用例数 + 提示、可选基线 Run（留空 = 数据集当前基线）、启用、说明
+- 轨迹抽样评分页签：抽样表单（Agent / 条数 1..50 / 只评失败的执行 / 抽样评审）+ 结果摘要 `el-alert(info)` + 筛选（Agent / 是否及格）+ 表格（评分时间 / 轨迹短码 `code` / Agent / 输入 / 输出 / 得分 / 是否及格 / 原因 / 转数据集）+ 分页；转数据集对话框展示样本输入输出 + 目标数据集 / 期望回答 / 分类
+
 ## Implemented Components (Phase 2 ✅)
 
 | Component | Purpose | Usage |

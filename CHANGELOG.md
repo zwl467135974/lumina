@@ -642,6 +642,59 @@
   显示复核人、列表行同步更新
 - 后端全量回归：2129 项运行（14 跳过，0 失败，0 错误）；前端全量 48 文件 / 422 项通过，`vue-tsc --noEmit` 与 `vite build` 通过
 
+#### D3 评测门禁 + 轨迹抽样评分
+
+- **门禁规则与结论**（V73 `lumina_eval_gate` / `lumina_eval_gate_verdict`）：数据集 + 被测 Agent + 打分方式 / 单用例分数线 +
+  最低通过率 + 可选基线 run + 允许的回归用例数；检查时同步跑一次评测，按纯函数 `evaluate` 判定：数据集没有用例 FAIL、
+  通过率低于门禁 FAIL、有基线时回归用例超过允许值 FAIL、其余 PASS（原因逐条列出：通过率 / 回归数 / 基线 run）；
+  结论落库带门禁名留档、本次 run / 基线 run、通过率 / 平均分 / 通过数 / 回归数 / 原因 / 触发方式（`MANUAL` / `CI` / `API`）
+- **CI 入口**：`POST /api/v1/evaluations/gates/{id}/check?source=CI`（`evaluation:run`）+ `scripts/eval/eval_gate.sh`
+  （登录 → 检查 → 打印结论与原因 → 退出码 0 = PASS、1 = FAIL、2 = 调用失败；同时检查 HTTP 状态与统一响应体 `code`，
+  业务错误是 HTTP 200 + `code != 200`）
+- **轨迹抽样评分**（V73 `lumina_eval_trace_score`）：`POST /trace-scores/sample` 取最近未评的执行轨迹（可按 Agent /
+  只评 FAILED / 条数 1..50），跳过已评过（`(tenant_id, trace_uuid)` 唯一）、**内部 LLM 调用**（`agent_type = INTERNAL_LLM`：
+  复杂度路由 / 策略编译 / 评审 / 记忆整理等）与没有输出的轨迹；评审走 `InternalLlmClient`（purpose `trace-judge`，
+  预算 / 熔断 / Trace / token 计量一致），模型给 1-5 分与理由，解析后归一化成 0..1（`(x-1)/4`），≥ 0.6 记及格；
+  第一条就失败直接报 400，后续失败跳过并计数
+- **bad case 转数据集**：`POST /trace-scores/{id}/to-dataset` 把样本输入 + 调用方给的期望回答追加成数据集用例
+  （`id = trace-<traceUuid 前 8 位>`、`tags = {source: trace_score, traceUuid}`），更新 `cases_yaml` 与 `case_count`；
+  同一条轨迹重复转换 409
+- **接口**（`/api/v1/evaluations`，权限沿用 `evaluation:list / create / delete / run`，不新增接口权限）：
+  门禁列表 / 新建 / 修改 / 删除 / 检查 / 历史结论；轨迹抽样 / 列表 / 转数据集；写操作记审计（模块 `evaluation`）
+- **顺带修复的既有评测缺陷**：`compareRegressed` 阈值 `0.0005` → `0.05`（5 个百分点，改 double 差值）；批量回归用
+  `report.getRunId()` 对应的 run 与基线比对（不再按 `createTime` 猜最新），未指定基线时回退数据集当前基线；
+  `parseResults` 对非数组容错；`getRunReport` 失败 run 空值安全；**评测执行配置改走 `AgentService.buildExecutionConfig(agentId)`**
+  （与在线执行同一套：DB 生效 Prompt / LLM / 工具 / 知识库）——此前评测用自建精简配置，实际跑的是 classpath 默认提示词，
+  不是被测 Agent
+- **前端**：新增「Agent 评估 → 评测门禁」页（路由 `/evaluation/gate`，V73 菜单权限 `evaluation:gate` 挂在 `evaluation` 下
+  path = gate，授予超级管理员与已有 `evaluation:list` 的角色）：门禁页签（列表、检查 + 结果对话框、历史结论分页对话框、
+  新建 / 编辑表单对话框）+ 轨迹抽样评分页签（抽样、筛选、列表、转数据集对话框）；评测页回归结果表通过率改百分比显示
+- 测试：business-agent `EvalGateServiceImplTest` 9、`TraceScoreServiceImplTest` 11、`EvaluationGateControllerTest` 3、
+  `EvaluationRegressionTest` 9（新增 4）；前端 `locales/__tests__/eval-gate.test.ts` 3、
+  `api/modules/__tests__/evaluation-gate.test.ts` 3、`router/__tests__/permissions.test.ts` 36
+- 设计文档：`docs/zh/design/D3-评测门禁设计方案.md`
+
+#### D3 验收记录（单体模式真实进程，2026-12-23 18:13–18:22）
+
+- 冒烟 `scripts/eval/eval_gate_smoke.sh`（88 项通过；真实模型、开模型路由）：V73 表与菜单权限种子、侧边栏出现门禁入口 →
+  数据集创建 → 门禁 CRUD 与校验（坏打分方式 / 不存在的数据集 / 空名称 / 不存在的基线 run；停用门禁检查 409）→
+  **检查 PASS**（CI 触发：通过率 100%、1/1、无基线原因、结论落库、历史结论带 reasons）→ **检查 FAIL**（通过率不足原因）→
+  **回归对比**（插入数据集基线 run：回归 1 个 > 允许 0 → FAIL 且回退到数据集基线；允许 1 个 → PASS；显式基线同样命中）→
+  **CI 脚本**（PASS 退出 0、FAIL 退出 1 并打印原因、不存在的门禁退出 2）→ **轨迹抽样评分**（评 1 条、得分与理由落库、
+  列表与及格筛选、第二次抽样跳过已评的、limit 51 校验 400）→ **bad case 转数据集**（`trace-<8hex>` 追加、case_count 更新、
+  重复转换 409、空期望 400、数据集用例标签核对）→ 清理回到基线
+  - 打磨中修掉：**评测执行没有跑被测 Agent 的生效配置**——检查在真实进程里拿到 0/1 才发现 `runSingleCase` 用的是自建精简配置
+    （没有 agentId / DB 生效 Prompt / 工具），模型收到的是 classpath 默认提示词，回答与用例输入无关；新增
+    `AgentService.buildExecutionConfig(agentId)` 后真实模型按用例输入正确回答（2/2 通过）
+  - 修掉：**轨迹抽样把内部 LLM 调用当生产执行评了**（`internal_llm:complexity-router` 出现在评分列表里）——抽样跳过
+    `agent_type = INTERNAL_LLM`
+- 浏览器目检（`localhost:5173` 开发服务器 → 单体，1440 视口，亮 / 暗两套主题）：侧边栏「Agent 评估 → 评测门禁」高亮；
+  门禁列表 5 行（显式基线 / 回归 / 失败 / 停用 / 通过，停用的「检查」置灰）；历史结论对话框（结论 / 通过率 / 平均分 / 通过用例 /
+  回归用例 / Run / 触发方式 / 原因）；「检查」结果对话框（通过 · 通过率 100% · 2/2 · 无基线说明）；新建门禁表单（对话框 top 5vh
+  适配 900 视口）；轨迹抽样评分页签（2 条评分、得分 / 及格 / 原因 / 转数据集）；转数据集对话框
+  - 目检修掉：检查结果对话框的关闭按钮显示了原始 key `common.close`（该 key 不存在）→ 改用 `evalGate.close`
+- 后端全量回归：2156 项运行（14 跳过，0 失败，0 错误）；前端全量 50 文件 / 429 项通过，`vue-tsc --noEmit` 与 `vite build` 通过
+
 #### 测试卫生：集成测试不再往开发库留行
 
 - 全量回归连的是开发库，`ToolApprovalFlowIntegrationTest`（D1 起审批有台账与运行时审计）每跑一次留下 2 行审批台账 +

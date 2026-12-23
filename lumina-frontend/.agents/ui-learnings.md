@@ -156,3 +156,9 @@
 - Action: 新增带 `plain` 的按钮后，在亮 / 暗两套主题下都目检一遍；`el-dialog` 里的复制按钮这种高频小控件尤其要看
 - Confidence: high
 - Confidence: high
+
+
+## 2026-12-23 — 评测门禁页与轨迹抽样评分（Q3 D3）
+- Observation: 页面上用了不存在的 i18n key（`common.close`）时，界面直接显示原始 key（检查结果对话框的关闭按钮），而语言包单测只校验中英文键一致、发现不了"模板里引用的 key 在语言包里不存在"；`el-dialog` 表单在 1440x900 视口下（默认 top 15vh）footer 会被挤出首屏，加 `top="5vh"` 才完整可见；真实轨迹里的内部 LLM 调用（`internal_llm:complexity-router`）会混进轨迹评分列表——筛选要在后端按 `agent_type=INTERNAL_LLM` 排除（前端拿不到足够信息判断）
+- Action: 新页面/对话框用到的每个 key 先在 zh-CN 里 grep 确认；表单类对话框统一加 `top="5vh"`；抽样 / 列表类功能在真实进程里看一遍实际数据形态（内部调用、空输出、重复项）再定型
+- Confidence: high

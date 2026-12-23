@@ -135,6 +135,7 @@
 - [ ] **跨执行的指令列**: 请求线程写下、执行线程消费（如续跑的 `resume_from_run_id` / `resume_by` / `resume_allow_retry_unknown`）：受理按当前状态乐观更新（0 行 = 状态已变化 → 409），执行线程取走时清空（只消费一次）；run_id 类列一律 `VARCHAR(64)`（Trace UUID 36 位，V70 的 32 位就在真实进程里报过 Data too long）
 - [ ] **续跑守卫 / 事件日志语义**: 结果未知的工具调用默认不重放（`LuminaTraceTracer` 在写前日志之前拦下、记 DENIED、不发起审批），只读工具豁免，显式授权才重试；名单从事件日志单调推导，不另存标记。改 `LuminaTraceTracer` / `RunJournal` 后跑 `ReActLoopJournalTest`、`JournalResumeTest`
 - [ ] **策略护栏（D6）**: 规则落库前统一走 `PolicyRule.of` 校验（效果 / 匹配方式 / 正则当场编译）；运行时按租户 + Agent 现读库、不缓存；命中记审计（`policy / APPLY`）只记规则与命中次数、**不记原文**；流式输出策略必须同时覆盖思考增量（`REASONING_CHUNK`）——它同样会流到客户端（真实进程冒烟抓到过思考分片把关键词带出去）；流式脱敏靠回扣缓冲（`lumina.policy.holdback-chars`），正则规则的最长匹配不要超过它
+- [ ] **评测门禁（D3）**: 评测 / 门禁执行走 `AgentService.buildExecutionConfig(agentId)`（与在线执行同一套：DB 生效 Prompt / LLM / 工具 / 知识库）——不要自建精简 `AgentConfig`（会跑成 classpath 默认提示词，真实进程冒烟抓到过）；门禁判定用纯函数 `EvalGateServiceImpl.evaluate`，回归口径与批量回归共用 `compareRegressed`（5 个百分点）；轨迹抽样跳过 `agent_type = INTERNAL_LLM`（复杂度路由等内部调用不是面向用户的执行）；业务错误是 HTTP 200 + 响应体 `code`（CI 脚本与冒烟按 body `code` 断言，不要只看 HTTP 状态）
 
 ## 前端收尾检查清单
 
@@ -146,6 +147,7 @@
 - [ ] **`el-button` link / plain**: 设计系统给 `primary / success / danger` 设了实心底色，新增后在两套主题下目检
 - [ ] **下载类接口**: `responseType: 'blob'` 的响应先过 `readJsonBlob`，后端按统一响应体回的错误不能当文件下载
 - [ ] **表格列宽**: 1440 视口下表格容器 1064px，先算总账再分配
+- [ ] **i18n key 存在性**: 新页面用到的 key 先确认在 zh-CN / en 里真的存在——缺失的 key 页面上直接显示原始 key（`common.close` 不存在，检查结果对话框的关闭按钮目检才发现），单测的"键一致"发现不了；较高的表单对话框设 `top="5vh"` 适配 1440x900 视口
 
 ## Git 推送规则
 
