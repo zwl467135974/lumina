@@ -20,9 +20,18 @@ public class ToolUsageRecord {
     private final int inputChars;
     private final int resultChars;
     private final long occurredAt;
+    private final String traceUuid;
+    private final String conversationUuid;
 
     public ToolUsageRecord(Long agentId, String agentName, Long tenantId, String toolName,
                            boolean success, long durationMs, int inputChars, int resultChars, long occurredAt) {
+        this(agentId, agentName, tenantId, toolName, success, durationMs, inputChars, resultChars, occurredAt,
+                null, null);
+    }
+
+    public ToolUsageRecord(Long agentId, String agentName, Long tenantId, String toolName,
+                           boolean success, long durationMs, int inputChars, int resultChars, long occurredAt,
+                           String traceUuid, String conversationUuid) {
         this.agentId = agentId;
         this.agentName = agentName;
         this.tenantId = tenantId;
@@ -32,6 +41,8 @@ public class ToolUsageRecord {
         this.inputChars = inputChars;
         this.resultChars = resultChars;
         this.occurredAt = occurredAt;
+        this.traceUuid = traceUuid;
+        this.conversationUuid = conversationUuid;
     }
 
     public Long getAgentId() { return agentId; }
@@ -43,4 +54,8 @@ public class ToolUsageRecord {
     public int getInputChars() { return inputChars; }
     public int getResultChars() { return resultChars; }
     public long getOccurredAt() { return occurredAt; }
+    /** 所属执行 Trace UUID（可空） */
+    public String getTraceUuid() { return traceUuid; }
+    /** 所属会话 UUID（可空） */
+    public String getConversationUuid() { return conversationUuid; }
 }

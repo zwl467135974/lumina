@@ -249,10 +249,14 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             task = appendPendingSteering(task, conversationId);
 
             // 动态模型路由（可选）：根据复杂度选择模型
-            if (modelRouter != null) {
+            String modelBeforeRoute = agentConfig.getLlmConfig() != null ? agentConfig.getLlmConfig().getModelName() : null;
+            String modelAfterRoute = null;
+            boolean routerConfigured = modelRouter != null;
+            if (routerConfigured) {
                 AgentConfig.LLMConfig routed = modelRouter.route(task, agentConfig);
                 if (routed != null) {
                     agentConfig.setLlmConfig(routed);
+                    modelAfterRoute = routed.getModelName();
                 }
             }
 
@@ -261,6 +265,11 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 traceCtx.setAgentName(agentConfig.getAgentName());
                 traceCtx.setAgentType(agentConfig.getAgentType());
                 traceCtx.setAgentId(agentConfig.getAgentId());
+            }
+
+            // 模型路由是审计面要能回答的 AI 事件（这次执行用的哪个模型、是不是路由换过的）
+            if (routerConfigured && traceCollector != null) {
+                traceCollector.auditModelRoute(traceCtx, modelBeforeRoute, modelAfterRoute);
             }
 
             // 加载提示词
@@ -465,14 +474,14 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             // 构建上下文消息（含历史记忆 + 长期记忆）
             List<Msg> contextMessages = buildContextMessages(conversationId, prompt, Collections.emptyList(), agentConfig);
 
-            Flux<StreamChunk> ragSourcesFlux = buildRagSourcesFlux(task, agentConfig);
+            final io.lumina.agent.tracing.TraceContext finalTraceCtx = traceCtx;
+            Flux<StreamChunk> ragSourcesFlux = buildRagSourcesFlux(task, agentConfig, finalTraceCtx);
 
             // 按 agentType 分发（PlanAndExecute 走组合流，其他走 ReAct）
             Flux<StreamChunk> agentFlux = buildAgentStreamFlux(agentConfig, contextMessages, prompt, task,
                     conversationId, null);
 
             // 注入 TraceContext 到 Reactor Context，供 Tracer 的 callModel/callTool 读取
-            final io.lumina.agent.tracing.TraceContext finalTraceCtx = traceCtx;
             Flux<StreamChunk> combined = Flux.concat(ragSourcesFlux, agentFlux);
             if (finalTraceCtx != null) {
                 combined = combined.contextWrite(ctx ->
@@ -545,7 +554,7 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
 
             List<Msg> contextMessages = buildContextMessages(conversationId, prompt, contents, agentConfig);
 
-            Flux<StreamChunk> ragSourcesFlux = buildRagSourcesFlux(task, agentConfig);
+            Flux<StreamChunk> ragSourcesFlux = buildRagSourcesFlux(task, agentConfig, null);
 
             // 按 agentType 分发（PlanAndExecute 走组合流，其他走 ReAct）
             Flux<StreamChunk> agentFlux = buildAgentStreamFlux(agentConfig, contextMessages, prompt, task,
@@ -1878,9 +1887,11 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
      *
      * @param task 用户任务描述
      * @param config Agent 配置
+     * @param traceCtx 本次执行的 Trace 上下文（检索证据进 Trace 步骤与审计，可空）
      * @return RAG 来源事件流（0 或 1 个 chunk）
      */
-    private Flux<StreamChunk> buildRagSourcesFlux(String task, AgentConfig config) {
+    private Flux<StreamChunk> buildRagSourcesFlux(String task, AgentConfig config,
+                                                  io.lumina.agent.tracing.TraceContext traceCtx) {
         if (knowledge == null) {
             return Flux.empty();
         }
@@ -1897,13 +1908,9 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                         return Mono.empty();
                     }
 
-                    // Trace 埋点：RAG 检索结果
+                    // Trace 步骤 + 检索证据审计
                     if (traceCollector != null && !docs.isEmpty()) {
-                        double topScore = docs.get(0).getScore() != null ? docs.get(0).getScore() : 0;
-                        String preview = docs.get(0).getMetadata() != null
-                                ? docs.get(0).getMetadata().getContentText() : "";
-                        traceCollector.recordRetrievalStep(task, docs.size(), topScore,
-                                io.lumina.agent.tracing.TraceStep.truncate(preview, 200));
+                        traceCollector.recordRetrievalEvidence(traceCtx, task, docIdsOf(docs), docs.size(), topScoreOf(docs));
                     }
 
                     List<java.util.Map<String, Object>> sources = new ArrayList<>();
@@ -1964,9 +1971,31 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 return knowledge.retrieve(query, retrieveConfig)
                         .map(documents -> documents.stream()
                                 .filter(document -> allowedKbIds.contains(resolveKnowledgeBaseId(document)))
-                                .toList());
+                                .toList())
+                        // Agent 内部发起的检索同样留证据（同步 / 流式、ReAct / Plan / MultiAgent 各路径都经过这里）
+                        .doOnNext(documents -> {
+                            if (traceCollector != null && !documents.isEmpty()) {
+                                traceCollector.recordRetrievalEvidence(query, docIdsOf(documents),
+                                        documents.size(), topScoreOf(documents));
+                            }
+                        });
             }
         };
+    }
+
+    /** 命中文档的文档 ID（按得分倒序，缺失的记为空串） */
+    private static List<String> docIdsOf(List<io.agentscope.core.rag.model.Document> documents) {
+        List<String> docIds = new ArrayList<>();
+        for (var doc : documents) {
+            docIds.add(doc.getMetadata() != null && doc.getMetadata().getDocId() != null
+                    ? doc.getMetadata().getDocId() : "");
+        }
+        return docIds;
+    }
+
+    /** 最高得分（列表按得分倒序；缺失记 0） */
+    private static double topScoreOf(List<io.agentscope.core.rag.model.Document> documents) {
+        return documents.get(0).getScore() != null ? documents.get(0).getScore() : 0;
     }
 
     private Long resolveKnowledgeBaseId(io.agentscope.core.rag.model.Document document) {

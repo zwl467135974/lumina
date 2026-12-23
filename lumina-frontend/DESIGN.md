@@ -140,6 +140,7 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - Action column: 前 2 个高频按钮 + `el-dropdown` 折叠其余
 - `overflow-x: auto` on page-content
 - 1440 宽视口下表格容器约 1074px：列宽合计压到这个数以内（el-tag 列 ≥ 104px、`YYYY-MM-DD HH:mm` 列 ≥ 146px、三个链接按钮的操作列 190px）
+- 纯 ID 列 ≥ 64px（56px 时 4 位数折行）；裸 `el-table` 的容器是 1064px。审计页（11 列）的分配：ID 64 / 时间 146（秒放 tooltip）/ 操作人 88 / Agent 76 / 模块 112 / 操作 88（动作 + 请求方法两行，相同时不重复）/ 状态 64 / 描述 min 180 / 耗时 84 / IP 92 / 关联 64
 
 ### 一次性凭据对话框（API Token / Webhook 密钥）
 - `el-alert(type="warning" show-icon)` 说明"只显示一次" + 若干"标签 + 等宽代码 + 复制按钮"行（背景 `--lumina-bg-elevated`）+ 可选的 `pre` 示例块
@@ -153,6 +154,10 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 ### Buttons (v2 — 纯色企业级)
 - Primary: `background: var(--lumina-primary)` 纯色，hover 变 `--lumina-primary-dark`
 - **去渐变、去微光伪元素、去 glow shadow、去 translateY**
+- **Link（`link`）**：无底、无边框、`padding: 2px`、按类型着色，hover 浅底 `rgba(primary, .08)`——表格行操作与单元格里的跳转入口统一用它。类型规则（实心底色 / 白字）与尺寸规则（内边距）不区分变体，`index.scss` 里 `&.is-link` 还原块必须排在它们之后
+- **Plain**：透明底 + 1px currentColor 边框，文字用对应强调色
+- **暗色对比度**：品牌色当文字用时在卡片底上只有约 3:1——`.dark` 下 link / plain 的 primary / danger 文字换 `--lumina-primary-light` / `--lumina-danger-light`（实心按钮是底色 + 白字，不受影响）
+- **下载类接口**：`responseType: 'blob'` 的响应先过 `readJsonBlob`——后端按统一响应体回的 JSON 错误不能当文件下载
 
 ## Implemented Components (Phase 2 ✅)
 

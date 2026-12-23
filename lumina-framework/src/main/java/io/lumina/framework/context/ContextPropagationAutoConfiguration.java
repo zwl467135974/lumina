@@ -35,8 +35,11 @@ public class ContextPropagationAutoConfiguration {
         registry.registerThreadLocalAccessor(new SessionModeThreadLocalAccessor());
         // Agent 身份归因：工具调用/审计在异步线程上也要能读到当前 Agent ID
         registry.registerThreadLocalAccessor(new AgentIdThreadLocalAccessor());
+        // 执行 Trace UUID：工具调用可能发生在别的线程上，审批记录 / 工具用量 / 运行时审计要能关联到这次执行
+        registry.registerThreadLocalAccessor(new TraceUuidThreadLocalAccessor());
         Hooks.enableAutomaticContextPropagation();
         log.info("已启用 Reactor 自动上下文传播并注册 LoginContextThreadLocalAccessor, "
-                + "ConversationIdThreadLocalAccessor, SessionModeThreadLocalAccessor, AgentIdThreadLocalAccessor");
+                + "ConversationIdThreadLocalAccessor, SessionModeThreadLocalAccessor, AgentIdThreadLocalAccessor, "
+                + "TraceUuidThreadLocalAccessor");
     }
 }

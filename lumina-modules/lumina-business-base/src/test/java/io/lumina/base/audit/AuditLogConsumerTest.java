@@ -27,6 +27,9 @@ class AuditLogConsumerTest {
     @Mock
     private AuditLogMapper auditLogMapper;
 
+    @Mock
+    private AuditUsernameResolver usernameResolver;
+
     @InjectMocks
     private AuditLogConsumer consumer;
 
@@ -84,6 +87,43 @@ class AuditLogConsumerTest {
 
         assertThat(captor.getValue().getStatus()).isEqualTo(0); // failure
         assertThat(captor.getValue().getErrorMsg()).isEqualTo("权限不足");
+    }
+
+    @Test
+    void runtimeEventWithoutUsernameGetsTheOperatorNameResolved() {
+        // 引擎在工作线程上发布的事件只带 user_id：按 (userId, tenantId) 补齐姓名快照
+        AuditEvent event = AuditEvent.builder()
+                .module("model_route")
+                .action("EXECUTE")
+                .description("模型路由：a → b")
+                .success(true)
+                .durationMs(0L)
+                .tenantId(7L)
+                .userId(200L)
+                .agentId(1L)
+                .traceUuid("trace-1")
+                .requestMethod("ENGINE")
+                .build();
+        when(usernameResolver.resolve(200L, 7L)).thenReturn("alice");
+
+        consumer.onMessage(event);
+
+        ArgumentCaptor<io.lumina.base.infrastructure.entity.AuditLogDO> captor =
+                ArgumentCaptor.forClass(io.lumina.base.infrastructure.entity.AuditLogDO.class);
+        verify(auditLogMapper).insert(captor.capture());
+        assertThat(captor.getValue().getUsername()).isEqualTo("alice");
+        assertThat(captor.getValue().getUserId()).isEqualTo(200L);
+        assertThat(captor.getValue().getTraceUuid()).isEqualTo("trace-1");
+    }
+
+    @Test
+    void eventCarryingItsOwnUsernameNeverTriggersALookup() {
+        AuditEvent event = AuditEvent.builder()
+                .module("agent").action("EXECUTE").success(true).tenantId(1L).userId(1L).username("admin").build();
+
+        consumer.onMessage(event);
+
+        verifyNoInteractions(usernameResolver);
     }
 
     @Test

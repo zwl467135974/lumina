@@ -28,8 +28,11 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .allowedOriginPatterns(allowedOrigins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
-                // 公开分享对话通过响应头返回匿名会话 ID，跨域时需显式暴露给前端
-                .exposedHeaders("X-Conversation-Id")
+                // 跨域时浏览器只让脚本读到 CORS 安全清单里的响应头，其余必须显式暴露：
+                // 公开分享对话通过响应头返回匿名会话 ID；文件下载的文件名在 Content-Disposition；
+                // 审计导出用 X-Export-* 带回总行数与截断标记
+                .exposedHeaders("X-Conversation-Id", "Content-Disposition",
+                        "X-Export-Total", "X-Export-Truncated", "X-Export-Max-Rows")
                 .allowCredentials(true)
                 .maxAge(3600);
     }

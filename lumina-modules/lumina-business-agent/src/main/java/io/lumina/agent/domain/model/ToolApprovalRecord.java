@@ -30,6 +30,12 @@ public class ToolApprovalRecord {
     /** 会话 ID（非会话入口为空） */
     private String conversationId;
 
+    /** 发起调用的 Agent ID（可空） */
+    private Long agentId;
+
+    /** 所属执行 Trace UUID（台账与审计据此关联到这次执行，可空） */
+    private String traceUuid;
+
     /** 工具名 */
     private String toolName;
 

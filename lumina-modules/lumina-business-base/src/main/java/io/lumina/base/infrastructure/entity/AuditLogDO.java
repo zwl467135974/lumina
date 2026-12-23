@@ -66,6 +66,12 @@ public class AuditLogDO implements Serializable {
     @TableField("duration_ms")
     private Long durationMs;
 
+    @TableField("trace_uuid")
+    private String traceUuid;
+
+    @TableField("conversation_uuid")
+    private String conversationUuid;
+
     @TableField(value = "create_time", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 }

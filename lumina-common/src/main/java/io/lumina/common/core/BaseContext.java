@@ -33,6 +33,11 @@ public class BaseContext {
      */
     private static final ThreadLocal<String> TASK_UUID = new ThreadLocal<>();
 
+    /**
+     * 当前执行的 Trace UUID（一次 Agent 执行 = 一个 Trace；工具调用、审批记录、运行时审计事件据此关联到这次执行）
+     */
+    private static final ThreadLocal<String> TRACE_UUID = new ThreadLocal<>();
+
     // ==================== 快照级操作（供 ThreadLocalAccessor / 跨线程传播使用）====================
 
     /**
@@ -224,6 +229,33 @@ public class BaseContext {
         TASK_UUID.remove();
     }
 
+    // ==================== 执行 Trace UUID ====================
+
+    /**
+     * 设置当前执行的 Trace UUID（TraceCollector.startTrace 调用，finishTrace 清除）
+     *
+     * @param traceUuid Trace UUID
+     */
+    public static void setTraceUuid(String traceUuid) {
+        TRACE_UUID.set(traceUuid);
+    }
+
+    /**
+     * 获取当前执行的 Trace UUID
+     *
+     * @return 当前线程绑定的 Trace UUID，未设置时返回 null
+     */
+    public static String getTraceUuid() {
+        return TRACE_UUID.get();
+    }
+
+    /**
+     * 清除当前执行的 Trace UUID
+     */
+    public static void clearTraceUuid() {
+        TRACE_UUID.remove();
+    }
+
     // ==================== 会话模式（v3.13 plan/build/yolo） ====================
 
     /**
@@ -397,6 +429,7 @@ public class BaseContext {
         CONTEXT.remove();
         CONVERSATION_ID.remove();
         TASK_UUID.remove();
+        TRACE_UUID.remove();
         SESSION_MODE.remove();
         AGENT_ID.remove();
         CALLER_AGENT_ID.remove();

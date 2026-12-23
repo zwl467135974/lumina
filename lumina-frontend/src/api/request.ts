@@ -32,13 +32,18 @@ service.interceptors.request.use(
 
 // 响应拦截器
 service.interceptors.response.use(
-  (response: AxiosResponse<R<any>>) => {
-    // blob 响应（文件下载）无统一 R 结构，直接放行由调用方处理
+  async (response: AxiosResponse<R<any>>) => {
+    let res = response.data
     if (response.config.responseType === 'blob') {
-      return response
+      // 下载接口成功时回文件，没有统一 R 结构：放行给调用方。
+      // 出错时后端仍回统一响应体（JSON），只是被包成了 Blob——认出来按业务错误处理，
+      // 否则调用方会把错误 JSON 当文件存下来
+      const errorBody = await readJsonBlob(response.data)
+      if (!errorBody) {
+        return response
+      }
+      res = errorBody as R<any>
     }
-
-    const res = response.data
 
     // 统一响应格式处理
     if (res.code === 200) {
@@ -57,10 +62,12 @@ service.interceptors.response.use(
       return Promise.reject(new Error(res.msg || '请求失败'))
     }
   },
-  (error: AxiosError) => {
+  async (error: AxiosError) => {
     // HTTP 错误处理
     if (error.response) {
-      const outcome = resolveHttpError(error.response.status, error.response.data as ErrorBody | undefined)
+      // 下载请求的错误体同样是 Blob：读出服务端说明再翻译，否则只能按状态码给笼统提示
+      const body = (await readJsonBlob(error.response.data)) ?? (error.response.data as ErrorBody | undefined)
+      const outcome = resolveHttpError(error.response.status, body)
       ElMessage.error(outcome.message)
       if (outcome.logout) {
         removeToken()
@@ -74,10 +81,29 @@ service.interceptors.response.use(
 )
 
 /** 后端统一响应体里与提示相关的字段 */
-interface ErrorBody {
+export interface ErrorBody {
   code?: number
   errCode?: number
   msg?: string
+}
+
+/**
+ * 下载请求（responseType=blob）拿到的是不是统一响应体的 JSON：是则读出内容，否则 null
+ *
+ * 后端的业务异常、权限拒绝都按统一响应体返回。下载请求带上 responseType=blob 后，
+ * 这段 JSON 在前端只是一个 Blob，不读出来就无从判断"这次下载其实失败了"。
+ * 只认带数字 code 的对象：下载接口正常返回的 JSON 数据（数组、无 code 的对象）不算错误体。
+ */
+export async function readJsonBlob(data: unknown): Promise<ErrorBody | null> {
+  if (!(data instanceof Blob) || !/json/i.test(data.type)) {
+    return null
+  }
+  try {
+    const parsed = JSON.parse(await data.text())
+    return parsed && typeof parsed === 'object' && typeof parsed.code === 'number' ? (parsed as ErrorBody) : null
+  } catch {
+    return null
+  }
 }
 
 export interface HttpErrorOutcome {

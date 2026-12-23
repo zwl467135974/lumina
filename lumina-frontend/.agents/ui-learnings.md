@@ -3,6 +3,12 @@
 > This file is read before every UI task and updated after.
 > Keep entries specific and actionable. Prune at ~80 lines.
 
+## 2026-12-23 — 文字链按钮被渲染成实心块、下载接口的错误体、表格列宽预算
+
+- Observation（浏览器目检才发现）: ① `index.scss` 给 `.el-button--primary/success/danger` 设了实心底色 + 边框 + 白字，`.el-button--small` 又给了内边距，而 Element 自己的 `.is-link` 规则与它们优先级相同、排在更前——全站 `link` 按钮（Agent 列表的"查看 / 编辑 / 删除"、审计页的 Trace 入口）实际是实心色块，行操作折成两行、单元格里的入口被撑破；② 暗色下品牌色 `#4f46e5` 当文字用时在卡片底上只有约 3:1；③ `responseType: 'blob'` 的请求被拦截器直接放行，后端按统一响应体回的 JSON 错误（条件非法 / 无权限）被当成文件下载并提示"导出成功"；④ 1440 视口下裸 `el-table` 容器 1064px，固定列宽合计 + 弹性列 min-width 超过它末列就被裁；`ID` 列 56px 时 4 位数折行（`.cell` 左右各 12px、14px 字号）；⑤ 开发服务器换端口 / 用 `127.0.0.1` 访问时登录 403：后端 CORS 只放行 `lumina.cors.allowed-origins` 里的来源（默认 `localhost:5173` / `localhost:3000`），`127.0.0.1` 与 `localhost` 是不同来源
+- Action: ① `index.scss` 在类型 / 尺寸规则之后补 `&.is-link` 还原块（透明底、无边框、`padding: 2px`、`height: auto`、按类型着色、hover 浅底）；`.dark` 下 link / plain 的 primary / danger 文字换 `--lumina-primary-light` / `--lumina-danger-light`。新增 `link` / `plain` 按钮后在亮暗两套主题下都目检 ② `request.ts` 拦截器对 blob 响应先 `readJsonBlob`：`application/json` 且带数字 `code` 的按业务错误处理（提示 + reject），HTTP 错误体是 Blob 时读出服务端 `msg`；单测 `vi.mock('axios')` 捕获拦截器函数直接驱动 ③ 列宽先算总账再分配；窄列里的短文本加 `white-space: nowrap`；两行单元格（动作 + 请求方法）内容相同时不重复 ④ 单元格里的文字链入口要 `display: inline-block; max-width: 100%; text-overflow: ellipsis`（`el-button` 默认不截断）
+- Confidence: high
+
 ## 2026-12-21 — 登录页租户字段、HTTP 503 与"不自动重试"的流式请求
 
 - Observation: `@microsoft/fetch-event-source` 在 `onerror` 不 throw 时按退避自动重连（最多 5 次），对 POST 流就是重复执行；`onopen` 非 2xx 时 `response` 已被消耗，要 `response.text()` 再 `JSON.parse` 取后端 `R.msg` 才有可读提示。给 `el-input` 做对象替身时，`size="large"` / `prefix-icon` 等未声明的属性会透传到原生 `<input>`，触发 "Failed setting prop size" 警告。`request.ts` 拦截器此前只认 401：503（会话撤销存储不可用，fail-closed）落进 default 分支被误当普通错误处理。登录页的 `formRules` 里租户字段是否必填取决于异步拿到的 `login-config`，不能写成静态 `required`

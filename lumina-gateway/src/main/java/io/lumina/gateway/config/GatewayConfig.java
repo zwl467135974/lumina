@@ -37,6 +37,10 @@ public class GatewayConfig {
         config.addAllowedHeader("*");
         config.setMaxAge(18000L);
         config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        // 与单体 WebMvcConfig 保持一致：跨域时脚本只读得到显式暴露的响应头
+        // （分享会话的匿名会话 ID、下载文件名、审计导出的总行数与截断标记）
+        config.setExposedHeaders(Arrays.asList("X-Conversation-Id", "Content-Disposition",
+                "X-Export-Total", "X-Export-Truncated", "X-Export-Max-Rows"));
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource(new PathPatternParser());
         source.registerCorsConfiguration("/**", config);

@@ -92,6 +92,7 @@ public class KnowledgeController {
 
     @Operation(summary = "向量+关键词混合检索")
 
+    @Audit(module = "retrieval", action = "EXECUTE", description = "知识库检索")
     @PostMapping("/search")
     public R<List<Map<String, Object>>> search(
             @RequestParam("query") @Size(min = 1, max = 500, message = "搜索内容长度须在 1-500 之间") String query,

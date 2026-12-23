@@ -98,6 +98,12 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
     @Autowired(required = false)
     private ConversationStreamBridge conversationStreamBridge;
 
+    /**
+     * 审批台账：留痕 + 生命周期审计。可选依赖——纯单元测试里没有这个 Bean，审批本身不依赖它
+     */
+    @Autowired(required = false)
+    private io.lumina.agent.service.ToolApprovalLedger approvalLedger;
+
     @Override
     public boolean requestApproval(ToolExecutionContext context, String reason) {
         long start = System.currentTimeMillis();
@@ -137,6 +143,8 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
         record.setTenantId(context.getTenantId());
         record.setRequesterUserId(context.getUserId());
         record.setConversationId(context.getConversationId());
+        record.setAgentId(context.getAgentId());
+        record.setTraceUuid(context.getTraceUuid());
         record.setToolName(context.getToolName());
         record.setCategory(context.getCategory());
         record.setReason(reason);
@@ -150,6 +158,10 @@ public class NotificationToolApprovalPort implements ToolApprovalPort {
         if (!registry.create(record, ToolApprovalRegistry.ttlFor(security.getApprovalTimeoutSeconds()))) {
             registry.discard(approvalId);
             return new Verdict(approvalId, OUTCOME_UNAVAILABLE, null);
+        }
+        // 台账与审计：审批已发起（Redis 记录是等待期间的权威状态，台账负责留痕）
+        if (approvalLedger != null) {
+            approvalLedger.created(record);
         }
 
         // 有会话的入口（控制台对话）：把"需要确认"并入对话流，前端渲染确认卡。

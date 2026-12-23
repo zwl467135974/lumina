@@ -65,4 +65,26 @@ public interface ToolApprovalService {
      * @return true=本次结算生效；false=已被决定或记录不存在
      */
     boolean settleExpired(String approvalId);
+
+    /**
+     * 分页查询本租户的审批记录（台账）
+     *
+     * @param status    状态过滤（PENDING / APPROVED / REJECTED / EXPIRED，可空）
+     * @param toolName  工具名（可空）
+     * @param agentId   Agent ID（可空）
+     * @param traceUuid 所属执行 Trace UUID（可空）
+     * @param startTime 发起时间下界（含，可空）
+     * @param endTime   发起时间上界（不含，可空）
+     * @param pageNum   页码
+     * @param pageSize  每页数量
+     */
+    io.lumina.common.core.PageResult<io.lumina.agent.api.vo.ToolApprovalVO> listApprovals(
+            String status, String toolName, Long agentId, String traceUuid,
+            java.time.LocalDateTime startTime, java.time.LocalDateTime endTime,
+            Integer pageNum, Integer pageSize);
+
+    /**
+     * 查询一条审批记录；不存在或跨租户返回 null
+     */
+    io.lumina.agent.api.vo.ToolApprovalVO getApproval(String approvalId);
 }

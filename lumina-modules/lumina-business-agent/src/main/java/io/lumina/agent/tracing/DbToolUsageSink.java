@@ -32,6 +32,8 @@ public class DbToolUsageSink implements ToolUsageSink {
         usage.setAgentName(record.getAgentName());
         usage.setTenantId(record.getTenantId() != null ? record.getTenantId() : 0L);
         usage.setToolName(record.getToolName());
+        usage.setTraceUuid(record.getTraceUuid());
+        usage.setConversationUuid(record.getConversationUuid());
         usage.setSuccess(record.isSuccess() ? 1 : 0);
         usage.setDurationMs(record.getDurationMs());
         usage.setInputChars(record.getInputChars());

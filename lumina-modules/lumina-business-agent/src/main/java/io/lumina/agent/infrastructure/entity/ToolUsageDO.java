@@ -26,6 +26,12 @@ public class ToolUsageDO {
 
     private String toolName;
 
+    /** 所属执行 Trace UUID（D1：工具调用归属到一次执行；存量行为空） */
+    private String traceUuid;
+
+    /** 所属会话 UUID */
+    private String conversationUuid;
+
     /** 1=成功 0=失败 */
     private Integer success;
 

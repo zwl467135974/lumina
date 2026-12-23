@@ -32,9 +32,10 @@ import org.springframework.stereotype.Component;
 public class AuditLogConsumer implements RocketMQListener<AuditEvent> {
 
     private final AuditLogMapper auditLogMapper;
+    private final AuditUsernameResolver usernameResolver;
 
     @Override
     public void onMessage(AuditEvent event) {
-        AuditLogPersistenceHelper.persist(event, auditLogMapper);
+        AuditLogPersistenceHelper.persist(event, auditLogMapper, usernameResolver::resolve);
     }
 }

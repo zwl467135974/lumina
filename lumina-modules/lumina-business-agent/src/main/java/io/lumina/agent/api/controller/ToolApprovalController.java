@@ -1,17 +1,29 @@
 package io.lumina.agent.api.controller;
 
+import io.lumina.agent.api.vo.ToolApprovalVO;
 import io.lumina.agent.service.ToolApprovalService;
 import io.lumina.common.annotation.RequirePermission;
+import io.lumina.common.core.PageResult;
+import io.lumina.common.core.ErrorCode;
 import io.lumina.common.core.R;
+import io.lumina.common.exception.BusinessException;
 import io.lumina.framework.audit.annotation.Audit;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDateTime;
 
 /**
  * 工具调用审批控制器
@@ -52,5 +64,40 @@ public class ToolApprovalController {
             log.warn("审批处理失败（不存在或已处理/超时）: approvalId={}, approved={}", approvalId, approved);
         }
         return R.success(handled);
+    }
+
+    /**
+     * 分页查询审批记录（台账：发起、原因、参数预览、最终由谁在何时批准 / 拒绝 / 超时）
+     *
+     * <p>审批记录含参数预览与发起人，只对持有 {@code agent:tool-approval} 的审批人 / 管理员开放。
+     */
+    @GetMapping
+    @RequirePermission("agent:tool-approval")
+    @Operation(summary = "分页查询工具审批记录")
+    public R<PageResult<ToolApprovalVO>> listApprovals(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String toolName,
+            @RequestParam(required = false) Long agentId,
+            @RequestParam(required = false) String traceUuid,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime startTime,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime endTime,
+            @RequestParam(defaultValue = "1") @Min(1) Integer pageNum,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(200) Integer pageSize) {
+        return R.success(toolApprovalService.listApprovals(status, toolName, agentId, traceUuid,
+                startTime, endTime, pageNum, pageSize));
+    }
+
+    /**
+     * 查询一条审批记录；不存在或跨租户返回 404（不泄露存在性）
+     */
+    @GetMapping("/{approvalId}")
+    @RequirePermission("agent:tool-approval")
+    @Operation(summary = "查询工具审批记录详情")
+    public R<ToolApprovalVO> getApproval(@PathVariable("approvalId") String approvalId) {
+        ToolApprovalVO approval = toolApprovalService.getApproval(approvalId);
+        if (approval == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "审批记录不存在");
+        }
+        return R.success(approval);
     }
 }

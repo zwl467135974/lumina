@@ -9,7 +9,7 @@ vi.mock('element-plus', () => ({
   }
 }))
 
-import http, { resolveHttpError } from '../../request'
+import http, { readJsonBlob, resolveHttpError } from '../../request'
 
 describe('http wrapper', () => {
   beforeEach(() => {
@@ -76,5 +76,29 @@ describe('resolveHttpError', () => {
     expect(resolveHttpError(404, undefined).message).toBe('请求的资源不存在')
     expect(resolveHttpError(418, undefined).message).toBe('请求失败，请稍后重试')
     expect(resolveHttpError(undefined, undefined)).toEqual({ message: '网络连接失败', logout: false })
+  })
+})
+
+describe('readJsonBlob', () => {
+  it('reads the unified body out of an application/json Blob (whatever the charset suffix)', async () => {
+    const blob = new Blob([JSON.stringify({ code: 400, msg: '结束时间必须晚于开始时间' })],
+      { type: 'application/json;charset=UTF-8' })
+
+    await expect(readJsonBlob(blob)).resolves.toEqual({ code: 400, msg: '结束时间必须晚于开始时间' })
+  })
+
+  it('ignores real files, plain objects and empty input', async () => {
+    expect(await readJsonBlob(new Blob(['\uFEFFaudit_id\n1\n'], { type: 'text/csv; charset=UTF-8' }))).toBeNull()
+    expect(await readJsonBlob({ code: 400, msg: 'already parsed' })).toBeNull()
+    expect(await readJsonBlob(undefined)).toBeNull()
+  })
+
+  it('JSON a download endpoint returns on purpose (no numeric code) is not an error body', async () => {
+    expect(await readJsonBlob(new Blob(['[{"id":1}]'], { type: 'application/json' }))).toBeNull()
+    expect(await readJsonBlob(new Blob(['{"msg":"no code"}'], { type: 'application/json' }))).toBeNull()
+  })
+
+  it('broken JSON yields null instead of throwing', async () => {
+    expect(await readJsonBlob(new Blob(['{not json'], { type: 'application/json' }))).toBeNull()
   })
 })

@@ -32,5 +32,7 @@ public class AuditLogVO implements Serializable {
     private Integer status;
     private String errorMsg;
     private Long durationMs;
+    private String traceUuid;
+    private String conversationUuid;
     private LocalDateTime createTime;
 }

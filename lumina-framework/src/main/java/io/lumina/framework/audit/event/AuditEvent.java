@@ -46,4 +46,8 @@ public class AuditEvent {
     private final String requestUrl;
     /** 请求 IP */
     private final String requestIp;
+    /** 关联的执行 Trace UUID（运行时 AI 事件：模型路由、检索证据、工具审批等，可空） */
+    private final String traceUuid;
+    /** 关联的会话 UUID（可空） */
+    private final String conversationUuid;
 }

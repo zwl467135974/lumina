@@ -394,6 +394,66 @@
   页签与绑定码对话框均正常。**目检发现并修复**：亮色主题下 `el-button type="primary" plain` 沿用品牌底上的白字，透明底上看不见——
   在 `index.scss` 的 plain 按钮里按类型补回强调色（触发器页凭据对话框的复制按钮一并受益）；目检用的通道已从界面删除，库恢复基线
 
+### 路线图 Q3：数据飞轮 + 工程化（D1 / C2+C5 / D6 / D3）
+
+#### D1 审计导出 + AI 事件视图
+
+- **审计导出 CSV**（`GET /api/v1/audit-logs/export`）：流式写出（`StreamingResponseBody` + 键集分页按 `audit_id` 倒序逐批读，不在内存里拼全量），
+  UTF-8 BOM、RFC 4180 转义；描述 / 目标等文本以 `= + - @`（含前导空白）开头时加 `'` 中和，数字与布尔不处理（表格软件公式注入防护）；
+  行数上限 `lumina.audit.export.max-rows`（默认 100000），超出只导出最近的 N 行，响应头 `X-Export-Total`（符合条件的总行数）、
+  `X-Export-Truncated`、`X-Export-Max-Rows`；时间范围左闭右开、写反拒绝；导出本身是一条审计（`audit_log / EXPORT`）；
+  导出在 Servlet 异步线程上写出，登录上下文在请求线程快照、写出线程恢复、结束清理
+- **导出权限单独授予**（`system:audit:export`，V68）：不随审计菜单自动获得；只有 `system:audit` 的用户能查、不能导，
+  被拒的调用不产生 EXPORT 审计行
+- **AI 特有事件视图**：`lumina_audit_log` / `lumina_tool_usage` 增加 `trace_uuid`、`conversation_uuid` 与相应索引（V68）；
+  模块目录 `GET /api/v1/audit-logs/modules`（`AuditModules`：每个模块登记"是否 AI 事件"），列表按 `aiEvent`、`traceUuid`、
+  `conversationUuid`、操作人、Agent、结果、时间范围筛选；`BaseContext.traceUuid` 经 `TraceUuidThreadLocalAccessor` 接入
+  Micrometer 上下文传播，工具调用、审批、工具用量在线程切换后的线程上读得到当前执行的 Trace
+- **运行时审计事件**（此前缺失）：模型路由（`model_route / EXECUTE`）、检索证据（`retrieval / EXECUTE`：召回数、最高分、命中文档
+  ID 清单，不含检索原文与片段内容）、知识库检索接口、审批发起（`tool_approval / CREATE`）与审批超时（`tool_approval / UPDATE`，
+  归到发起这次调用的用户）。agent-core 只定义 `ExecutionAuditPort`，business-agent 适配成 `AuditEvent` 发布；审计失败只记日志。
+  **操作人姓名在落库时补齐**：引擎在工作线程上发布的事件只带 `user_id`，`AuditUsernameResolver` 按 ID 取用户名快照
+  （校验属于事件租户），查不到或失败只是姓名留空
+- **审批台账**：新表 `lumina_tool_approval`（发起人、Agent、Trace、会话、工具、原因、已脱敏的参数预览、截止时间、最终由谁在何时
+  批准 / 拒绝 / 超时）；查询 `GET /api/v1/agents/tools/approvals`、`GET /{approvalId}`（权限 `agent:tool-approval`，跨租户 404）
+- **前端审计页**：范围（全部 / 仅 AI 事件）、模块（目录分两组）、操作、操作人、Agent、结果、时间范围；带 Trace 的行可跳推理链页
+  直达该次执行；审批类行的描述可点开台账详情抽屉；导出按钮受 `system:audit:export` 控制，下载后提示条数，超过上限时提示缩小范围
+- **收尾中修掉的三处全站问题**（真实进程 + 浏览器目检发现）：
+  - 跨域下读不到下载 / 导出响应头：CORS 只暴露了 `X-Conversation-Id`。单体 `WebMvcConfig` 与网关 `GatewayConfig` 统一暴露
+    `X-Conversation-Id`、`Content-Disposition`、`X-Export-Total`、`X-Export-Truncated`、`X-Export-Max-Rows`
+  - 下载接口的错误体被当文件：`request.ts` 对 `responseType: 'blob'` 的响应直接放行，条件非法 / 无权限时后端回的 JSON
+    被下载成 `.csv` 还提示成功。拦截器先 `readJsonBlob` 识别统一响应体（带数字 `code` 的 JSON）按业务错误处理，HTTP 错误体是
+    Blob 时读出服务端说明；技能导出、角色包导出、语音合成等既有下载入口一并受益
+  - 全站文字链按钮被渲染成实心块：设计系统给 `primary / success / danger` 按钮设了实心底色 + 边框 + 白字、给 `small` 设了内边距，
+    Element 自己的 `.is-link` 规则与它们优先级相同且排在更前——Agent 列表的行操作折成两行、审计页的 Trace 入口把单元格撑破。
+    `index.scss` 在类型 / 尺寸规则之后补还原块；暗色下 link / plain 的 primary / danger 文字换浅一档（品牌色当文字用时在卡片底上
+    只有约 3:1）
+- 测试：新增 `CsvWriterTest` 5、`AuditLogServiceImplTest` 8、`AuditLogControllerTest` 6、`TraceCollectorAuditTest` 9、
+  `ToolApprovalLedgerTest` 9、`ExecutionAuditAdapterTest` 2、`AuditLogPersistenceHelperTest` 7、`WebMvcConfigTest` 1、
+  `GatewayConfigTest` 2；`AuditLogConsumerTest` 3 → 5；前端 `audit.test.ts` 10、`download.test.ts` 7、
+  `locales/audit.test.ts` 3、`request-interceptor.test.ts` 10、`request.test.ts` 12 → 16
+- 设计文档：`docs/zh/design/D1-审计导出与AI事件视图设计方案.md`
+
+#### D1 验收记录（单体模式真实进程，2026-12-23 12:11–12:44）
+
+- 冒烟 `scripts/audit/audit_export_smoke.sh`（147 项通过；开 `model-routing.enabled=true`、`LUMINA_TOOL_APPROVAL_TIMEOUT=10`、
+  `lumina.audit.export.max-rows=7`）：模块目录（AI 事件 / 平台事件互斥）→ 列表筛选（`aiEvent`、模块、结果、时间范围、分页上限、
+  写反的时间范围 400）→ 导出（`text/csv`、附件文件名、BOM、19 列列头、按 `audit_id` 倒序、只写 7 行且 `X-Export-Truncated=true`、
+  `X-Export-Total` = 租户可见总数、与列表首行一致、空结果只有列头、写反 400 且不出 CSV；合成 3 行审计验证 `=1+1` → `'=1+1`、
+  带前导空格的 `+SUM(...)` 同样中和、含逗号与双引号的文本原样往返）→ 导出权限（只有 `system:audit` 的用户：能查能看目录、
+  导出 403 / 12003 且不泄漏 CSV、不留 EXPORT 审计；审批台账接口 403）→ 运行时审计（真实模型：`model_route` 行带 Trace、
+  agent / 租户归属、操作人姓名；工具用量带 Trace；知识库检索接口的 `retrieval` 审计；按 Trace 的 AI 事件视图）→ 审批台账
+  （真实 `util.httpRequest` 调用：PENDING 行的发起人 / Agent / 会话 / 租户 / 工具 / 参数预览 / 原因 / 截止时刻 = 超时秒数，
+  详情与按 Trace 查询，批准后 APPROVED + 决定人 + 决定人的端点审计、无"超时"审计；不答复 → EXPIRED、`tool_approval / UPDATE`
+  "超时"审计带 Trace 并归到发起人、过期后决定不再生效；不存在的审批 404）→ 导出审计条数 → 清理后审计 / 台账 / 用量 /
+  任务 / 会话 / 消息 / 链路 / 用户 / 角色 / 关联表 / Redis 会话记忆键全部回到基线
+- 浏览器目检（`localhost:5173` 开发服务器 → 单体，1440 视口，亮 / 暗两套主题）：审计页筛选一行排开、11 列收在卡片内；切"仅 AI 事件"
+  后平台事件消失；导出下载得到 `audit_logs_<时间戳>.csv`（BOM + 列头 + 7 行）并如实提示"共 266 条，超过上限只导出 7 条"；
+  Trace 入口跳到推理链页并直达该次执行；审批行的描述打开台账详情抽屉（EXPIRED 行显示"过期时间"）。**目检发现并修复**：
+  运行时审计的操作人显示成 `agent #1`（只有 `user_id` 没有用户名 → 落库时补齐）；`link` 按钮是实心色块（见上）；
+  方法 / 耗时 / IP 列被截断、末列被裁（重排列宽预算）；换端口后登录 403 是后端 CORS 来源白名单所致（非缺陷，换回默认来源）
+- 后端全量回归：1984 项运行（14 跳过，0 失败，0 错误）；前端全量 40 文件 / 372 项通过，`vue-tsc --noEmit` 与 `vite build` 通过
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

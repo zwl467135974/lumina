@@ -119,6 +119,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { listAgentTraces, getAgentTraceDetail } from '@/api/modules/agent-trace'
 import { listAgents } from '@/api/modules/agent'
 import type { AgentTraceVO } from '@/types/agent-trace'
@@ -127,6 +128,7 @@ import { STEP_TYPE_TAG, TRACE_STATUS_TAG } from '@/types/agent-trace'
 import LumStatCard from '@/components/common/LumStatCard.vue'
 
 // === 列表状态 ===
+const route = useRoute()
 const loading = ref(false)
 const tableData = ref<AgentTraceVO[]>([])
 const pagination = reactive({ pageNum: 1, pageSize: 20, total: 0 })
@@ -188,6 +190,11 @@ const stepTagType = (type: string) => STEP_TYPE_TAG[type]?.color || 'info'
 onMounted(() => {
   loadAgentOptions()
   loadData()
+  // 审计页等处带 ?traceUuid= 直达某次执行的推理链
+  const traceUuid = route.query.traceUuid
+  if (typeof traceUuid === 'string' && traceUuid) {
+    showDetail({ traceUuid } as AgentTraceVO)
+  }
 })
 </script>
 

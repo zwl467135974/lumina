@@ -217,7 +217,8 @@ public class ToolDefinitionToAgentToolAdapter implements AgentTool {
                 String denial = securityPipeline.check(new ToolExecutionContext(
                         toolName, toolDefinition.getCategory(), paramsJson,
                         BaseContext.getConversationId(), BaseContext.getTenantId(),
-                        BaseContext.getUserId(), toolDefinition.getReadOnlyHint()));
+                        BaseContext.getUserId(), toolDefinition.getReadOnlyHint(),
+                        BaseContext.getAgentId(), BaseContext.getTraceUuid()));
                 if (denial != null) {
                     String msg = "工具调用被安全策略拒绝: " + denial;
                     doRecord(toolName, paramsJson, null, msg, System.currentTimeMillis() - start, false);

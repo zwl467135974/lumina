@@ -100,6 +100,7 @@ public class AuditAspect {
                 .requestMethod(request != null ? request.getMethod() : null)
                 .requestUrl(request != null ? request.getRequestURI() : null)
                 .requestIp(request != null ? getClientIp(request) : null)
+                .conversationUuid(extractConversationId(method, pjp.getArgs()))
                 .build();
 
         // 优先走 MQ（跨实例消费、削峰），降级走 Spring ApplicationEvent（@Async 本地异步）
@@ -155,6 +156,22 @@ public class AuditAspect {
             }
         }
         return null;
+    }
+
+    /**
+     * 从方法参数里取会话 ID（约定参数名 {@code conversationId}），取不到回退 BaseContext
+     *
+     * <p>执行类端点在方法返回时才发布审计（流式端点此时流还没开始跑），会话 ID 只能从入参拿；
+     * 运行时事件（模型路由、检索、审批）由发布方自己带上 traceUuid / conversationUuid。
+     */
+    private String extractConversationId(Method method, Object[] args) {
+        Parameter[] params = method.getParameters();
+        for (int i = 0; i < params.length && i < args.length; i++) {
+            if ("conversationId".equals(params[i].getName()) && args[i] != null) {
+                return String.valueOf(args[i]);
+            }
+        }
+        return BaseContext.getConversationId();
     }
 
     private java.lang.reflect.Field findField(Class<?> clazz, String name) {

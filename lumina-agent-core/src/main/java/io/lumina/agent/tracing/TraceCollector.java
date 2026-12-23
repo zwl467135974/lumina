@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletableFuture;
@@ -33,6 +34,13 @@ public class TraceCollector {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ToolUsageSink toolUsageSink;
 
+    /** 运行时审计事件出口（模型路由、检索证据）；未注册时跳过 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.lumina.agent.audit.ExecutionAuditPort executionAuditPort;
+
+    /** 审计 description 里证据列表的上限字符数 */
+    static final int EVIDENCE_MAX_CHARS = 300;
+
     public TraceCollector(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
@@ -51,6 +59,8 @@ public class TraceCollector {
         ctx.setCreateBy(BaseContext.getUserId());
 
         CURRENT.set(ctx);
+        // Trace UUID 走 BaseContext 跨线程传播：工具调用、审批记录、运行时审计据此关联到这次执行
+        BaseContext.setTraceUuid(ctx.getTraceUuid());
         return ctx;
     }
 
@@ -60,6 +70,7 @@ public class TraceCollector {
     public void finishTrace(TraceContext ctx) {
         if (ctx == null) return;
         CURRENT.remove();  // 清理 ThreadLocal
+        BaseContext.clearTraceUuid();
 
         persist(ctx);
     }
@@ -164,7 +175,7 @@ public class TraceCollector {
 
         ToolUsageRecord record = new ToolUsageRecord(ctx.getAgentId(), ctx.getAgentName(),
                 ctx.getTenantId(), toolName, success, durationMs, inputChars, resultChars,
-                System.currentTimeMillis());
+                System.currentTimeMillis(), ctx.getTraceUuid(), ctx.getConversationUuid());
         CompletableFuture.runAsync(() -> {
             try {
                 toolUsageSink.record(record);
@@ -200,6 +211,84 @@ public class TraceCollector {
         step.setOutput(String.format("召回 %d 个片段，最高分 %.2f", retrievedCount, topScore));
         step.finish();
         ctx.addStep(step);
+    }
+
+    /**
+     * 记录一次 RAG 检索：Trace 步骤 + 审计事件（检索证据）
+     *
+     * <p>"检索了什么、命中了哪些文档"是采购方要求能从审计面回答的四类 AI 事件之一。
+     * 审计里只放证据清单（文档 ID、命中数、最高分），不放检索原文与片段内容——原文在会话消息里，
+     * 片段内容属于知识库数据，不随审计日志外发。
+     *
+     * @param ctx            Trace 上下文
+     * @param query          检索 query（只进 Trace 步骤，截断 500 字符）
+     * @param docIds         命中文档 ID（按得分倒序）
+     * @param retrievedCount 命中片段数
+     * @param topScore       最高得分
+     */
+    public void recordRetrievalEvidence(TraceContext ctx, String query, List<String> docIds,
+                                        int retrievedCount, double topScore) {
+        // Trace 步骤要有 ctx（线程切换后 ThreadLocal 可能取不到）；审计事件的归属拿不到 ctx 时回退 BaseContext
+        // （已接入 Micrometer 上下文传播，含 traceUuid），检索证据不因为线程切换而漏记
+        if (ctx != null) {
+            recordRetrievalStep(ctx, query, retrievedCount, topScore, null);
+        }
+
+        if (executionAuditPort == null) {
+            return;
+        }
+        String evidence = docIds == null ? "" : String.join(", ", docIds);
+        if (evidence.length() > EVIDENCE_MAX_CHARS) {
+            evidence = evidence.substring(0, EVIDENCE_MAX_CHARS - 1) + "…";
+        }
+        publishAudit(new io.lumina.agent.audit.ExecutionAuditEvent(
+                "retrieval", "EXECUTE",
+                String.format("知识库检索：召回 %d 个片段，最高分 %.2f；证据：%s", retrievedCount, topScore,
+                        evidence.isEmpty() ? "-" : evidence),
+                "Retrieval", ctx != null ? ctx.getConversationUuid() : BaseContext.getConversationId(),
+                ctx != null ? ctx.getTenantId() : BaseContext.getTenantId(),
+                ctx != null ? ctx.getCreateBy() : BaseContext.getUserId(),
+                ctx != null ? ctx.getAgentId() : BaseContext.getAgentId(),
+                ctx != null ? ctx.getTraceUuid() : BaseContext.getTraceUuid(),
+                ctx != null ? ctx.getConversationUuid() : BaseContext.getConversationId(),
+                io.lumina.agent.audit.ExecutionAuditEvent.METHOD_ENGINE));
+    }
+
+    /**
+     * 记录一次 RAG 检索（从 ThreadLocal 取 ctx，同步执行路径）
+     */
+    public void recordRetrievalEvidence(String query, List<String> docIds, int retrievedCount, double topScore) {
+        recordRetrievalEvidence(getCurrentContext(), query, docIds, retrievedCount, topScore);
+    }
+
+    /**
+     * 记录一次模型路由决策（审计事件 model_route）
+     *
+     * @param ctx             Trace 上下文
+     * @param requestedModel  路由前的模型
+     * @param routedModel     路由后的模型；null 表示按默认模型
+     */
+    public void auditModelRoute(TraceContext ctx, String requestedModel, String routedModel) {
+        if (ctx == null || executionAuditPort == null) {
+            return;
+        }
+        String from = requestedModel != null ? requestedModel : "-";
+        publishAudit(new io.lumina.agent.audit.ExecutionAuditEvent(
+                "model_route", "EXECUTE",
+                routedModel != null ? "模型路由：" + from + " → " + routedModel : "模型路由：按默认模型 " + from,
+                "ModelRoute", routedModel != null ? routedModel : from, ctx.getTenantId(), ctx.getCreateBy(),
+                ctx.getAgentId(), ctx.getTraceUuid(), ctx.getConversationUuid(),
+                io.lumina.agent.audit.ExecutionAuditEvent.METHOD_ENGINE));
+    }
+
+    /** 审计失败只记日志，不影响执行 */
+    private void publishAudit(io.lumina.agent.audit.ExecutionAuditEvent event) {
+        try {
+            executionAuditPort.publish(event);
+        } catch (Exception e) {
+            log.warn("运行时审计事件发布失败（不影响主流程）: module={}, action={}, error={}",
+                    event.module(), event.action(), e.getMessage());
+        }
     }
 
     /**

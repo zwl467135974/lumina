@@ -386,6 +386,51 @@ img {
     padding: 10px 20px;
   }
 
+  // === Link Button（文字链：表格行操作、单元格里的跳转入口）===
+  // 上面的类型规则给 primary / success / danger 设了实心底色 + 边框 + 白字，尺寸规则又给了内边距；
+  // Element 自己的 .is-link 规则与它们优先级相同、排在更前，结果 link 按钮全站被渲染成实心色块
+  // （行操作折行、单元格里的入口被撑破）。这里排在类型 / 尺寸规则之后统一还原：无底、无边框、内边距归零。
+  &.is-link {
+    &,
+    &.el-button--primary,
+    &.el-button--success,
+    &.el-button--warning,
+    &.el-button--danger,
+    &.el-button--info {
+      background: transparent;
+      border-color: transparent;
+      padding: 2px;
+      height: auto;
+    }
+
+    color: var(--lumina-text-primary);
+    &.el-button--primary { color: var(--lumina-primary); }
+    &.el-button--success { color: var(--lumina-success); }
+    &.el-button--warning { color: var(--lumina-warning); }
+    &.el-button--danger { color: var(--lumina-danger); }
+    &.el-button--info { color: var(--lumina-text-secondary); }
+
+    &:hover,
+    &:active {
+      background: rgba(var(--lumina-primary-rgb), 0.08);
+    }
+
+    &.el-button--primary:hover,
+    &.el-button--primary:active { color: var(--lumina-primary-dark); }
+    &.el-button--success:hover,
+    &.el-button--success:active { color: var(--lumina-success-dark); }
+    &.el-button--warning:hover,
+    &.el-button--warning:active { color: var(--lumina-warning-dark); }
+    &.el-button--danger:hover,
+    &.el-button--danger:active { color: var(--lumina-danger-dark); }
+
+    &.is-disabled,
+    &:disabled {
+      background: transparent;
+      color: var(--lumina-disabled-text);
+    }
+  }
+
   // Round / Circle buttons
   &.is-round {
     border-radius: var(--lumina-radius-full);
@@ -393,6 +438,25 @@ img {
 
   &.is-circle {
     border-radius: var(--lumina-radius-circle);
+  }
+}
+
+// 暗色主题下的文字型按钮（link / plain）：文字用品牌色本身时在卡片底（#1e293b）上只有约 3:1，
+// 低于正文要求的 4.5:1——换成浅一档。实心按钮是底色 + 白字，不受影响。
+.dark .el-button {
+  &.is-link,
+  &.is-plain {
+    &.el-button--primary,
+    &.el-button--primary:hover,
+    &.el-button--primary:active {
+      color: var(--lumina-primary-light);
+    }
+
+    &.el-button--danger,
+    &.el-button--danger:hover,
+    &.el-button--danger:active {
+      color: var(--lumina-danger-light);
+    }
   }
 }
 

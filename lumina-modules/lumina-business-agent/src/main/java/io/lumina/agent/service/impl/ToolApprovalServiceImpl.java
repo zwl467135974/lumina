@@ -35,6 +35,10 @@ public class ToolApprovalServiceImpl implements ToolApprovalService {
     /** 读取审批人名单（approver-user-ids）：配置后发起人不能自己批准自己的调用 */
     private final LuminaAgentProperties agentProperties;
 
+    /** 审批台账（留痕 + 查询）。可选依赖——纯单元测试里没有这个 Bean，审批本身不依赖它 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.lumina.agent.service.ToolApprovalLedger approvalLedger;
+
     @Override
     public boolean decide(String approvalId, boolean approved) {
         ToolApprovalRecord record = registry.find(approvalId);
@@ -110,7 +114,29 @@ public class ToolApprovalServiceImpl implements ToolApprovalService {
             return false;
         }
         registry.wake(approvalId, status == ToolApprovalStatusEnum.APPROVED);
+        if (approvalLedger != null) {
+            approvalLedger.settled(record);
+        }
         return true;
+    }
+
+    @Override
+    public io.lumina.common.core.PageResult<io.lumina.agent.api.vo.ToolApprovalVO> listApprovals(
+            String status, String toolName, Long agentId, String traceUuid,
+            java.time.LocalDateTime startTime, java.time.LocalDateTime endTime,
+            Integer pageNum, Integer pageSize) {
+        if (approvalLedger == null) {
+            throw new IllegalStateException("审批台账未装配");
+        }
+        return approvalLedger.page(status, toolName, agentId, traceUuid, startTime, endTime, pageNum, pageSize);
+    }
+
+    @Override
+    public io.lumina.agent.api.vo.ToolApprovalVO getApproval(String approvalId) {
+        if (approvalLedger == null) {
+            throw new IllegalStateException("审批台账未装配");
+        }
+        return approvalLedger.find(approvalId);
     }
 
     private static long nullToZero(Long value) {

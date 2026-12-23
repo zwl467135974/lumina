@@ -26,10 +26,11 @@ import org.springframework.stereotype.Component;
 public class AuditLogEventListener {
 
     private final AuditLogMapper auditLogMapper;
+    private final AuditUsernameResolver usernameResolver;
 
     @Async("auditExecutor")
     @EventListener(AuditEvent.class)
     public void onAuditEvent(AuditEvent event) {
-        AuditLogPersistenceHelper.persist(event, auditLogMapper);
+        AuditLogPersistenceHelper.persist(event, auditLogMapper, usernameResolver::resolve);
     }
 }
