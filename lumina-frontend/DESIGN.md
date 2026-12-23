@@ -173,6 +173,12 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - 确认按钮只在预检 `eligible` 时可点；不勾选授权也能续跑（结果未知的调用由续跑守卫拦下，模型会被告知结果未知），勾选后才带 `allowRetryUnknown=true`
 - 预检失败给内联错误 + 重试按钮，不关闭对话框；确认失败（如状态已变化）由请求拦截器提示并重新预检
 
+### 策略护栏页（系统管理 → 策略护栏，D6）
+- `el-card` + `el-tabs` 两个页签：策略规则 / 扣留复核（后者只对有 `system:policy:review` 的用户显示）；筛选行与审计页一致（`el-form :inline` + 表格 + 右对齐分页）
+- 效果标签按"风险高低"配色：脱敏输入 = info、脱敏输出 = primary、扣留输出 = warning、中断输出 = danger；匹配方式用 `el-tag type="info" effect="plain"` + 等宽 `code` 展示匹配内容
+- 自然语言编译对话框：输入框 → 「编译」→ 草稿表（与规则表同样的标签写法）+ 每条警告一行 `el-alert(type="warning")` → 「保存全部草稿」（逐条创建，失败时提示已保存几条）
+- 扣留详情对话框：`el-descriptions`（复核单号 / 命中规则 / 状态 / Agent / 发起人 / 扣留原因）+ 原文用 `pre` 等宽块（最高 240px 内部滚动）+ 待复核时可填复核意见与「通过 / 拒绝」，已处理显示复核人与时间
+
 ## Implemented Components (Phase 2 ✅)
 
 | Component | Purpose | Usage |

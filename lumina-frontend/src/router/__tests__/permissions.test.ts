@@ -81,6 +81,7 @@ const expected: Record<string, string[]> = {
   SystemTenant: ['system:tenant:list'],
   SystemModels: ['model:list'],
   SystemAudit: ['system:audit'],
+  SystemPolicy: ['system:policy'],
 }
 
 /**

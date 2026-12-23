@@ -85,6 +85,10 @@ public class AgentServiceImpl implements AgentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.lumina.agent.security.OutputGuardrail outputGuardrail;
 
+    /** 输出侧策略效果（D6）：脱敏输入 / 脱敏输出 / 扣留 / 中断 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.lumina.agent.service.PolicyEvaluationService policyEvaluationService;
+
     private final AgentRateLimiter agentRateLimiter;
 
     private final AgentConcurrencyLimiter concurrencyLimiter;
@@ -355,6 +359,11 @@ public class AgentServiceImpl implements AgentService {
 
             moderateContent(task);
 
+            // 输入侧策略（D6 redactInput）：脱敏后的文本才交给模型与落库
+            if (policyEvaluationService != null) {
+                task = policyEvaluationService.applyInput(agentId, task);
+            }
+
             // 会话上下文校验
             String sessionId = resolveConversation(conversationUuid, agentId);
 
@@ -390,6 +399,14 @@ public class AgentServiceImpl implements AgentService {
                 if (gr.rewritten() != null) {
                     outputToSanitize = gr.rewritten();
                 }
+            }
+
+            // 输出侧策略（D6）：脱敏 / 中断 / 扣留（扣留的回复换成占位文本并记入复核台账）
+            if (policyEvaluationService != null) {
+                io.lumina.agent.service.PolicyEvaluationService.PolicyOutcome outcome =
+                        policyEvaluationService.applyOutput(agentId, outputToSanitize,
+                                io.lumina.agent.policy.PolicyContext.of(agentId, sessionId));
+                outputToSanitize = outcome.text();
             }
 
             // 输出脱敏
@@ -431,6 +448,10 @@ public class AgentServiceImpl implements AgentService {
     @Override
     public ExecuteResult executeAgentMultimodalForResult(Long agentId, String task, List<String> fileUuids,
                                                           String conversationUuid, String sessionMode) {
+        // 输入侧策略（D6 redactInput）：脱敏后的文本才交给模型与落库
+        if (policyEvaluationService != null) {
+            task = policyEvaluationService.applyInput(agentId, task);
+        }
         MultimodalContext ctx = prepareMultimodalExecution(agentId, task, fileUuids, conversationUuid, sessionMode);
         boolean concurrencyAcquired = concurrencyLimiter.acquire(agentId, ctx.agent().getMaxConcurrent());
         try {
@@ -446,7 +467,12 @@ public class AgentServiceImpl implements AgentService {
                 throw new BusinessException(ErrorCode.AGENT_EXECUTE_FAILED, "Agent 执行失败: " + result.getError());
             }
 
-            String sanitizedResult = outputSanitizer.sanitize(result.getResult());
+            String output = result.getResult();
+            if (policyEvaluationService != null) {
+                output = policyEvaluationService.applyOutput(agentId, output,
+                        io.lumina.agent.policy.PolicyContext.of(agentId, ctx.sessionId())).text();
+            }
+            String sanitizedResult = outputSanitizer.sanitize(output);
             result.setResult(sanitizedResult);
 
             if (ctx.sessionId() != null) {
@@ -489,6 +515,12 @@ public class AgentServiceImpl implements AgentService {
 
         moderateContent(task);
 
+        // 输入侧策略（D6 redactInput）：脱敏后的文本才交给模型与落库
+        if (policyEvaluationService != null) {
+            task = policyEvaluationService.applyInput(agentId, task);
+        }
+        final String redactedTask = task;
+
         // 检查状态
         if (!agent.isActive()) {
             throw new BusinessException(ErrorCode.AGENT_NOT_ACTIVE);
@@ -513,12 +545,19 @@ public class AgentServiceImpl implements AgentService {
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         boolean concurrencyAcquired = concurrencyLimiter.acquire(agentId, agent.getMaxConcurrent());
 
-        return conversationStreamBridge.mergeInto(sid, agentExecutionEngine.executeStream(
+        // 输出侧策略（D6）：流式分片过一遍策略闸门（回扣缓冲、扣留、中断、脱敏）；没有输出侧规则时原样返回
+        Flux<StreamChunk> engineStream = agentExecutionEngine.executeStream(
                 agent.getAgentType().toLowerCase(),
                 task,
                 config,
                 sid
-        )
+        );
+        if (policyEvaluationService != null) {
+            engineStream = policyEvaluationService.gateStream(engineStream, agentId,
+                    io.lumina.agent.policy.PolicyContext.of(agentId, sid));
+        }
+
+        return conversationStreamBridge.mergeInto(sid, engineStream
         .doOnNext(chunk -> {
             String type = chunk.type();
             if (StreamEventType.ERROR.equals(type)) {
@@ -536,7 +575,7 @@ public class AgentServiceImpl implements AgentService {
             String content = persistStreamAssistantMessage(sid, fullResponse, streamTokenUsage.get(), interrupted);
             // 流式路径与同步路径对齐：正常完成后异步触发反思记忆提取
             if (!interrupted && content != null) {
-                triggerReflectiveMemory(agentId, sid, task, content);
+                triggerReflectiveMemory(agentId, sid, redactedTask, content);
             }
         })
         .doOnCancel(() -> persistStreamAssistantMessage(sid, fullResponse, streamTokenUsage.get(), true))
@@ -556,6 +595,11 @@ public class AgentServiceImpl implements AgentService {
     @Override
     public Flux<StreamChunk> executeAgentMultimodalStream(Long agentId, String task, List<String> fileUuids,
                                                            String conversationUuid, String sessionMode) {
+        // 输入侧策略（D6 redactInput）：脱敏后的文本才交给模型与落库
+        if (policyEvaluationService != null) {
+            task = policyEvaluationService.applyInput(agentId, task);
+        }
+        final String redactedTask = task;
         MultimodalContext ctx = prepareMultimodalExecution(agentId, task, fileUuids, conversationUuid, sessionMode);
 
         final String sid = ctx.sessionId();
@@ -566,13 +610,20 @@ public class AgentServiceImpl implements AgentService {
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         boolean concurrencyAcquired = concurrencyLimiter.acquire(agentId, ctx.agent().getMaxConcurrent());
 
-        return conversationStreamBridge.mergeInto(sid, agentExecutionEngine.executeMultimodalStream(
+        // 输出侧策略（D6）：流式分片过一遍策略闸门（回扣缓冲、扣留、中断、脱敏）；没有输出侧规则时原样返回
+        Flux<StreamChunk> engineStream = agentExecutionEngine.executeMultimodalStream(
                 ctx.agent().getAgentType().toLowerCase(),
                 task,
                 ctx.contents(),
                 ctx.config(),
                 sid
-        )
+        );
+        if (policyEvaluationService != null) {
+            engineStream = policyEvaluationService.gateStream(engineStream, agentId,
+                    io.lumina.agent.policy.PolicyContext.of(agentId, sid));
+        }
+
+        return conversationStreamBridge.mergeInto(sid, engineStream
         .doOnNext(chunk -> {
             String type = chunk.type();
             if (StreamEventType.ERROR.equals(type)) {
@@ -589,7 +640,7 @@ public class AgentServiceImpl implements AgentService {
             boolean interrupted = streamErrored.get();
             String content = persistStreamAssistantMessage(sid, fullResponse, streamTokenUsage.get(), interrupted);
             if (!interrupted && content != null) {
-                triggerReflectiveMemory(agentId, sid, task, content);
+                triggerReflectiveMemory(agentId, sid, redactedTask, content);
             }
         })
         .doOnCancel(() -> persistStreamAssistantMessage(sid, fullResponse, streamTokenUsage.get(), true))

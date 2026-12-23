@@ -593,6 +593,55 @@
   整块面板被全局错误边界吞掉（`unfinishedOf(run)` 兜空数组，补单测）；没有 RUN_FINISHED 的 Run 不再显示"0 次模型调用"统计
 - 后端全量回归：2083 项运行（14 跳过，0 失败，0 错误）；前端全量 46 文件 / 414 项通过，`vue-tsc --noEmit` 与 `vite build` 通过
 
+#### D6 输出侧策略效果
+
+- **四种策略效果**（对标 AWS AgentCore Policy 2026-12-15）：`REDACT_INPUT`（输入侧脱敏，模型看到的与落库的用户消息都是脱敏后的文本）、
+  `REDACT_OUTPUT`（输出侧脱敏）、`SUPPRESS_OUTPUT`（扣留整段回复待人工复核：调用方拿到占位文本 + 复核单号）、
+  `INTERRUPT_OUTPUT`（命中处中断输出：同步截断 + 说明，流式停止上游、命中处截断并给出说明）。输出侧优先级
+  **扣留 > 中断 > 脱敏**；命中记审计（`policy / APPLY`，只记规则与命中次数，不记原文）与指标 `agent.policy.actions`
+- **规则模型**（V72 `lumina_policy_rule`）：效果 + 确定性匹配（`KEYWORD` 不区分大小写 / `REGEX` Java 正则 /
+  `PII` 内置实体 `PHONE` / `ID_CARD` / `BANK_CARD` / `EMAIL` / `SECRET`）+ 替换文本（默认 `******`）+ 可选 Agent 范围；
+  落库前统一校验（坏正则、不存在的 PII 实体进不了库）；每次求值现读库、不做缓存
+- **流式回扣缓冲**（`PolicyStreamGate`）：正文增量先攒在缓冲里只放行"离末尾至少 holdback 个字符"的前缀
+  （`lumina.policy.holdback-chars` 默认 64），命中片段在完整看到之前不会先流出去；命中中断 → 放行截断前（已脱敏）的部分 +
+  中断说明并取消上游；存在扣留规则时正文与思考增量都不放行，等终态分片对完整文本求值；**思考增量走同一套规则**
+  （真实进程冒烟抓到思考分片把关键词带出去）；没有输出侧规则时闸门原样返回上游
+- **扣留复核**（V72 `lumina_policy_withheld`）：复核单号、归属、命中规则、原文（默认 2 万字符上限截断存档）、
+  `PENDING → APPROVED / REJECTED`（乐观更新，重复决定 409）；属主只在复核通过后能按单号取回原文，复核人随时可看；
+  属主列表待复核时不带原文，复核列表带 120 字短预览
+- **自然语言编译**（`POST /api/v1/policy/rules/compile`）：走 `InternalLlmClient` 把一句话策略编译成规则草稿（最多 8 条），
+  解析容忍代码围栏与前后说明；每条草稿仍按同一套校验过滤，不合法的进 `warnings`；只产出草稿，确认后逐条保存
+- **接口**（`/api/v1/policy`）：规则分页 / 新建 / 修改 / 删除 / 编译（查看 `system:policy`、管理 `system:policy:manage`）；
+  扣留列表 / 详情 / 决定（`system:policy:review`）；属主自己的 `/withheld/mine` 与取回原文（能执行 Agent 或持有复核权限，
+  服务层再按属主校验）；写操作记审计（模块 `policy`，`AuditModules` 新增）
+- **接入**（`AgentServiceImpl`，同步 / 流式 / 多模态 / 异步任务 / OpenAI 兼容 / AG-UI / 分享页 / 入站通道 / 工作流都经过它）：
+  输入侧在注入检测与内容审核之后脱敏；输出侧在 `OutputGuardrail` 与 `OutputSanitizer` 之前（同步）或包在引擎流外面（流式）
+- **前端**：系统管理下新增「策略护栏」页（V72 菜单权限 `system:policy`）：策略规则页签（筛选、新建 / 编辑 / 删除、
+  自然语言编译对话框：输入 → 编译 → 草稿表与警告 → 保存全部草稿）；扣留复核页签（按状态筛选、详情对话框含原文、
+  通过 / 拒绝 + 复核意见）
+- 测试：新增 business-agent `PolicyEvaluatorTest` 10、`PolicyStreamGateTest` 9、`LlmPolicyRuleCompilerTest` 5、
+  `PolicyEvaluationServiceImplTest` 6、`PolicyRuleServiceImplTest` 5、`PolicyWithheldServiceImplTest` 7、`PolicyControllerTest` 4；
+  前端 `locales/policy.test.ts` 5、`api/modules/__tests__/policy.test.ts` 2
+- 设计文档：`docs/zh/design/D6-输出侧策略效果设计方案.md`
+
+#### D6 验收记录（单体模式真实进程，2026-12-23 17:19–17:30）
+
+- 冒烟 `scripts/policy/policy_smoke.sh`（57 项通过；真实模型、开模型路由）：V72 表与权限种子 → 规则 CRUD 与校验
+  （坏正则 / 不认识的效果 400）→ **输入脱敏**：模型回复里不含原始口令、事件日志的 `MODEL_INPUT` 里是 `[输入已脱敏]` →
+  **输出脱敏**：手机号被换成 `[手机号]` → **中断**：命中处之后的内容不返回并附中断说明 → **扣留**：调用方拿到占位文本与复核单号，
+  台账 PENDING 且存原文；复核列表不带完整原文（短预览）、详情带原文、属主列表待复核不带原文；通过后属主可取回原文、重复决定 409
+  → **流式**：脱敏流不含原始号码、扣留流不含被扣留文本且以占位文本收尾、中断流在命中处停止并带说明 → **自然语言编译**：
+  "回复里出现手机号要脱敏；出现内部代号 ZETA-9 就扣留整段回复"编译出 `REDACT_OUTPUT:PII:PHONE` 与 `SUPPRESS_OUTPUT:KEYWORD:ZETA-9`
+  两条草稿、0 条警告 → 运行时审计 `policy / APPLY` 7 行、均不含命中原文 → 清理回到基线
+  - 打磨中修掉：**思考增量把命中文本带出去了**——流式闸门原本只处理正文增量，模型的思考分片（`REASONING_CHUNK`）里引用了
+    任务原文的关键词，直接流到了客户端；改为思考与正文走同一套规则（扣留模式下思考不下发、中断在命中处停下、脱敏同样替换），
+    终态到达时补放行扣着的思考尾巴
+- 浏览器目检（`localhost:5173` 开发服务器 → 单体，1440 视口，亮 / 暗两套主题）：侧边栏「系统管理 → 策略护栏」出现；
+  规则列表 4 条（四种效果各一，效果标签、匹配方式 + 内容、替换文本、作用范围、启用、操作）；扣留复核页签列出待复核记录（短预览）→
+  详情对话框（复核单号、命中规则、状态、Agent、发起人、扣留原因、被扣留原文、复核意见）→ 点「通过」后状态变已通过、
+  显示复核人、列表行同步更新
+- 后端全量回归：2129 项运行（14 跳过，0 失败，0 错误）；前端全量 48 文件 / 422 项通过，`vue-tsc --noEmit` 与 `vite build` 通过
+
 #### 测试卫生：集成测试不再往开发库留行
 
 - 全量回归连的是开发库，`ToolApprovalFlowIntegrationTest`（D1 起审批有台账与运行时审计）每跑一次留下 2 行审批台账 +

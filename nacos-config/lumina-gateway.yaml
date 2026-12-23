@@ -168,6 +168,12 @@ spring:
           predicates: [Path=/api/v1/files/**]
           filters: [StripPrefix=0]
 
+        # 策略护栏（D6 输出侧策略效果：规则管理 / 自然语言编译 / 扣留复核）
+        - id: lumina-agent-policy-route
+          uri: lb://lumina-agent-service
+          predicates: [Path=/api/v1/policy/**]
+          filters: [StripPrefix=0]
+
         # OpenAI 兼容端点路由（认证由 ApiTokenAuthGlobalFilter 负责）
         - id: lumina-openai-compat-route
           uri: lb://lumina-agent-service

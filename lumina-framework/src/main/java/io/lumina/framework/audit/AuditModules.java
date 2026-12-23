@@ -41,6 +41,7 @@ public final class AuditModules {
             new Module("skill", true),
             new Module("workflow", true),
             new Module("agent_template", true),
+            new Module("policy", true),
             // 平台管理
             new Module("audit_log", false),
             new Module("user", false),

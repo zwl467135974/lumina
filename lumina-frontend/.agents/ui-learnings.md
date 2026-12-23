@@ -21,6 +21,12 @@
 - Action: ① 可空数组在模板里一律走 `unfinishedOf(run) = run.unfinishedToolCalls ?? []`，类型改成 `... | null`；补单测固定"unfinishedToolCalls 为 null 的 Run 照常渲染" ② `v-if="run.modelCalls != null"` 才显示调用统计；把 C2 里"没有 RUN_FINISHED 统计为 0"的断言改掉 ③④ 对话框的确认按钮只在预检 `eligible` 时可点，不勾授权也能续跑（守卫兜底）
 - Confidence: high
 
+## 2026-12-23 — 策略护栏页（规则管理 + 自然语言编译 + 扣留复核）
+
+- Observation: ① 新增受控路由（`router/modules/index.ts` 的 system 子路由）后，`router/__tests__/permissions.test.ts` 的受控路由清单与实际路由"一一对应"断言失败——新路由名 `SystemPolicy` 要补进清单（`SystemPolicy: ['system:policy']`），菜单权限（V72 `permission_type = 1`、parent `system`、path `policy`）与路由子路径一致后侧边栏自动出现「策略护栏」② 四个效果标签的配色按风险梯度（info / primary / warning / danger），亮暗两套主题下都清楚 ③ 扣留复核页签按 `system:policy:review` 权限条件渲染，管理员（SUPER_ADMIN）可见 ④ 开发服务器页面上自动化点页签（`role=tab`）同样会可点击性超时，`locator.evaluate(el => el.click())` 能触发
+- Action: ① 新增受控路由 = 路由 + 权限种子（V 迁移）+ `permissions.test.ts` 清单 + `locales` 文案四处一起改；②③ 表格里的 `el-tag` 颜色映射放在页面脚本里，不写死颜色值；④ —
+- Confidence: high
+
 ## 2026-12-23 — 文字链按钮被渲染成实心块、下载接口的错误体、表格列宽预算
 
 - Observation（浏览器目检才发现）: ① `index.scss` 给 `.el-button--primary/success/danger` 设了实心底色 + 边框 + 白字，`.el-button--small` 又给了内边距，而 Element 自己的 `.is-link` 规则与它们优先级相同、排在更前——全站 `link` 按钮（Agent 列表的"查看 / 编辑 / 删除"、审计页的 Trace 入口）实际是实心色块，行操作折成两行、单元格里的入口被撑破；② 暗色下品牌色 `#4f46e5` 当文字用时在卡片底上只有约 3:1；③ `responseType: 'blob'` 的请求被拦截器直接放行，后端按统一响应体回的 JSON 错误（条件非法 / 无权限）被当成文件下载并提示"导出成功"；④ 1440 视口下裸 `el-table` 容器 1064px，固定列宽合计 + 弹性列 min-width 超过它末列就被裁；`ID` 列 56px 时 4 位数折行（`.cell` 左右各 12px、14px 字号）；⑤ 开发服务器换端口 / 用 `127.0.0.1` 访问时登录 403：后端 CORS 只放行 `lumina.cors.allowed-origins` 里的来源（默认 `localhost:5173` / `localhost:3000`），`127.0.0.1` 与 `localhost` 是不同来源

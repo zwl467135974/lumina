@@ -290,6 +290,17 @@ export const systemRoutes: AppRouteRecordRaw[] = [
         }
       },
       {
+        path: 'policy',
+        name: 'SystemPolicy',
+        component: () => import('@/views/system/policy.vue'),
+        meta: {
+          title: '策略护栏',
+          requiresAuth: true,
+          keepAlive: true,
+          permissions: ['system:policy']
+        }
+      },
+      {
         path: 'models',
         name: 'SystemModels',
         component: () => import('@/views/system/models.vue'),
