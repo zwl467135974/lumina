@@ -113,6 +113,9 @@
         </el-timeline-item>
       </el-timeline>
       <el-empty v-else description="暂无推理步骤数据" />
+
+      <!-- 事件轨迹：异步任务按任务 UUID 归到一个 Turn，交互式执行按本次 Trace UUID -->
+      <SessionJournalPanel :turn-id="selectedTrace.taskUuid || selectedTrace.traceUuid" />
     </el-card>
   </div>
 </template>
@@ -126,6 +129,7 @@ import type { AgentTraceVO } from '@/types/agent-trace'
 import type { AgentVO } from '@/types/api'
 import { STEP_TYPE_TAG, TRACE_STATUS_TAG } from '@/types/agent-trace'
 import LumStatCard from '@/components/common/LumStatCard.vue'
+import SessionJournalPanel from '@/components/agent/SessionJournalPanel.vue'
 
 // === 列表状态 ===
 const route = useRoute()

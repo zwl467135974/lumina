@@ -48,6 +48,39 @@ public class LuminaAgentProperties {
     private GuardrailConfig guardrail = new GuardrailConfig();
 
     /**
+     * 会话事件日志配置
+     *
+     * @since 3.15.0
+     */
+    private JournalConfig journal = new JournalConfig();
+
+    /**
+     * 会话事件日志配置
+     *
+     * <p>把每次执行翻译成有序事件落盘（模型输入增量、模型输出、工具调用意图与结果），
+     * 是轨迹回放与断点续跑的数据底座。业务层没有注册 {@code SessionEventSink} 时不产生任何写入。
+     *
+     * @since 3.15.0
+     */
+    @Data
+    public static class JournalConfig {
+        /** 是否启用会话事件日志（默认 true） */
+        private boolean enabled = true;
+        /** 单个字符串字段的原样上限（字符数），超过的部分换成带标记的前缀 */
+        private int maxInlineChars = 200_000;
+        /** 单条事件 JSON 的上限（字符数），超过即降级 */
+        private int maxPayloadChars = 512_000;
+        /** 工具结果进入模型可见文本的上限（字符数） */
+        private int maxToolOutputChars = 20_000;
+        /** 写前日志（工具调用意图）等待落盘的上限（毫秒） */
+        private long walTimeoutMs = 5_000;
+        /** Run 结束事件等待落盘的上限（毫秒） */
+        private long finishTimeoutMs = 5_000;
+        /** 事件保留天数（≤ 0 = 不清理） */
+        private int retentionDays = 90;
+    }
+
+    /**
      * 动态模型路由配置
      *
      * <p>启用后，每次请求先用轻量 LLM 判断复杂度，简单问题用便宜模型，复杂问题用强力模型。

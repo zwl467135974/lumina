@@ -1691,14 +1691,19 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 .model(model)
                 .toolkit(toolkit);
 
-        // 注入 Redis AgentStateStore（跨实例记忆共享）
+        // 注入 Redis AgentStateStore（跨实例共享同一个会话的 Agent 状态）。
+        // 只对带会话的执行注入：SDK 在没有 sessionId 时退回用 Agent 名当会话键（userId 也是空的），
+        // 同一个 Agent 的所有无会话执行（异步任务、直接执行、批次、OpenAI 兼容）就会共用一份不断增长的历史——
+        // 上一次执行的任务与工具结果会进下一次执行的模型输入，跨用户、跨租户。无会话的执行没有需要跨实例恢复的状态
+        String sessionId = BaseContext.getConversationId();
         if (redisAgentStateStore != null) {
-            agentBuilder.stateStore(redisAgentStateStore);
-            String sessionId = BaseContext.getConversationId();
             if (sessionId != null) {
+                agentBuilder.stateStore(redisAgentStateStore);
                 agentBuilder.defaultSessionId(sessionId);
+                log.info("AgentStateStore 已注入: sessionId={}, userId={}", sessionId, BaseContext.getUserId());
+            } else {
+                log.debug("无会话的执行不注入 AgentStateStore（不落 Agent 名下的共享状态）");
             }
-            log.info("AgentStateStore 已注入: sessionId={}, userId={}", sessionId, BaseContext.getUserId());
         } else {
             log.warn("RedisAgentStateStore 未注入，跨实例记忆共享不可用");
         }

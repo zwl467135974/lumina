@@ -127,6 +127,20 @@
 - [ ] **编译验证**: `mvn compile` 通过
 - [ ] **线程池 Bean 声明类型**: 新增线程池 Bean 的声明返回类型保持 `Executor`（与 auditExecutor / agentTaskExecutor 一致）；声明成 `ThreadPoolTaskExecutor` 会让 Spring Boot 不再创建 `applicationTaskExecutor`，Flowable 流程引擎按名强依赖它，应用起不来
 - [ ] **Lombok 实体的便捷方法**: `@Data` 实体不要手写 `isXxx()` 与字段 getter 同名（如 `isEnabled()` 撞 `getEnabled()`）——MyBatis 反射抛 ambiguous getter，插入 / 查询全失败；用 `ChannelEntityMappingTest` 里的 `Reflector` 方式在单测里守护
+- [ ] **下载 / 导出类接口**: 新增的响应头要同时加进单体 `WebMvcConfig` 与网关 `GatewayConfig` 的 CORS 暴露清单，否则跨域下前端读不到
+- [ ] **运行时审计事件**: 在工作线程上发布的 `AuditEvent` 带 `user_id` + `traceUuid`（操作人姓名落库时补齐）；agent-core 只依赖 `ExecutionAuditPort`，不依赖业务模块
+- [ ] **Tracer / 事件日志**: 主 Agent 只认引擎经 Reactor Context 交接 Trace 的那一次调用；内部 LLM（`InternalLlmClient`）与编排里的子 Agent 经 ThreadLocal 兜底进入，不记事件日志。改 `LuminaTraceTracer` 后跑 `ReActLoopJournalTest`（真实 `ReActAgent` 循环）——只直接调 Tracer 方法的单测覆盖不到"内部 LLM 先进入"这条路径
+- [ ] **Agent 状态存储**: 只在有会话时注入 `RedisAgentStateStore`。没有会话 ID 时 SDK 退回用 Agent 名当会话键，同一个 Agent 的所有无会话执行共用一份历史（跨用户、跨租户）；`DefaultAgentExecutionEngineStateStoreTest` 守护
+- [ ] **真实进程冒烟脚本**: 自建的数据自己清（表按开工前记下的最大 id 删、Redis 键按开工前快照的差集删）；脚本的期望值同样要复核——期望写错既会误报，也会把真问题带过去
+
+## 前端收尾检查清单
+
+- [ ] **真实数据目检**: 新增 / 修改的组件在亮 / 暗两套主题下、用真实数据目检一遍——测试夹具里看不出的（占位符、空态、长文本折行）只有真实数据会暴露
+- [ ] **占位符**: 按"这条数据有没有内容"判断，不只看主文本字段（只带工具调用的消息，调用块就是内容）
+- [ ] **状态相关文案**: 提示 / 无障碍名称与视觉状态同步（图标换了，文案也要换）
+- [ ] **`el-button` link / plain**: 设计系统给 `primary / success / danger` 设了实心底色，新增后在两套主题下目检
+- [ ] **下载类接口**: `responseType: 'blob'` 的响应先过 `readJsonBlob`，后端按统一响应体回的错误不能当文件下载
+- [ ] **表格列宽**: 1440 视口下表格容器 1064px，先算总账再分配
 
 ## Git 推送规则
 

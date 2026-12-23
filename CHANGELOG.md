@@ -454,6 +454,88 @@
   方法 / 耗时 / IP 列被截断、末列被裁（重排列宽预算）；换端口后登录 403 是后端 CORS 来源白名单所致（非缺陷，换回默认来源）
 - 后端全量回归：1984 项运行（14 跳过，0 失败，0 错误）；前端全量 40 文件 / 372 项通过，`vue-tsc --noEmit` 与 `vite build` 通过
 
+#### C2 会话事件轨迹（SessionEvent 轨迹）
+
+- **事件日志**（agent-core `journal` 包）：每次执行 = 一个 Run（= 一次 Trace），按发生顺序落一条 append-only 的事件流——
+  `RUN_STARTED → MODEL_INPUT → MODEL_CALL_FINISHED → TOOL_CALL_STARTED → TOOL_CALL_FINISHED / TOOL_CALL_FAILED → CHECKPOINT → RUN_FINISHED`。
+  Turn 是持久的逻辑任务：异步任务 = `taskUuid`，交互式执行 = 自己的 Trace UUID；续跑不产生新的 Turn（`run_no` 递增）。
+  术语与 AgentScope Durable 对齐，实现自持（上游仍是 SNAPSHOT、没有 MySQL 后端）
+- **`MODEL_INPUT` 是模型实际收到的消息**（系统提示、记忆注入、检索片段、工具结果原文）：只存与上一次调用不同的后缀
+  （`keep` = 公共前缀条数，前缀按内容哈希确认未变，哈希排除随机生成的消息 `id`），工具清单只在变化时带上；
+  `MODEL_CALL_FINISHED` 带完整的助手消息（思考块 + 工具调用块）、用量、耗时
+- **工具调用的写前日志**：执行前先落 `TOOL_CALL_STARTED`（工具名、入参、所属助手消息），必须等到落盘确认
+  （`wal-timeout-ms`，默认 5s）才执行；超时抛 `WriteAheadFailed`，**工具不执行**，模型收到"事件日志不可写，工具调用未执行"。
+  可证明只读的工具（`@AgentTool(readOnly = true)`）豁免。任何一次写入失败后，后续非豁免的工具调用一律拒绝、
+  Run 标记 `incomplete`（不能用于续跑）——全部 fail-closed
+- **写入点在 Tracer SPI**（`LuminaTraceTracer`），业务代码零插桩。**只有主 Agent 被记录**：主 Agent = 引擎经 Reactor Context
+  交接 Trace 的那一次调用；经 ThreadLocal 兜底进入的是同一个 Trace 上的其它调用（复杂度路由等内部 LLM、
+  PlanAndExecute / MultiAgent 的子 Agent），一律跳过。PlanAndExecute / MultiAgent / 工作流没有事件轨迹（子 Agent 的轨迹在各自的 Trace 里）
+- **轨迹还原**（`SessionProjection.derive`）：最近一次 `MODEL_INPUT`（首次为完整输入）+ 其后的助手 / 工具消息。悬空的工具调用
+  补一条 `TOOL` 消息并明确标出缺口——`unknown`（有意图无结果：**可能已执行、可能未执行**）/ `not_started`（没有意图：确定未执行）。
+  补出的消息都带 `lumina_journal_replay`，缺口另带 `lumina_journal_gap`；输入被截断或有内容块被裁剪时 `complete = false`
+- **存储**（V69）：`lumina_session_run`（`run_id` 唯一、`(turn_id, run_no)` 唯一、`kind` / `status` / `incomplete`）与
+  `lumina_session_event`（`(run_id, seq)` 唯一、JSON `payload`）。写入发生在执行线程与 ForkJoinPool 上、没有请求线程的租户上下文：
+  Mapper 的写方法跳过租户插件、SQL 显式带 `tenant_id`（取不到按 0，不留 NULL）；读取在请求线程上走租户插件。
+  `append` 返回即已持久化（写前日志依赖这一契约，写入失败原样上抛）；`RUN_FINISHED` 与 Run 行的终态在同一事务
+- **查询接口** `GET /api/v1/agents/session-events`（只读，权限与 Trace 同为 `agent:trace`——事件里是完整的模型输入）：
+  `/runs?turnId=`（Turn 下的全部 Run，带模型 / 工具调用次数与未结束的调用）、`/?runId=`（一个 Run 的全部事件）、
+  `/context?turnId=`（还原出的模型可见上下文 + 缺口清单；长文本截断到 2000 字符）
+- **保留期**：`SessionEventCleanupJob` 每天 03:20 分批删除保留期（`lumina.agent.journal.retention-days`，默认 90，≤ 0 永久保留）
+  之前的行——每批 5000 行、单次最多 200 批。事件日志是续跑与数据飞轮的原料，比 Trace（30 天）活得久。
+  配置项 `lumina.agent.journal.*`：`enabled`、`retention-days`、`max-inline-chars`、`max-payload-chars`（512K）、
+  `max-tool-output-chars`、`wal-timeout-ms`、`finish-timeout-ms`、`cleanup.enabled` / `cleanup.cron`
+- **前端**：推理链详情页推理步骤下方的「事件轨迹」面板（`SessionJournalPanel`）——Run 切换条（类型 / 状态 / 调用统计 / 未结束的调用）、
+  模型可见上下文（角色色条、工具调用块、结果状态；补出的结果带可见标记）、事件明细（可展开载荷，超过 2 万字符只显示前一段）。
+  结果未知的工具调用置顶警示，轨迹不完整时给出原因；Agent 类型不记录轨迹时如实说明
+- **真实进程冒烟抓到并修掉的问题**（都只有真实模型 + 真实工具循环才看得出来）：
+  - **主 Agent 误判，真正的 Agent 整段漏记**：主 Agent 原按"Run 内谁先进入 `callAgent`"判定。开了动态模型路由时，复杂度判定的
+    内部 LLM 调用与主 Agent 共用同一个执行 Trace 且先进入 Tracer，被当成了主 Agent——事件日志里只有它的两条消息，
+    Agent 的十几次模型 / 工具调用全部漏记。改为只认引擎经 Reactor Context 交接的调用；补了用真实 `ReActAgent` 循环
+    （脚本化模型 + 假工具）驱动、挂在 SDK `TracerRegistry` 上的 `ReActLoopJournalTest`
+  - **无会话的执行共用一份 Agent 状态（跨用户、跨租户）**：SDK 在没有会话 ID 时退回用 Agent 名当会话键
+    （`lumina:agent:state:null:<Agent 名>:agent_state`），同一个 Agent 的所有无会话执行读到同一份只增不减的历史——冒烟里
+    一次全新的执行，模型第一次收到的输入开头是 18 条别的执行留下的工具消息。引擎改为只在有会话时注入 `RedisAgentStateStore`
+    （`DefaultAgentExecutionEngineStateStoreTest` 用真实 `ReActAgent` 走引擎同步路径守护）
+  - 未知路径一律回业务码 500（`NoResourceFoundException` / `NoHandlerFoundException` 落到了兜底处理上）→ 404
+- 测试：新增 `JournalMsgCodecTest` 6、`RunJournalTest` 12、`SessionProjectionTest` 7、`LuminaTraceTracerJournalTest` 7、
+  `ReActLoopJournalTest` 4、`DefaultAgentExecutionEngineStateStoreTest` 2、`DbSessionEventSinkTest` 10、
+  `SessionJournalServiceImplTest` 11、`SessionEventControllerTest` 5、`SessionEventCleanupJobTest` 3；`GlobalExceptionHandlerTest` 16 → 17；
+  前端 `session-journal.test.ts` 14、`SessionJournalPanel.test.ts` 9、`locales/journal.test.ts` 5、`trace.test.ts` 3
+- 设计文档：`docs/zh/design/C2-C5-会话事件轨迹与断点续跑设计方案.md`（C5 断点续跑的落地另记）
+
+#### C2 验收记录（单体模式真实进程，2026-12-23 13:44–15:13）
+
+- 冒烟 `scripts/journal/session_event_smoke.sh`（177 项通过；开 `model-routing.enabled=true`、`LUMINA_TOOL_APPROVAL_TIMEOUT=60`，
+  真实模型）：V69 表结构与索引 → 一次带工具调用的同步执行（`RUN_STARTED … CHECKPOINT → RUN_FINISHED` 完整序列、`seq` 从 1 连续、
+  增量编码、工具结果以 `TOOL` 消息回到下一次输入、写前日志的落盘时间不晚于结果、`model_visible` 只标模型看到的内容）→
+  **第一次模型输入只有系统提示与本次任务**（没有别的执行留下的助手 / 工具消息）、无会话的执行不写 Agent 状态键 →
+  查询接口（Run 统计、事件载荷是 JSON 对象、上下文还原与消息数一致、工具调用按名称 / 状态 / 结果文本重放）→
+  异步任务按 `taskUuid` 归 Turn → **审批等待期间**：`util.httpRequest` 的意图已落盘、没有结果事件也没有 `RUN_FINISHED`、
+  Run 仍是 `RUNNING`，上下文把它报成 `unknown` 缺口并补出带标记的结果；批准后结果补齐、缺口清零、`RUN_FINISHED` 与 Run 行终态一致 →
+  参数校验（缺 / 空 / 超长 400、未知子路径 404）→ 跨租户隔离（另一个租户里只有 `agent:trace` 的用户看不到）、无权限用户 403
+  且不泄漏数据 → "只有真实执行才开 Run"（内部 LLM 调用不开）→ 进程日志里没有"事件日志不可写" → 清理回到基线
+  （Run / 事件 / 任务 / 会话 / 消息 / 链路 / 用量 / 审批台账 / 审计 / 用户 / 角色 / Redis 会话记忆键与 Agent 状态键）。
+  八轮打磨 132 → 107 → 147 → 158 → 168 → 176 → 177 → 177（最后一轮在批准前停 40 秒用于目检）；上面两处全站问题
+  分别是第 1–4 轮、第 5 轮的失败项暴露的，第 6 轮剩下的 1 项是脚本自己的期望写错（结果行也带工具调用 ID）
+- 浏览器目检（`localhost:5173` 开发服务器 → 单体，1440 视口，亮 / 暗两套主题，一次真实的双工具调用）：Run 条、6 条上下文
+  （系统 / 用户 / 带两个调用块的助手 / 两条 `成功` 的工具结果 / 助手）、12 条事件明细、展开的载荷（格式化 JSON、内部滚动）
+  在两套主题下都可读。**目检修掉**：只带工具调用的助手消息在调用块下面多出一个 `-` 占位符；顶栏主题按钮的提示固定写
+  "暗色主题"（暗色下点了是切回浅色，图标是对的）。**目检确认的边界**：Trace 行在执行结束时才落库，进行中的执行在推理链页
+  打不开详情——事件轨迹面板在执行结束前不可达（数据与接口都在），带界面的入口放到 C5 的任务页
+- 后端全量回归：2052 项运行（14 跳过，0 失败，0 错误）；前端全量 44 文件 / 403 项通过，`vue-tsc --noEmit` 与 `vite build` 通过
+- **从事件日志里看出来、本次只记录不改的既有问题**（两轮会话的探针，事件日志里每轮第一次 `MODEL_INPUT`）：
+  ① Agent 的 `promptTemplate` 同时被当作系统提示（原样发出，`{task}` 不填充）和用户消息（`{task}` 已填充）送给模型——
+  内置"通用助手"的模板以"用户任务：{task}"结尾，模型在系统消息里看到的是字面的 `{task}`，同一段话在用户消息里再出现一遍；
+  ② 会话里历史被加载了两遍：第一轮模型收到 3 条（系统 / 裸任务 / 模板包装的任务），第二轮收到 8 条——SDK 持久化的 Agent 状态
+  带来第一轮的 3 条、引擎经 `MemoryManager` 加载的历史又是 3 条（其中用户消息本身还重复一次）、再加本轮任务。
+  改这两处会改变所有 Agent 的模型可见输入（提示词 token、行为），要先定模板语义与历史的唯一来源，单独带回归做
+
+#### 测试卫生：集成测试不再往开发库留行
+
+- 全量回归连的是开发库，`ToolApprovalFlowIntegrationTest`（D1 起审批有台账与运行时审计）每跑一次留下 2 行审批台账 +
+  2 行审计，`PermissionEnforcementWiringTest` 留下 1 行"执行Agent"审计：两个用例的 teardown 按自己的租户 / 会话清掉
+  （审计是异步落库的，用例等到那一行落下来再结束）；同时清掉了 12-21 以来积累的 8 行台账 + 25 行审计
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

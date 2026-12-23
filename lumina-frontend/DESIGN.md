@@ -159,6 +159,14 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - **暗色对比度**：品牌色当文字用时在卡片底上只有约 3:1——`.dark` 下 link / plain 的 primary / danger 文字换 `--lumina-primary-light` / `--lumina-danger-light`（实心按钮是底色 + 白字，不受影响）
 - **下载类接口**：`responseType: 'blob'` 的响应先过 `readJsonBlob`——后端按统一响应体回的 JSON 错误不能当文件下载
 
+### 事件轨迹面板（推理链详情页的检视区）
+- 嵌在卡片内的区块：上边框（`--lumina-border-light`）+ `--lumina-spacing-lg` 上间距与上方内容分隔，不再套一层卡片；标题行右侧放结论标签（`el-tag effect="plain"`：完整 = success / 不完整 = warning，原因进 tooltip）
+- 分段切换（Run 条）：原生 `<button>` + `aria-pressed`，选中态 `border-color: var(--lumina-primary)` + 背景 `--lumina-bg-active`，`focus-visible` 用 `--lumina-shadow-glow` 焦点环；必须可换行（`flex-wrap`）
+- 消息列表：左侧 3px 角色色条（system = `--lumina-border`、user = `--lumina-primary`、assistant = `--lumina-success`、tool = `--lumina-warning`），底色 `--lumina-bg-elevated`；正文等宽字体 + `white-space: pre-wrap`，长文本默认折叠到 72px，「展开 / 收起」用 link 按钮（`aria-expanded`）
+- **非真实数据必须带可见标记**：补出的结果、结果未知一类的条目用 `el-tag type="warning"` 标明，不能与真实数据同形；结果未知的条目另在区块顶部 `el-alert(type="warning")` 置顶
+- **占位符按"有没有内容"判断**：只带工具调用的助手消息没有正文，调用块（标题行里的 `el-tag type="warning" effect="plain"`）就是内容，正文位置不再补 `-`；只有连结果文本都没有的消息才留占位符。标题行是最后一行时去掉它的下边距
+- 载荷展示设上限（2 万字符）：单个事件可达 512KB，整段进 DOM 会卡；按对象缓存格式化结果
+
 ## Implemented Components (Phase 2 ✅)
 
 | Component | Purpose | Usage |

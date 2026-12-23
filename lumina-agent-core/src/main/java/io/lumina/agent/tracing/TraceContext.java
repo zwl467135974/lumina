@@ -43,6 +43,9 @@ public class TraceContext {
     private final List<TraceStep> steps = Collections.synchronizedList(new ArrayList<>());
     private final AtomicInteger seqCounter = new AtomicInteger(0);
 
+    /** 会话事件日志（这次执行 = 一个 Run）；未启用事件日志时为 null */
+    private volatile io.lumina.agent.journal.RunJournal journal;
+
     public TraceContext() {
         this.traceUuid = UUID.randomUUID().toString();
         this.startedAt = System.currentTimeMillis();
@@ -117,5 +120,8 @@ public class TraceContext {
     public long getStartedAt() { return startedAt; }
     public long getFinishedAt() { return finishedAt; }
     public long getDurationMs() { return durationMs; }
+
+    public io.lumina.agent.journal.RunJournal getJournal() { return journal; }
+    public void setJournal(io.lumina.agent.journal.RunJournal journal) { this.journal = journal; }
     public List<TraceStep> getSteps() { return steps; }
 }

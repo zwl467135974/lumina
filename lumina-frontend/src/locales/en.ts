@@ -392,6 +392,79 @@ export default {
       error: 'Error'
     }
   },
+  /** Session event journal (the "Event journal" block on the trace detail page) */
+  journal: {
+    title: 'Event journal',
+    hint: 'The context actually sent to the model during this run, persisted in order; tool calls log their intent before executing',
+    loadFailed: 'Failed to load the event journal',
+    noEvents: 'This run left no event journal: execution never reached the agent, predates the journal, or the agent type is not journaled (plan-and-execute, multi-agent)',
+    complete: 'Trajectory complete',
+    incomplete: 'Trajectory incomplete',
+    droppedBlocks: '{count} content blocks were truncated for length',
+    gapsTitle: '{count} tool calls have unknown outcomes',
+    gap: {
+      unknown: 'Outcome unknown',
+      not_started: 'Not executed'
+    },
+    syntheticUnknown: 'Synthesized result: actual outcome unknown',
+    syntheticNotStarted: 'Synthesized result: call never executed',
+    runsLabel: 'Runs',
+    run: 'Run {no}',
+    kind: {
+      INITIAL: 'Initial',
+      RESUME: 'Resumed'
+    },
+    runStatus: {
+      RUNNING: 'Running',
+      SUCCESS: 'Succeeded',
+      FAILED: 'Failed'
+    },
+    calls: '{model} model calls · {tool} tool calls',
+    unfinished: '{count} tool calls unfinished',
+    contextTitle: 'Model-visible context',
+    messageCount: '{count} messages',
+    noMessages: 'No context could be reconstructed',
+    toolCall: 'Calls',
+    eventsTitle: 'Events',
+    eventCount: '{count} events',
+    seq: '#',
+    eventType: 'Event',
+    time: 'Time',
+    target: 'Target',
+    modelVisible: 'In model',
+    visible: 'Yes',
+    notVisible: 'No',
+    payloadTruncated: 'Showing the first {shown} of {total} characters',
+    event: {
+      RUN_STARTED: 'Run started',
+      RUN_RESUMED: 'Run resumed',
+      MODEL_INPUT: 'Model input',
+      MODEL_CALL_FINISHED: 'Model call finished',
+      TOOL_CALL_STARTED: 'Tool call started',
+      TOOL_CALL_FINISHED: 'Tool call finished',
+      TOOL_CALL_FAILED: 'Tool call failed',
+      CHECKPOINT: 'Checkpoint',
+      POLICY_ACTION: 'Policy action',
+      RUN_FINISHED: 'Run finished'
+    },
+    state: {
+      SUCCESS: 'Success',
+      ERROR: 'Error',
+      INTERRUPTED: 'Interrupted',
+      DENIED: 'Denied',
+      RUNNING: 'Running'
+    },
+    role: {
+      SYSTEM: 'System',
+      USER: 'User',
+      ASSISTANT: 'Assistant',
+      TOOL: 'Tool'
+    },
+    messages: '{count} messages (reusing the first {keep})',
+    messagesFull: 'Full input: {count} messages',
+    tokens: '{input} in / {output} out tokens',
+    afterSeq: 'Up to event {seq}'
+  },
   task: {
     title: 'Async Tasks',
     description: 'All Agent async execution tasks and status',

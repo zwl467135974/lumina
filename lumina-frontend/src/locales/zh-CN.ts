@@ -392,6 +392,79 @@ export default {
       error: '错误'
     }
   },
+  /** 会话事件日志（推理链详情页的"事件轨迹"） */
+  journal: {
+    title: '事件轨迹',
+    hint: '这次执行实际送给模型的上下文，按发生顺序落盘；工具调用在执行前先写下意图',
+    loadFailed: '事件轨迹加载失败',
+    noEvents: '这次执行没有留下事件轨迹：执行没有进入 Agent、发生在事件日志上线之前，或该 Agent 类型不记录事件轨迹（计划执行、多 Agent 编排）',
+    complete: '轨迹完整',
+    incomplete: '轨迹不完整',
+    droppedBlocks: '{count} 个内容块因超长被截断',
+    gapsTitle: '{count} 个工具调用的结果未知',
+    gap: {
+      unknown: '结果未知',
+      not_started: '未执行'
+    },
+    syntheticUnknown: '补出的结果：实际结果未知',
+    syntheticNotStarted: '补出的结果：调用未执行',
+    runsLabel: '执行次数',
+    run: 'Run {no}',
+    kind: {
+      INITIAL: '首次执行',
+      RESUME: '断点续跑'
+    },
+    runStatus: {
+      RUNNING: '执行中',
+      SUCCESS: '成功',
+      FAILED: '失败'
+    },
+    calls: '{model} 次模型调用 · {tool} 次工具调用',
+    unfinished: '{count} 个工具调用未结束',
+    contextTitle: '模型可见上下文',
+    messageCount: '共 {count} 条消息',
+    noMessages: '没有可还原的上下文',
+    toolCall: '调用工具',
+    eventsTitle: '事件明细',
+    eventCount: '共 {count} 条',
+    seq: '序号',
+    eventType: '事件',
+    time: '时间',
+    target: '对象',
+    modelVisible: '进入模型',
+    visible: '是',
+    notVisible: '否',
+    payloadTruncated: '只显示前 {shown} 个字符，共 {total} 个字符',
+    event: {
+      RUN_STARTED: 'Run 开始',
+      RUN_RESUMED: 'Run 续跑',
+      MODEL_INPUT: '模型输入',
+      MODEL_CALL_FINISHED: '模型调用结束',
+      TOOL_CALL_STARTED: '工具调用开始',
+      TOOL_CALL_FINISHED: '工具调用结束',
+      TOOL_CALL_FAILED: '工具调用失败',
+      CHECKPOINT: '检查点',
+      POLICY_ACTION: '策略动作',
+      RUN_FINISHED: 'Run 结束'
+    },
+    state: {
+      SUCCESS: '成功',
+      ERROR: '出错',
+      INTERRUPTED: '中断',
+      DENIED: '已拒绝',
+      RUNNING: '执行中'
+    },
+    role: {
+      SYSTEM: '系统',
+      USER: '用户',
+      ASSISTANT: '助手',
+      TOOL: '工具'
+    },
+    messages: '{count} 条消息（沿用前 {keep} 条）',
+    messagesFull: '完整输入：{count} 条消息',
+    tokens: '{input} 入 / {output} 出 Token',
+    afterSeq: '截至第 {seq} 个事件'
+  },
   task: {
     title: '异步任务',
     description: '所有 Agent 异步执行任务的列表与状态',

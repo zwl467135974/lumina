@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
@@ -148,6 +150,19 @@ public class GlobalExceptionHandler {
     public R<Void> handleHttpRequestMethodNotSupportedException(HttpRequestMethodNotSupportedException e) {
         log.warn("不支持的请求方法: {}", e.getMethod());
         return R.fail(405, "不支持的请求方法: " + e.getMethod());
+    }
+
+    /**
+     * 请求路径没有对应的处理器（Spring 6.1 起对未匹配的路径抛 NoResourceFoundException，不再回退到静态资源）
+     *
+     * <p>不单独处理会落进"其他异常"：客户端拼错路径得到的是 500，日志里还是一条带堆栈的 ERROR。
+     */
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public R<Void> handleNoHandlerFound(Exception e) {
+        String path = e instanceof NoResourceFoundException resource ? resource.getResourcePath()
+                : e instanceof NoHandlerFoundException handler ? handler.getRequestURL() : "";
+        log.warn("请求的资源不存在: {}", path);
+        return R.fail(404, "请求的资源不存在");
     }
 
     /**

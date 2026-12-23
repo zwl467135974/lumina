@@ -20,6 +20,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.Collections;
 import java.util.HashSet;
@@ -33,7 +35,7 @@ import static org.mockito.Mockito.when;
 /**
  * GlobalExceptionHandler 单元测试
  *
- * <p>覆盖全部 16 个异常处理器分支。
+ * <p>覆盖全部 17 个异常处理器分支。
  *
  * @author Lumina Team
  * @since 2.0.0
@@ -160,6 +162,18 @@ class GlobalExceptionHandlerTest {
         R<Void> result = handler.handleHttpRequestMethodNotSupportedException(ex);
         assertThat(result.getCode()).isEqualTo(405);
         assertThat(result.getMsg()).contains("DELETE");
+    }
+
+    @Test
+    void unknownPathReturns404InsteadOf500() {
+        // 路径拼错不是服务端故障：不能落进"其他异常"变成 500 + ERROR 堆栈
+        R<Void> noResource = handler.handleNoHandlerFound(new NoResourceFoundException(org.springframework.http.HttpMethod.GET, "/api/v1/nope"));
+        assertThat(noResource.getCode()).isEqualTo(404);
+        assertThat(noResource.getMsg()).contains("不存在");
+
+        R<Void> noHandler = handler.handleNoHandlerFound(
+                new NoHandlerFoundException("GET", "/api/v1/nope", new org.springframework.http.HttpHeaders()));
+        assertThat(noHandler.getCode()).isEqualTo(404);
     }
 
     @Test

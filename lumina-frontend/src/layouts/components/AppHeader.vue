@@ -35,8 +35,8 @@
         </button>
       </div>
 
-      <!-- Theme Toggle -->
-      <button class="theme-toggle" @click="toggleTheme" :title="t('header.darkMode')">
+      <!-- Theme Toggle：提示写的是"点了会切到哪一套"，与图标同步（暗色下显示太阳） -->
+      <button class="theme-toggle" @click="toggleTheme" :title="isDark ? t('header.lightMode') : t('header.darkMode')">
         <el-icon :size="18" class="theme-icon">
           <Sunny v-if="isDark" />
           <Moon v-else />

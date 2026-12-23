@@ -3,6 +3,18 @@
 > This file is read before every UI task and updated after.
 > Keep entries specific and actionable. Prune at ~80 lines.
 
+## 2026-12-23 — 事件轨迹面板（SessionJournalPanel）与对应测试
+
+- Observation: ① `shallowMount` 的自动替身把 prop 原样渲染成小写属性（`turnId` → `turnid="…"`，不是 kebab-case） ② `shallowMount` 会渲染子组件的默认插槽：列表页 `el-table-column` 插槽里的 `row` 在替身里是 undefined，渲染即抛 TypeError ③ 自动替身不会解析应用指令，`v-loading` 要在 `global.directives` 里给一个空指令 ④ vue-tsc 对 mock 返回值严格：`mockResolvedValue(ok({ list: [] }))` 过不了，要 `ok<PageResult<T>>(...)`；测试里 VO 类型要从各自的类型文件导入（不在 `@/types/api`） ⑤ 面板要显示"这条结果是补出来的"，而后端把缺口标记挂在 `ToolResultBlock` 的 metadata 上、不在 `Msg` 上——展示层读错位置标记就静默丢失（后端单测抓到；浏览器上只会表现为"少了标记"）
+- Action: ① 断言父组件给子组件的入参用 `wrapper.findComponent(Child).props('x')`，不要找替身标签的属性 ② 只验证父组件给子组件传了什么时，给带作用域插槽的列一个不渲染插槽的替身 `{ template: '<div />' }` ③④ 新测试先跑一次 `vue-tsc` 再跑全量 ⑤ 跨层传递的"非真实数据"标记前后端各写一条断言：后端断言 VO 字段非空，前端断言标记文案出现在 DOM 里
+- Confidence: high
+
+## 2026-12-23 — 事件轨迹面板的真实数据目检（亮 / 暗）
+
+- Observation: ① 真实数据里"只带工具调用的助手消息"正文为空，模板的 `v-else` 占位符给它补了一个孤零零的 `-`（夹在调用块和下一条消息之间像个残留）——测试夹具里助手消息的 text 同样是空的，但没有断言它渲染成什么 ② 暗色下 `el-tag effect="plain"` 的 primary / success / warning 文字、等宽正文在 `--lumina-bg-elevated` 上对比正常，不需要主题分支 ③ Trace 行在执行结束时才落库：进行中的执行在推理链页打不开详情，事件轨迹面板在执行结束前不可达；"结果未知"这种只在进行中 / 中断时才有的状态，界面入口要挂在按任务 UUID 组织的页面上 ④ 顶栏主题按钮的提示固定写"暗色主题"，暗色下点了其实是切回浅色（图标是对的，登录页的同一个按钮也是对的）⑤ 在开发服务器页面上，浏览器自动化点顶栏按钮会超时（可点击性检查过不去），`locator.evaluate(el => el.click())` 能触发
+- Action: ① 占位符按"这条消息有没有内容"判断——工具调用块就是内容：`v-else-if="!row.toolCalls?.length"`；标题行成为最后一行时去掉下边距；补单测固定 ② — ③ C2 不改 Trace 的落库时机；入口随 C5 放到任务页（面板已支持按 `taskUuid` 取 Turn）④ 提示随主题切换（`isDark ? lightMode : darkMode`）⑤ 同一个控件的状态相关文案（提示 / 无障碍名称）要跟视觉状态一起对：图标换了、文案没换，只有切到那个状态下目检才看得出来
+- Confidence: high
+
 ## 2026-12-23 — 文字链按钮被渲染成实心块、下载接口的错误体、表格列宽预算
 
 - Observation（浏览器目检才发现）: ① `index.scss` 给 `.el-button--primary/success/danger` 设了实心底色 + 边框 + 白字，`.el-button--small` 又给了内边距，而 Element 自己的 `.is-link` 规则与它们优先级相同、排在更前——全站 `link` 按钮（Agent 列表的"查看 / 编辑 / 删除"、审计页的 Trace 入口）实际是实心色块，行操作折成两行、单元格里的入口被撑破；② 暗色下品牌色 `#4f46e5` 当文字用时在卡片底上只有约 3:1；③ `responseType: 'blob'` 的请求被拦截器直接放行，后端按统一响应体回的 JSON 错误（条件非法 / 无权限）被当成文件下载并提示"导出成功"；④ 1440 视口下裸 `el-table` 容器 1064px，固定列宽合计 + 弹性列 min-width 超过它末列就被裁；`ID` 列 56px 时 4 位数折行（`.cell` 左右各 12px、14px 字号）；⑤ 开发服务器换端口 / 用 `127.0.0.1` 访问时登录 403：后端 CORS 只放行 `lumina.cors.allowed-origins` 里的来源（默认 `localhost:5173` / `localhost:3000`），`127.0.0.1` 与 `localhost` 是不同来源

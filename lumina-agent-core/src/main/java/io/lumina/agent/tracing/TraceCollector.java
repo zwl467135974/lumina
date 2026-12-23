@@ -38,6 +38,17 @@ public class TraceCollector {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.lumina.agent.audit.ExecutionAuditPort executionAuditPort;
 
+    /** 会话事件日志出口（业务层注册）；未注册时不产生任何事件 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.lumina.agent.journal.SessionEventSink sessionEventSink;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.lumina.agent.config.LuminaAgentProperties agentProperties;
+
+    /** 只读分类器：可证明只读的工具调用豁免写前日志 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private io.lumina.agent.tool.security.ReadOnlyToolClassifier readOnlyClassifier;
+
     /** 审计 description 里证据列表的上限字符数 */
     static final int EVIDENCE_MAX_CHARS = 300;
 
@@ -58,6 +69,12 @@ public class TraceCollector {
         ctx.setTenantId(BaseContext.getTenantId());
         ctx.setCreateBy(BaseContext.getUserId());
 
+        // 这次执行同时是一个 Run：挂上事件日志（归属在首次落盘时取——那时引擎已填好 Agent / 会话 / 任务）
+        io.lumina.agent.journal.RunJournal journal = newJournal(ctx);
+        if (journal != null) {
+            ctx.setJournal(journal);
+        }
+
         CURRENT.set(ctx);
         // Trace UUID 走 BaseContext 跨线程传播：工具调用、审批记录、运行时审计据此关联到这次执行
         BaseContext.setTraceUuid(ctx.getTraceUuid());
@@ -72,7 +89,77 @@ public class TraceCollector {
         CURRENT.remove();  // 清理 ThreadLocal
         BaseContext.clearTraceUuid();
 
+        finishJournal(ctx);
         persist(ctx);
+    }
+
+    // ==================== 会话事件日志 ====================
+
+    /** 事件日志是否启用（业务层注册了出口且配置开启） */
+    public boolean isJournalEnabled() {
+        return sessionEventSink != null && agentProperties != null && agentProperties.getJournal().isEnabled();
+    }
+
+    /**
+     * 事件日志的消息编解码（轨迹还原时读事件用；与写入时同一套序列化规则）
+     */
+    public io.lumina.agent.journal.JournalMsgCodec journalCodec() {
+        return new io.lumina.agent.journal.JournalMsgCodec(objectMapper, journalMaxInlineChars());
+    }
+
+    /**
+     * 这次工具调用是否豁免写前日志：可证明只读的工具没有副作用，事件日志写不进去也照常执行。
+     * 判定不了的一律不豁免（fail-closed）
+     */
+    public boolean isJournalWalExempt(TraceContext ctx, String toolName, Map<String, Object> input) {
+        if (readOnlyClassifier == null || toolName == null) return false;
+        try {
+            String paramsJson = input == null || input.isEmpty() ? null : objectMapper.writeValueAsString(input);
+            io.lumina.agent.tool.security.ToolExecutionContext execution = new io.lumina.agent.tool.security.ToolExecutionContext(
+                    toolName, null, paramsJson,
+                    ctx != null ? ctx.getConversationUuid() : null,
+                    ctx != null ? ctx.getTenantId() : null,
+                    ctx != null ? ctx.getCreateBy() : null,
+                    null,
+                    ctx != null ? ctx.getAgentId() : null,
+                    ctx != null ? ctx.getTraceUuid() : null);
+            return readOnlyClassifier.isProvablyReadOnly(execution);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private io.lumina.agent.journal.RunJournal newJournal(TraceContext ctx) {
+        if (!isJournalEnabled()) return null;
+        io.lumina.agent.config.LuminaAgentProperties.JournalConfig config = agentProperties.getJournal();
+        io.lumina.agent.journal.JournalSettings settings = new io.lumina.agent.journal.JournalSettings(
+                config.getMaxInlineChars(), config.getMaxPayloadChars(), config.getMaxToolOutputChars(),
+                config.getWalTimeoutMs(), config.getFinishTimeoutMs());
+        return io.lumina.agent.journal.RunJournal.attach(sessionEventSink, journalCodec(),
+                () -> journalOriginOf(ctx), settings);
+    }
+
+    /** Run 的归属：Turn = 异步任务的任务 UUID，交互式执行用自己的 Trace UUID；Run = 这次执行 */
+    private static io.lumina.agent.journal.RunJournal.Origin journalOriginOf(TraceContext ctx) {
+        String turnId = ctx.getTaskUuid() != null ? ctx.getTaskUuid() : ctx.getTraceUuid();
+        return new io.lumina.agent.journal.RunJournal.Origin(new io.lumina.agent.journal.SessionRunInfo(
+                turnId, ctx.getTraceUuid(), 0, ctx.getTenantId(), ctx.getCreateBy(), ctx.getAgentId(),
+                ctx.getAgentName(), ctx.getAgentType(), ctx.getConversationUuid(), ctx.getTaskUuid()), ctx.getInputText());
+    }
+
+    private void finishJournal(TraceContext ctx) {
+        io.lumina.agent.journal.RunJournal journal = ctx.getJournal();
+        if (journal == null) return;
+        try {
+            journal.finish(ctx.getStatus(), ctx.getOutputText());
+        } catch (RuntimeException e) {
+            log.warn("事件日志收尾失败（不影响主流程）: traceUuid={}, error={}", ctx.getTraceUuid(), e.getMessage());
+        }
+    }
+
+    private int journalMaxInlineChars() {
+        return agentProperties != null && agentProperties.getJournal().getMaxInlineChars() > 0
+                ? agentProperties.getJournal().getMaxInlineChars() : 200_000;
     }
 
     /**

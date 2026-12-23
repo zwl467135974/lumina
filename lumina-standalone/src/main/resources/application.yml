@@ -228,6 +228,20 @@ lumina:
         enabled: ${LUMINA_TRACE_CLEANUP_ENABLED:true}
         retention-days: ${LUMINA_TRACE_RETENTION_DAYS:30}
         cron: ${LUMINA_TRACE_CLEANUP_CRON:0 0 3 * * ?}
+    # 会话事件日志（append-only 的模型可见上下文轨迹：回看 + 断点续跑）
+    journal:
+      enabled: ${LUMINA_JOURNAL_ENABLED:true}
+      retention-days: ${LUMINA_JOURNAL_RETENTION_DAYS:90}
+      # 单条消息内联上限 / 单事件载荷上限 / 工具结果文本上限（字符）
+      max-inline-chars: ${LUMINA_JOURNAL_MAX_INLINE_CHARS:200000}
+      max-payload-chars: ${LUMINA_JOURNAL_MAX_PAYLOAD_CHARS:512000}
+      max-tool-output-chars: ${LUMINA_JOURNAL_MAX_TOOL_OUTPUT_CHARS:20000}
+      # 工具调用写前日志 / Run 收尾等待落盘的时限（毫秒）：超时即判定日志不可写
+      wal-timeout-ms: ${LUMINA_JOURNAL_WAL_TIMEOUT_MS:5000}
+      finish-timeout-ms: ${LUMINA_JOURNAL_FINISH_TIMEOUT_MS:5000}
+      cleanup:
+        enabled: ${LUMINA_JOURNAL_CLEANUP_ENABLED:true}
+        cron: ${LUMINA_JOURNAL_CLEANUP_CRON:0 20 3 * * ?}
     # ReAct 循环最大迭代次数（防止死循环，单个 Agent 可通过 AgentConfig 覆盖）
     max-iterations: ${LUMINA_AGENT_MAX_ITERS:10}
     # 动态模型路由（启用后根据复杂度自动切换便宜/强力模型）
