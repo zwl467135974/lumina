@@ -91,6 +91,24 @@ class DbSessionEventSinkTest {
     }
 
     @Test
+    void aResumedRunIsRecordedAsResumeWithItsOrigin() {
+        when(runMapper.selectMaxRunNo("turn-1", 7L)).thenReturn(1);
+        SessionRunInfo resumed = new SessionRunInfo("turn-1", "run-2", 0, 7L, 5L, 9L, "助手", "react",
+                "conv-1", "task-1", "run-1", 6L);
+
+        int runNo = sink.openRun(resumed);
+
+        assertThat(runNo).isEqualTo(2);
+        ArgumentCaptor<SessionRunDO> captor = ArgumentCaptor.forClass(SessionRunDO.class);
+        verify(runMapper).insertRun(captor.capture());
+        SessionRunDO row = captor.getValue();
+        assertThat(row.getKind()).isEqualTo(DbSessionEventSink.KIND_RESUME);
+        assertThat(row.getResumedFromRunId()).isEqualTo("run-1");
+        assertThat(row.getResumedBy()).isEqualTo(6L);
+        assertThat(row.getRunNo()).isEqualTo(2);
+    }
+
+    @Test
     void openRunWithoutTenantFallsBackToPlatformTenant() {
         when(runMapper.selectMaxRunNo("turn-1", 0L)).thenReturn(0);
 

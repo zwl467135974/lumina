@@ -78,6 +78,8 @@ public class AgentController {
 
     private final AgentTaskService agentTaskService;
 
+    private final io.lumina.agent.service.AgentTaskResumeService agentTaskResumeService;
+
     private final io.lumina.agent.service.AgentTaskBatchService agentTaskBatchService;
 
     private final io.lumina.agent.service.AgentTemplateService agentTemplateService;
@@ -432,6 +434,32 @@ public class AgentController {
     public R<AgentTaskVO> cancelAgentTask(@PathVariable("taskUuid") String taskUuid) {
         log.info("取消异步任务: taskUuid={}", taskUuid);
         AgentTaskDO task = agentTaskService.cancelTask(taskUuid);
+        return R.success(toTaskVO(task));
+    }
+
+    /**
+     * 续跑预检（C5）：能不能续、从哪次 Run 续、需不需要显式授权结果未知的工具调用
+     */
+    @RequirePermission("agent:task-resume")
+    @Operation(summary = "续跑预检：任务能不能续跑、要不要显式授权")
+    @GetMapping("/tasks/{taskUuid}/resume")
+    public R<io.lumina.agent.api.vo.TaskResumePreviewVO> previewTaskResume(@PathVariable("taskUuid") String taskUuid) {
+        log.info("续跑预检: taskUuid={}", taskUuid);
+        return R.success(agentTaskResumeService.preview(taskUuid));
+    }
+
+    /**
+     * 续跑被中断的异步任务（C5）：从事件日志还原的上下文继续，结果未知的工具调用默认不重放
+     */
+    @Audit(module = "agent", action = "UPDATE", description = "续跑异步任务")
+    @RequirePermission("agent:task-resume")
+    @Operation(summary = "续跑被中断的异步任务")
+    @PostMapping("/tasks/{taskUuid}/resume")
+    public R<AgentTaskVO> resumeAgentTask(@PathVariable("taskUuid") String taskUuid,
+                                          @RequestBody(required = false) io.lumina.agent.api.dto.TaskResumeRequestDTO dto) {
+        log.info("续跑异步任务: taskUuid={}, allowRetryUnknown={}", taskUuid,
+                dto != null ? dto.getAllowRetryUnknown() : null);
+        AgentTaskDO task = agentTaskResumeService.resume(taskUuid, dto);
         return R.success(toTaskVO(task));
     }
 

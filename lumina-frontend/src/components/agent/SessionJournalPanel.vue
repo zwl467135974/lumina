@@ -60,11 +60,12 @@
               {{ t('journal.kind.RESUME') }}
             </el-tag>
             <el-tag size="small" :type="runStatusColor(run.status)">{{ runStatusLabel(run.status) }}</el-tag>
-            <span class="journal-panel__run-meta">
+            <!-- 没有 RUN_FINISHED 的 Run 没有统计（调用次数未知），不显示成 0 -->
+            <span v-if="run.modelCalls != null" class="journal-panel__run-meta">
               {{ t('journal.calls', { model: run.modelCalls ?? 0, tool: run.toolCalls ?? 0 }) }}
             </span>
-            <el-tag v-if="run.unfinishedToolCalls.length > 0" size="small" type="warning" effect="plain">
-              {{ t('journal.unfinished', { count: run.unfinishedToolCalls.length }) }}
+            <el-tag v-if="unfinishedOf(run).length > 0" size="small" type="warning" effect="plain">
+              {{ t('journal.unfinished', { count: unfinishedOf(run).length }) }}
             </el-tag>
           </button>
         </div>
@@ -284,6 +285,8 @@ const payloadOf = (event: SessionEventVO) => {
 
 const eventTypeLabel = (type: string) =>
   (EVENT_TYPES as readonly string[]).includes(type) ? t(`journal.event.${type}`) : type
+/** 未结束的工具调用：还没有 RUN_FINISHED 的 Run（执行中 / 中途被杀）后端给的是 null */
+const unfinishedOf = (run: SessionRunVO) => run.unfinishedToolCalls ?? []
 const runStatusLabel = (status: string) =>
   (RUN_STATUSES as readonly string[]).includes(status) ? t(`journal.runStatus.${status}`) : status
 const roleLabel = (role: string | null) =>

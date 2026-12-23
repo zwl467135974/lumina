@@ -34,6 +34,7 @@ public class DbSessionEventSink implements SessionEventSink {
 
     /** 首次执行（断点续跑的 Run 记 RESUME） */
     static final String KIND_INITIAL = "INITIAL";
+    static final String KIND_RESUME = "RESUME";
     static final String STATUS_RUNNING = "RUNNING";
     /** 同一 Turn 并发开 Run 时的序号重试次数 */
     static final int MAX_RUN_NO_ATTEMPTS = 5;
@@ -92,7 +93,10 @@ public class DbSessionEventSink implements SessionEventSink {
         row.setConversationUuid(info.conversationUuid());
         row.setTaskUuid(info.taskUuid());
         row.setUserId(info.userId());
-        row.setKind(KIND_INITIAL);
+        boolean resumed = info.resumedFromRunId() != null;
+        row.setKind(resumed ? KIND_RESUME : KIND_INITIAL);
+        row.setResumedFromRunId(resumed ? info.resumedFromRunId() : null);
+        row.setResumedBy(resumed ? info.resumedBy() : null);
         row.setStatus(STATUS_RUNNING);
         row.setIncomplete(0);
     }

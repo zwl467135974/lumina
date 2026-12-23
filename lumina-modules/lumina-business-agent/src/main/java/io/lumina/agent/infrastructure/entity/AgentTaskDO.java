@@ -55,6 +55,28 @@ public class AgentTaskDO {
      */
     private String instanceId;
 
+    /**
+     * 续跑（C5）：从哪次 Run 续（被中断 Run 的 run_id）。
+     * 续跑受理时写入（任务回到 QUEUED），执行线程取走续跑指令时清空——只消费一次
+     *
+     * @since 3.15.0
+     */
+    private String resumeFromRunId;
+
+    /**
+     * 续跑（C5）：发起续跑的用户 ID
+     *
+     * @since 3.15.0
+     */
+    private Long resumeBy;
+
+    /**
+     * 续跑（C5）：是否显式授权重试结果未知的工具调用（0 否 / 1 是）
+     *
+     * @since 3.15.0
+     */
+    private Integer resumeAllowRetryUnknown;
+
     private Long tenantId;
     private Long createBy;
     private LocalDateTime createTime;

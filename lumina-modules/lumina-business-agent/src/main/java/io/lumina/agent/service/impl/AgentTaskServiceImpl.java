@@ -68,6 +68,7 @@ public class AgentTaskServiceImpl implements AgentTaskService {
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final RunningTaskRegistry runningTaskRegistry;
     private final io.lumina.agent.service.AgentInstanceRegistry instanceRegistry;
+    private final io.lumina.agent.service.SessionJournalService sessionJournalService;
 
     @Autowired(required = false)
     private RocketMQTemplate rocketMQTemplate;
@@ -84,7 +85,8 @@ public class AgentTaskServiceImpl implements AgentTaskService {
                                 io.lumina.agent.config.LuminaAgentProperties agentProperties,
                                 com.fasterxml.jackson.databind.ObjectMapper objectMapper,
                                 RunningTaskRegistry runningTaskRegistry,
-                                io.lumina.agent.service.AgentInstanceRegistry instanceRegistry) {
+                                io.lumina.agent.service.AgentInstanceRegistry instanceRegistry,
+                                io.lumina.agent.service.SessionJournalService sessionJournalService) {
         this.agentTaskMapper = agentTaskMapper;
         this.agentService = agentService;
         this.agentTaskExecutor = agentTaskExecutor;
@@ -95,6 +97,7 @@ public class AgentTaskServiceImpl implements AgentTaskService {
         this.objectMapper = objectMapper;
         this.runningTaskRegistry = runningTaskRegistry;
         this.instanceRegistry = instanceRegistry;
+        this.sessionJournalService = sessionJournalService;
     }
 
     @Override
@@ -151,7 +154,8 @@ public class AgentTaskServiceImpl implements AgentTaskService {
     /**
      * 派发任务：优先使用 RocketMQ（分布式可靠投递），MQ 不可用时回退到本地线程池
      */
-    private void dispatchTask(String taskUuid, LoginContext loginContext) {
+    @Override
+    public void dispatchTask(String taskUuid, LoginContext loginContext) {
         if (mqTaskEnabled && rocketMQTemplate != null) {
             AgentTaskMessage msg = new AgentTaskMessage(
                     taskUuid,
@@ -196,14 +200,33 @@ public class AgentTaskServiceImpl implements AgentTaskService {
                 return;
             }
 
-            markRunning(task);
+            // 续跑（C5）：任务带着续跑指令进来——先消费指令（QUEUED → RUNNING 并清空，只消费一次），
+            // 再从事件日志还原上下文；被取消 / 被别的线程领走的（0 行）直接退出
+            boolean resume = task.getResumeFromRunId() != null;
+            io.lumina.agent.journal.ResumeContext resumeContext = null;
+            if (resume) {
+                if (agentTaskMapper.consumeResume(taskUuid, instanceRegistry.selfId()) == 0) {
+                    log.info("续跑任务已被取消或已被领走，跳过执行: {}", taskUuid);
+                    return;
+                }
+                resumeContext = buildResumeContext(task);
+                task.setStatus(STATUS_RUNNING);
+                progressRegistry.emit(taskUuid, buildEvent(task));
+            } else {
+                markRunning(task);
+            }
             // 注册真取消：取消时中断本执行线程，停止 LLM 调用与 Token 消耗
             Thread worker = Thread.currentThread();
             runningTaskRegistry.register(taskUuid, worker::interrupt);
             String result;
             ExecuteResult.TokenUsage tokenUsage = null;
             List<String> fileUuids = parseFileUuids(task.getFileIds());
-            if (fileUuids.isEmpty()) {
+            if (resume) {
+                ExecuteResult execResult = agentService.resumeAgentForResult(
+                        task.getAgentId(), task.getInputText(), task.getConversationUuid(), resumeContext);
+                result = execResult.getResult();
+                tokenUsage = execResult.getTokenUsage();
+            } else if (fileUuids.isEmpty()) {
                 ExecuteResult execResult = agentService.executeAgentForResult(
                         task.getAgentId(), task.getInputText(), task.getConversationUuid());
                 result = execResult.getResult();
@@ -238,6 +261,29 @@ public class AgentTaskServiceImpl implements AgentTaskService {
         wrapper.eq(AgentTaskDO::getIsDeleted, 0);
         wrapper.last("LIMIT 1");
         return agentTaskMapper.selectOne(wrapper);
+    }
+
+    /**
+     * 从事件日志构建续跑上下文（C5）：执行线程上重新推导（不信任受理时的结果）
+     *
+     * <p>日志不完整时 fail-closed（任务标为失败）。结果未知的工具调用交给续跑守卫：未显式授权时它们进入
+     * {@code deniedCalls}，模型再要调用同一次调用会被拦下（不执行、写 DENIED 结果）；授权后名单为空。
+     */
+    private io.lumina.agent.journal.ResumeContext buildResumeContext(AgentTaskDO task) {
+        io.lumina.agent.journal.JournalResume.Plan plan = sessionJournalService.resumePlan(task.getTaskUuid());
+        io.lumina.agent.journal.SessionProjection.Result projection = plan.projection();
+        if (!projection.resumable()) {
+            throw new BusinessException(ErrorCode.CONFLICT, "事件日志不完整，无法续跑: "
+                    + (projection.incompleteReason() != null ? projection.incompleteReason() : "没有可重放的上下文"));
+        }
+        boolean allowRetry = task.getResumeAllowRetryUnknown() != null && task.getResumeAllowRetryUnknown() == 1;
+        List<io.lumina.agent.journal.ResumeContext.DeniedCall> denied =
+                allowRetry ? List.of() : plan.unknownCalls();
+        if (!denied.isEmpty()) {
+            log.info("续跑守卫生效：{} 个结果未知的工具调用默认不重放: taskUuid={}", denied.size(), task.getTaskUuid());
+        }
+        return new io.lumina.agent.journal.ResumeContext(task.getResumeFromRunId(), task.getResumeBy(),
+                plan.contextMessages(), denied);
     }
 
     /**

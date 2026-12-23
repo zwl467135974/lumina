@@ -181,6 +181,40 @@ export function cancelAgentTask(taskUuid: string) {
   return request.post<R<AgentTaskVO>>(`/api/v1/agents/tasks/${taskUuid}/cancel`)
 }
 
+/** 续跑预检里"结果未知"的一次工具调用（上一次写了调用意图、没有结果） */
+export interface TaskResumeUnknownCall {
+  toolName: string
+  input?: string | null
+  description: string
+}
+
+/** 续跑预检结果（C5）：能不能续、从哪次 Run 续、要不要显式授权 */
+export interface TaskResumePreviewVO {
+  taskUuid: string
+  status: string
+  eligible: boolean
+  /** OK / NEEDS_AUTHORIZATION / SETTLE / QUEUED / RUNNING / COMPLETED / UNSUPPORTED_STATUS / AGENT_UNAVAILABLE / NO_JOURNAL / JOURNAL_INCOMPLETE */
+  reason: string
+  reasonDetail?: string | null
+  mode?: 'RESUME' | 'SETTLE' | null
+  lastRunId?: string | null
+  lastRunNo?: number | null
+  lastRunStatus?: string | null
+  lastRunFinishTime?: string | null
+  unknownCalls?: TaskResumeUnknownCall[]
+  settleOutput?: string | null
+}
+
+/** 续跑预检（只读）：任务能不能续跑、要不要显式授权 */
+export function previewTaskResume(taskUuid: string) {
+  return request.get<R<TaskResumePreviewVO>>(`/api/v1/agents/tasks/${taskUuid}/resume`)
+}
+
+/** 受理续跑：从事件日志还原的上下文继续；结果未知的工具调用默认不重放（allowRetryUnknown 显式授权重试） */
+export function resumeAgentTask(taskUuid: string, data?: { allowRetryUnknown?: boolean }) {
+  return request.post<R<AgentTaskVO>>(`/api/v1/agents/tasks/${taskUuid}/resume`, data ?? {})
+}
+
 /**
  * 处理一条待审批的工具调用（通知里的按钮与聊天确认卡共用）
  *

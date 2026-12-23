@@ -139,12 +139,15 @@ public class TraceCollector {
                 () -> journalOriginOf(ctx), settings);
     }
 
-    /** Run 的归属：Turn = 异步任务的任务 UUID，交互式执行用自己的 Trace UUID；Run = 这次执行 */
+    /** Run 的归属：Turn = 异步任务的任务 UUID，交互式执行用自己的 Trace UUID；Run = 这次执行（续跑带来源） */
     private static io.lumina.agent.journal.RunJournal.Origin journalOriginOf(TraceContext ctx) {
         String turnId = ctx.getTaskUuid() != null ? ctx.getTaskUuid() : ctx.getTraceUuid();
+        io.lumina.agent.journal.ResumeContext resume = ctx.getResume();
         return new io.lumina.agent.journal.RunJournal.Origin(new io.lumina.agent.journal.SessionRunInfo(
                 turnId, ctx.getTraceUuid(), 0, ctx.getTenantId(), ctx.getCreateBy(), ctx.getAgentId(),
-                ctx.getAgentName(), ctx.getAgentType(), ctx.getConversationUuid(), ctx.getTaskUuid()), ctx.getInputText());
+                ctx.getAgentName(), ctx.getAgentType(), ctx.getConversationUuid(), ctx.getTaskUuid(),
+                resume != null ? resume.resumedFromRunId() : null, resume != null ? resume.resumedBy() : null),
+                ctx.getInputText());
     }
 
     private void finishJournal(TraceContext ctx) {

@@ -89,6 +89,19 @@ public interface AgentService {
     }
 
     /**
+     * 续跑一次中断的执行（C5，异步任务用）：走与 {@link #executeAgentForResult} 相同的执行管线
+     * （限流 / 预算 / 注入检测 / 输出护栏与脱敏），但上下文用事件日志还原的结果，不重复保存用户消息
+     *
+     * @param agentId          Agent ID
+     * @param task             原任务描述（追踪、模型路由用）
+     * @param conversationUuid 会话 UUID（null 表示无会话）
+     * @param resume           续跑上下文（上次中断处的还原 + 续跑说明 + 结果未知不重放的调用）
+     * @return 完整执行结果（result 字段为脱敏后文本）
+     */
+    io.lumina.agent.model.ExecuteResult resumeAgentForResult(Long agentId, String task, String conversationUuid,
+                                                             io.lumina.agent.journal.ResumeContext resume);
+
+    /**
      * 执行多模态 Agent 任务（文本 + 图片，带会话上下文）
      *
      * @param agentId          Agent ID

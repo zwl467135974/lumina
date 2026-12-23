@@ -97,4 +97,37 @@ public interface AgentTaskMapper extends BaseMapper<AgentTaskDO> {
             "update_time = NOW() " +
             "WHERE status = #{status} AND is_deleted = 0 AND instance_id IS NULL")
     int markInterruptedLegacyNull(@Param("status") String status, @Param("message") String message);
+
+    /**
+     * 续跑受理（C5）：任务回到 QUEUED 并写下续跑指令——只对期望的状态生效（乐观更新，0 行 = 状态已变化）
+     *
+     * @since 3.15.0
+     */
+    @Update("UPDATE lumina_agent_task SET status = 'QUEUED', " +
+            "resume_from_run_id = #{resumeFromRunId}, resume_by = #{resumeBy}, " +
+            "resume_allow_retry_unknown = #{allowRetryUnknown}, error_message = NULL, " +
+            "update_time = NOW() " +
+            "WHERE task_uuid = #{taskUuid} AND status = #{expectedStatus} AND is_deleted = 0")
+    int claimForResume(@Param("taskUuid") String taskUuid, @Param("expectedStatus") String expectedStatus,
+                       @Param("resumeFromRunId") String resumeFromRunId, @Param("resumeBy") Long resumeBy,
+                       @Param("allowRetryUnknown") int allowRetryUnknown);
+
+    /**
+     * 执行线程取走续跑指令（C5）：QUEUED → RUNNING 并清空续跑参数（只消费一次）。
+     * 0 行 = 已被取消或被别的线程领走，这次不执行
+     *
+     * @since 3.15.0
+     */
+    @Update("UPDATE lumina_agent_task SET status = 'RUNNING', instance_id = #{instanceId}, " +
+            "resume_from_run_id = NULL, resume_by = NULL, resume_allow_retry_unknown = 0, " +
+            "update_time = NOW() " +
+            "WHERE task_uuid = #{taskUuid} AND status = 'QUEUED' AND resume_from_run_id IS NOT NULL AND is_deleted = 0")
+    int consumeResume(@Param("taskUuid") String taskUuid, @Param("instanceId") String instanceId);
+
+    /** 续跑落定（C5）：把已结束但没来得及结算的任务（Run 已 SUCCESS）直接写成 COMPLETED（乐观更新） */
+    @Update("UPDATE lumina_agent_task SET status = 'COMPLETED', result = #{result}, error_message = NULL, " +
+            "update_time = NOW() " +
+            "WHERE task_uuid = #{taskUuid} AND status = #{expectedStatus} AND is_deleted = 0")
+    int settleFromJournal(@Param("taskUuid") String taskUuid, @Param("expectedStatus") String expectedStatus,
+                          @Param("result") String result);
 }

@@ -459,7 +459,7 @@
 - **事件日志**（agent-core `journal` 包）：每次执行 = 一个 Run（= 一次 Trace），按发生顺序落一条 append-only 的事件流——
   `RUN_STARTED → MODEL_INPUT → MODEL_CALL_FINISHED → TOOL_CALL_STARTED → TOOL_CALL_FINISHED / TOOL_CALL_FAILED → CHECKPOINT → RUN_FINISHED`。
   Turn 是持久的逻辑任务：异步任务 = `taskUuid`，交互式执行 = 自己的 Trace UUID；续跑不产生新的 Turn（`run_no` 递增）。
-  术语与 AgentScope Durable 对齐，实现自持（上游仍是 SNAPSHOT、没有 MySQL 后端）
+  术语与语义同上游 `agentscope-durable`（2.1+）对齐，实现自持——现在不直接依赖上游的原因见设计方案第 1、8 节
 - **`MODEL_INPUT` 是模型实际收到的消息**（系统提示、记忆注入、检索片段、工具结果原文）：只存与上一次调用不同的后缀
   （`keep` = 公共前缀条数，前缀按内容哈希确认未变，哈希排除随机生成的消息 `id`），工具清单只在变化时带上；
   `MODEL_CALL_FINISHED` 带完整的助手消息（思考块 + 工具调用块）、用量、耗时
@@ -529,6 +529,69 @@
   ② 会话里历史被加载了两遍：第一轮模型收到 3 条（系统 / 裸任务 / 模板包装的任务），第二轮收到 8 条——SDK 持久化的 Agent 状态
   带来第一轮的 3 条、引擎经 `MemoryManager` 加载的历史又是 3 条（其中用户消息本身还重复一次）、再加本轮任务。
   改这两处会改变所有 Agent 的模型可见输入（提示词 token、行为），要先定模板语义与历史的唯一来源，单独带回归做
+
+#### C5 断点续跑
+
+- **入口**（权限 `agent:task-resume`，V70 新增，挂在 agent 菜单下、授予已持有 agent 菜单的角色）：`GET /api/v1/agents/tasks/{taskUuid}/resume`
+  预检（只读）与 `POST .../resume` 受理（记 `agent / UPDATE` 审计）。只对异步任务开放（交互式执行的连接已断，
+  续跑的结果没有地方送达）
+- **哪些任务能续**：QUEUED / RUNNING（所属实例心跳还在）/ COMPLETED 不能续；FAILED / CANCELLED / INTERRUPTED /
+  RUNNING（实例心跳已消失）进入日志检查——没有事件日志（`NO_JOURNAL`）、还原不完整（`JOURNAL_INCOMPLETE`，带原因）、
+  Agent 不可用（`AGENT_UNAVAILABLE`）都不能续；最近一次 Run 已成功结束、任务没来得及结算时走 `SETTLE`
+  （把 RUN_FINISHED 的最终回复写回任务，不重新执行）；其余走 `RESUME`
+- **受理与派发**：`lumina_agent_task` 增加三列（`resume_from_run_id` / `resume_by` / `resume_allow_retry_unknown`，V70；
+  V71 把 `resume_from_run_id` 放宽到 64 位——V70 的 32 位放不下 36 位的 Trace UUID，真实进程冒烟抓到）；按任务当前状态乐观更新
+  （0 行 = 状态已变化 → 409）；这次任务之前的 Run 里还挂着的 PENDING 审批标成 EXPIRED（等待它的进程已经不在了）；
+  派发与提交共用（MQ / 本地线程池）；执行线程取走指令时清空三列（只消费一次），重新从事件日志推导上下文（不信任受理时的结果）
+- **续跑上下文**（`JournalResume.plan`，纯函数）：事件日志还原的模型可见上下文去掉开头的系统提示与此前的续跑说明，末尾追加一条
+  续跑说明（USER，name=`lumina_resume_note`："上一次执行在这里中断……标为结果未知的工具调用不要假设已经成功：这次执行不会
+  自动重试它们（除非用户显式授权）……从中断处继续完成原任务"）；引擎的 `resumeSync` 用它替换 `buildContextMessages`——
+  不加载历史记忆、不经过 UserPromptSubmit / SessionStart 钩子与转向消息、不注入 AgentStateStore、不重复保存用户消息
+  （只补这次的助手回复）
+- **续跑守卫（结果未知的工具调用默认不重放）**：名单从全部 Run 的事件单调推导——写了调用意图（`TOOL_CALL_STARTED`）没有结果的
+  调用（工具名 + 入参）；之后哪个 Run 里同一次调用有了真实结果才算补上，守卫拒绝的记录不解除，意图没落盘的调用确定没执行、
+  不在名单里。`LuminaTraceTracer.callTool` 在写前日志之前检查：命中且不是可证明只读的工具 → 不执行、不写意图、不发起审批，
+  记一条 `TOOL_CALL_FINISHED`（state=DENIED、executed=false、reason=resume_guard），模型收到拒绝结果并被告知需要用户授权；
+  可证明只读的工具照常执行。`allowRetryUnknown=true` 显式授权后名单为空，同一次调用重新执行（重新走审批）
+- **事件日志里的续跑**：同一个 Turn 下开新的 Run（`run_no` 递增、`kind = RESUME`、`resumed_from_run_id` / `resumed_by`），
+  首事件 `RUN_RESUMED`（载荷带 `resumedFromRunId` / `resumedBy`）；`DbSessionEventSink` 按归属写 kind（此前写死 INITIAL）
+- **前端**：任务页被中断的任务（FAILED / CANCELLED / INTERRUPTED）行操作里出现「续跑」（权限 `agent:task-resume`）：
+  对话框先调预检，按结论展示——可续跑 / 结果未知的工具调用（警告 + 调用清单 + "允许重试"复选框，默认不勾）/ 只差结算
+  （最终回复预览）/ 不可续跑（原因）；下方嵌入事件轨迹面板（按任务 UUID 取 Turn，显示中断前的模型可见上下文与缺口）
+- **上游 DurableRuntime 评估（路线图：优先借上游）**：2026-12-23 核对上游文档——`agentscope-durable`（2.1+）已是"按 Thread 的
+  事件日志 + 检查点"的持久执行模型，有 MySQL（`agentscope-extensions-mysql`）/ PostgreSQL / Redis / MongoDB 存储、
+  自动（租约 + fenced 认领）与手动（restore / fork）恢复、默认 NEVER 的重放策略（只读可核验才放行）。结论：**现在不直接依赖**——
+  我们在 2.0.0（2.1 仍是 beta，依赖升级窗口未触发），它要配套自己的 Runtime 与表结构、不经过 Lumina 的任务生命周期 / 权限 /
+  审批台账；语义与本设计一致，术语与语义对齐、实现自持，升级窗口触发时再评估迁移（设计方案第 8 节）
+- 测试：新增 agent-core `JournalResumeTest` 8、`DefaultAgentExecutionEngineResumeTest` 2，`RunJournalTest` 12 → 14、
+  `ReActLoopJournalTest` 4 → 5；business-agent `AgentTaskResumeServiceImplTest` 14、`DbSessionEventSinkTest` 10 → 11、
+  `SessionJournalServiceImplTest` 11 → 14；前端 `TaskResumeDialog.test.ts` 5、`locales/task-resume.test.ts` 5、
+  `SessionJournalPanel.test.ts` 8 → 10
+- 设计文档：`docs/zh/design/C2-C5-会话事件轨迹与断点续跑设计方案.md` 第 8 节（含 DurableRuntime 评估）
+
+#### C5 验收记录（单体模式真实进程，2026-12-23 16:16–16:38）
+
+- 冒烟 `scripts/journal/task_resume_smoke.sh`（两阶段，65 项通过；`LUMINA_TOOL_EXTERNAL_ASK=true`、`LUMINA_TOOL_APPROVAL_TIMEOUT=60`、
+  开模型路由、真实模型）：
+  - 阶段 1（14 项）：提交两个会调用 `util.httpRequest` 的异步任务 → 两者都停在审批等待（写前日志里只有意图、没有结果，
+    审批 PENDING），**把进程杀掉**（非优雅停机）
+  - 阶段 2（51 项）：重启后旧实例心跳过期，任务变为可续跑 → 预检：`mode=RESUME`、`reason=NEEDS_AUTHORIZATION`、
+    最近一次 Run 是那次中断、结果未知的调用列表是 `util.httpRequest`（带入参）→ **任务 A 不授权续跑**：旧的 PENDING 审批
+    标成 EXPIRED，新的 Run（`kind=RESUME`、`resumed_from_run_id` / `resumed_by`、`run_no=2`）以 `RUN_RESUMED` 开头，
+    第一次模型输入是完整重放（call 1 / keep 0 / 5 条：系统 / 用户 / 助手 / 工具（state=interrupted、
+    `lumina_journal_gap=unknown`）/ 用户（续跑说明））；模型果然又调了 `util.httpRequest` → **续跑守卫拦下**（`TOOL_CALL_FINISHED`
+    state=DENIED、executed=false、没有 `TOOL_CALL_STARTED`、没有发起审批），第二次输入里还原成 DENIED 的工具结果（不是缺口）；
+    任务完成，回复如实说"请求已发起但结果未知，续跑守卫拦截了自动重试，需要显式授权" → **任务 B 授权续跑**：
+    `allowRetryUnknown=true` → 同一次调用重新执行、重新发起审批并获批 → 任务完成，回复"请求成功：GET https://example.com/
+    返回 HTTP 200" → 清理回到基线（Run / 事件 / 任务 / 链路 / 用量 / 审批台账 / 审计）
+  - 打磨中修掉：V70 的 `resume_from_run_id VARCHAR(32)` 放不下 36 位的 Trace UUID（受理时报 Data too long，补 V71 放宽到 64）
+- 浏览器目检（`localhost:5173` 开发服务器 → 单体，1440 视口，亮 / 暗两套主题，真实中断的任务）：任务页被中断的行出现「续跑」→
+  对话框显示预检（有 1 个工具调用的结果未知 + `util.httpRequest({"url":"https://example.com/",...})` + 默认不重放的说明 +
+  "允许重试"复选框）+ 下方事件轨迹面板（缺口警示、Run 1 执行中、4 条上下文：系统 / 用户 / 带调用块的助手 /
+  标着"中断 · 补出的结果：实际结果未知"的工具结果、事件明细）；不勾选授权点「确认续跑」→ 提示"续跑已受理，任务重新进入排队" →
+  列表刷新为已完成，详情里是守卫拦下后的回复。**目检修掉**：面板在中断的 Run（`unfinishedToolCalls = null`）上渲染抛异常、
+  整块面板被全局错误边界吞掉（`unfinishedOf(run)` 兜空数组，补单测）；没有 RUN_FINISHED 的 Run 不再显示"0 次模型调用"统计
+- 后端全量回归：2083 项运行（14 跳过，0 失败，0 错误）；前端全量 46 文件 / 414 项通过，`vue-tsc --noEmit` 与 `vite build` 通过
 
 #### 测试卫生：集成测试不再往开发库留行
 

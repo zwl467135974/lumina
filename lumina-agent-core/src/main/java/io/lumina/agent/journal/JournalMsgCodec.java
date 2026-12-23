@@ -77,6 +77,20 @@ public final class JournalMsgCodec {
     }
 
     /**
+     * 工具入参的规范化形态：与事件日志里存的 {@code input} 同样的裁剪规则（续跑守卫按它比对"是不是同一次调用"）
+     *
+     * @return 入参为 null 时返回 null（事件里没有 input 字段）；空入参返回空对象
+     */
+    public JsonNode canonicalToolInput(Map<String, Object> input) {
+        if (input == null) {
+            return null;
+        }
+        JsonNode node = mapper.valueToTree(input);
+        trim(node);
+        return node;
+    }
+
+    /**
      * 消息列表 → JSON 数组
      */
     public ArrayNode toJson(List<Msg> messages) {

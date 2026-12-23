@@ -46,6 +46,9 @@ public class TraceContext {
     /** 会话事件日志（这次执行 = 一个 Run）；未启用事件日志时为 null */
     private volatile io.lumina.agent.journal.RunJournal journal;
 
+    /** 续跑上下文（这次执行是从一次中断的 Run 续跑的）；非续跑为 null */
+    private volatile io.lumina.agent.journal.ResumeContext resume;
+
     public TraceContext() {
         this.traceUuid = UUID.randomUUID().toString();
         this.startedAt = System.currentTimeMillis();
@@ -123,5 +126,7 @@ public class TraceContext {
 
     public io.lumina.agent.journal.RunJournal getJournal() { return journal; }
     public void setJournal(io.lumina.agent.journal.RunJournal journal) { this.journal = journal; }
+    public io.lumina.agent.journal.ResumeContext getResume() { return resume; }
+    public void setResume(io.lumina.agent.journal.ResumeContext resume) { this.resume = resume; }
     public List<TraceStep> getSteps() { return steps; }
 }

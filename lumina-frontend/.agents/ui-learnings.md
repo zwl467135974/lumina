@@ -15,6 +15,12 @@
 - Action: ① 占位符按"这条消息有没有内容"判断——工具调用块就是内容：`v-else-if="!row.toolCalls?.length"`；标题行成为最后一行时去掉下边距；补单测固定 ② — ③ C2 不改 Trace 的落库时机；入口随 C5 放到任务页（面板已支持按 `taskUuid` 取 Turn）④ 提示随主题切换（`isDark ? lightMode : darkMode`）⑤ 同一个控件的状态相关文案（提示 / 无障碍名称）要跟视觉状态一起对：图标换了、文案没换，只有切到那个状态下目检才看得出来
 - Confidence: high
 
+## 2026-12-23 — 续跑对话框（任务页 → 续跑 → 事件轨迹面板）
+
+- Observation: ① 把事件轨迹面板嵌进续跑对话框后整块面板不渲染、全局错误边界弹"页面发生异常"：`run.unfinishedToolCalls.length` 在**没有 RUN_FINISHED 的 Run**（中断 / 执行中）上是 null——后端的 VO 只在 RUN_FINISHED 到达时才填这个数组；C2 的测试夹具里都是已结束的 Run，所以测试和推理链页都没碰到，只有中断任务的真实数据会踩 ② 同一类 Run 的统计被 `?? 0` 显示成"0 次模型调用 · 0 次工具调用"，与旁边"1 个工具调用的结果未知"自相矛盾——没有 RUN_FINISHED 就是没有统计，不该显示成 0 ③ 嵌套对话框（el-dialog + 嵌入面板）在亮 / 暗两套主题下都可读；弹层打开时顶栏主题按钮被遮住，自动化用 `locator.evaluate(el => el.click())` 切换 ④ 续跑对话框里"结果未知的工具调用"要同时给出：计数 + 调用（工具名与入参）+ 默认不重放 / 勾选才重试的说明，三个都在同一屏里用户才敢点确认
+- Action: ① 可空数组在模板里一律走 `unfinishedOf(run) = run.unfinishedToolCalls ?? []`，类型改成 `... | null`；补单测固定"unfinishedToolCalls 为 null 的 Run 照常渲染" ② `v-if="run.modelCalls != null"` 才显示调用统计；把 C2 里"没有 RUN_FINISHED 统计为 0"的断言改掉 ③④ 对话框的确认按钮只在预检 `eligible` 时可点，不勾授权也能续跑（守卫兜底）
+- Confidence: high
+
 ## 2026-12-23 — 文字链按钮被渲染成实心块、下载接口的错误体、表格列宽预算
 
 - Observation（浏览器目检才发现）: ① `index.scss` 给 `.el-button--primary/success/danger` 设了实心底色 + 边框 + 白字，`.el-button--small` 又给了内边距，而 Element 自己的 `.is-link` 规则与它们优先级相同、排在更前——全站 `link` 按钮（Agent 列表的"查看 / 编辑 / 删除"、审计页的 Trace 入口）实际是实心色块，行操作折成两行、单元格里的入口被撑破；② 暗色下品牌色 `#4f46e5` 当文字用时在卡片底上只有约 3:1；③ `responseType: 'blob'` 的请求被拦截器直接放行，后端按统一响应体回的 JSON 错误（条件非法 / 无权限）被当成文件下载并提示"导出成功"；④ 1440 视口下裸 `el-table` 容器 1064px，固定列宽合计 + 弹性列 min-width 超过它末列就被裁；`ID` 列 56px 时 4 位数折行（`.cell` 左右各 12px、14px 字号）；⑤ 开发服务器换端口 / 用 `127.0.0.1` 访问时登录 403：后端 CORS 只放行 `lumina.cors.allowed-origins` 里的来源（默认 `localhost:5173` / `localhost:3000`），`127.0.0.1` 与 `localhost` 是不同来源

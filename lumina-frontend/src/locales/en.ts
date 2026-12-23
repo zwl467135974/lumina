@@ -510,6 +510,36 @@ export default {
       maxBundlesHint: 'max bundles',
       required: 'Agent, instruction and input are required',
       submitted: 'Batch submitted'
+    },
+    resume: {
+      action: 'Resume',
+      title: 'Resume Interrupted Task',
+      hint: 'Replays the model-visible context from the event journal and starts a new Run under the same task: finished work is not redone and tools with an unknown outcome are not re-run by default',
+      loading: 'Checking resume eligibility...',
+      loadFailed: 'Resume preview failed',
+      retry: 'Retry',
+      confirm: 'Resume',
+      submitted: 'Resume accepted, the task is queued again',
+      ready: 'Resumable: continues where the last execution was interrupted',
+      readyWithLastRun: 'Resumable: continues after Run {no} (last status: {status})',
+      needsAuthorization: '{count} tool call(s) have an unknown outcome (may or may not have executed). By default the resume does not re-run them: if the model asks for the same call again it is refused and told the outcome is unknown',
+      allowRetryHint: 'Confirming resumes directly (unknown calls are not re-run); only checking the option below allows retrying them',
+      allowRetryLabel: 'Allow retrying tools with an unknown outcome (may execute twice)',
+      unknownCallTitle: 'Tool calls with an unknown outcome',
+      settleTitle: 'The last execution already succeeded, only settlement is left',
+      settleHint: 'Confirming writes the final reply back to the task without re-executing',
+      settleOutputTitle: 'Final reply',
+      ineligible: {
+        QUEUED: 'The task is queued and cannot be resumed',
+        RUNNING: 'The task is running and cannot be resumed',
+        COMPLETED: 'The task is completed; no resume needed',
+        UNSUPPORTED_STATUS: 'The task status does not support resume',
+        AGENT_UNAVAILABLE: 'The agent does not exist or is disabled',
+        NO_JOURNAL: 'No event journal for this task (never executed, or older than the session journal), cannot resume',
+        JOURNAL_INCOMPLETE: 'The event journal is incomplete and cannot be replayed, cannot resume',
+        default: 'This task cannot be resumed'
+      },
+      journalTitle: 'Journal before interruption'
     }
   },
   trigger: {

@@ -154,8 +154,8 @@ describe('SessionJournalPanel', () => {
     expect(buttons[1].attributes('aria-pressed')).toBe('true')
     expect(buttons[1].text()).toContain('journal.kind.RESUME')
     expect(buttons[1].text()).toContain('journal.runStatus.RUNNING')
-    // 没有 RUN_FINISHED 的 Run 统计为 0，不显示成空白
-    expect(buttons[1].text()).toContain('journal.calls:{"model":0,"tool":0}')
+    // 没有 RUN_FINISHED 的 Run 没有统计：不显示成 "0 次模型调用"（调用次数未知）
+    expect(buttons[1].text()).not.toContain('journal.calls')
     expect(buttons[1].text()).toContain('journal.unfinished:{"count":1}')
   })
 
@@ -255,6 +255,24 @@ describe('SessionJournalPanel', () => {
     expect(wrapper.find('.stub-empty').text()).toContain('journal.noEvents')
     expect(wrapper.find('.stub-table').exists()).toBe(false)
     expect(listSessionEvents).not.toHaveBeenCalled()
+  })
+
+  it('还没有 RUN_FINISHED 的 Run（执行中 / 中途被杀）：未结束调用为 null 时照常渲染', async () => {
+    // 后端对没有 RUN_FINISHED 的 Run 给 unfinishedToolCalls = null（续跑对话框看中断的任务时就是这种数据）
+    vi.mocked(listSessionRuns).mockResolvedValue(ok([
+      run({ runId: 'run-1', status: 'RUNNING', finishTime: null, modelCalls: null, toolCalls: null,
+        unfinishedToolCalls: null })
+    ]))
+    vi.mocked(getSessionContext).mockResolvedValue(ok(context()))
+    vi.mocked(listSessionEvents).mockResolvedValue(ok([event(1, 'RUN_STARTED')]))
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const buttons = wrapper.findAll('.journal-panel__run')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0].text()).toContain('journal.runStatus.RUNNING')
+    expect(buttons[0].text()).not.toContain('journal.calls')
+    expect(buttons[0].text()).not.toContain('journal.unfinished')
   })
 
   it('加载失败可重试', async () => {

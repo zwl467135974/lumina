@@ -390,4 +390,51 @@ class SessionJournalServiceImplTest {
         verify(eventMapper, times(1)).deleteOlderThan(any(), anyInt());
         verify(runMapper, times(1)).deleteOlderThan(any(), anyInt());
     }
+
+    // ==================== 续跑计划（C5） ====================
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void resumePlanDerivesTheContextAndTheUnknownCallsFromTheTurnEvents() {
+        Msg system = Msg.builder().role(MsgRole.SYSTEM).textContent("你是助手").build();
+        Msg user = Msg.builder().role(MsgRole.USER).textContent("帮我发邮件").build();
+        Msg assistant = Msg.builder().role(MsgRole.ASSISTANT).id("a1")
+                .content(new ToolUseBlock("call_1", "sendEmail", Map.of("to", "a@b.c"))).build();
+        String modelInput = "{\"call\":1,\"count\":2,\"keep\":0,\"messages\":" + codec.toJson(List.of(system, user)) + "}";
+        String callFinished = "{\"call\":1,\"finishReason\":\"tool_calls\",\"message\":" + codec.toJson(assistant) + "}";
+        SessionEventDO started = event("run-1", 1, 4, SessionEventType.TOOL_CALL_STARTED,
+                "{\"toolName\":\"sendEmail\",\"input\":{\"to\":\"a@b.c\"}}");
+        started.setToolCallId("call_1");
+        stubEvents(event("run-1", 1, 1, SessionEventType.RUN_STARTED, "{\"agent\":{\"name\":\"助手\"}}"),
+                event("run-1", 1, 2, SessionEventType.MODEL_INPUT, modelInput),
+                event("run-1", 1, 3, SessionEventType.MODEL_CALL_FINISHED, callFinished),
+                started);
+
+        io.lumina.agent.journal.JournalResume.Plan plan = service.resumePlan("turn-1");
+
+        assertThat(plan.projection().complete()).isTrue();
+        assertThat(plan.unknownCalls()).hasSize(1);
+        assertThat(plan.unknownCalls().get(0).toolName()).isEqualTo("sendEmail");
+        // 上下文：去掉了系统提示，末尾补出结果未知的工具消息 + 续跑说明
+        assertThat(plan.contextMessages()).extracting(Msg::getRole).containsExactly(
+                MsgRole.USER, MsgRole.ASSISTANT, MsgRole.TOOL, MsgRole.USER);
+        assertThat(plan.contextMessages().get(3).getName()).isEqualTo(io.lumina.agent.journal.ResumeContext.NOTE_NAME);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void runOutputReadsTheFinalReplyFromRunFinished() {
+        when(eventMapper.selectOne(any())).thenReturn(event("run-1", 1, 9, SessionEventType.RUN_FINISHED,
+                "{\"status\":\"SUCCESS\",\"outputText\":\"最终回复\"}"));
+
+        assertThat(service.runOutput("run-1")).isEqualTo("最终回复");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void runOutputIsNullWhenTheRunNeverFinished() {
+        when(eventMapper.selectOne(any())).thenReturn(null);
+
+        assertThat(service.runOutput("run-1")).isNull();
+    }
 }

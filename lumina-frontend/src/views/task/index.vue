@@ -45,9 +45,10 @@
             <el-tag v-else-if="row.parentUuid" size="small" type="info">#{{ (row.bundleIndex ?? 0) + 1 }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="t('common.actions')" width="250" fixed="right">
+        <el-table-column :label="t('common.actions')" width="300" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="viewDetail(row)">{{ t('common.detail') }}</el-button>
+            <el-button v-if="canResume && resumableStatus(row.status)" link type="primary" @click="openResume(row)">{{ t('task.resume.action') }}</el-button>
             <el-button v-if="row.bundleCount && (row.status === 'QUEUED' || row.status === 'RUNNING')" link type="warning" @click="handleCancelBatch(row.taskUuid)">{{ t('task.batch.cancelAll') }}</el-button>
             <el-button
               v-if="canDeposit && row.status === 'COMPLETED' && row.result"
@@ -160,6 +161,9 @@
         <el-button type="primary" :loading="depositing" @click="submitDeposit">{{ t('common.confirm') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- 续跑被中断的任务（C5）：预检 + 中断前的轨迹 + 结果未知的工具调用授权 -->
+    <TaskResumeDialog v-model="resumeVisible" :task="resumeTask" @resumed="loadTasks" />
   </div>
 </template>
 
@@ -175,11 +179,15 @@ import type { AgentVO } from '@/types/api'
 import { createKnowledgeDeposit } from '@/api/modules/knowledge'
 import { listKnowledgeBases, type KnowledgeBaseVO } from '@/api/modules/knowledge-base'
 import { usePermissionStore } from '@/stores'
+import TaskResumeDialog from '@/components/agent/TaskResumeDialog.vue'
 
 const { t } = useI18n()
 // 沉淀入口要 knowledge:deposit（与后端注解一致），没有权限的用户不显示按钮
 const permissionStore = usePermissionStore()
 const canDeposit = computed(() => permissionStore.hasPermission('knowledge:deposit'))
+// 续跑入口要 agent:task-resume（与后端注解一致）：被中断的任务才显示
+const canResume = computed(() => permissionStore.hasPermission('agent:task-resume'))
+const resumableStatus = (status: string) => ['FAILED', 'CANCELLED', 'INTERRUPTED'].includes(status)
 
 const loading = ref(false)
 const tasks = ref<AgentTaskVO[]>([])
@@ -265,6 +273,14 @@ const viewDetail = (row: AgentTaskVO) => {
   if (row.bundleCount) {
     listBatchChildren(row.taskUuid).then(res => { batchChildren.value = res.data || [] }).catch(() => {})
   }
+}
+
+// ==================== 续跑（C5） ====================
+const resumeVisible = ref(false)
+const resumeTask = ref<AgentTaskVO | null>(null)
+const openResume = (row: AgentTaskVO) => {
+  resumeTask.value = row
+  resumeVisible.value = true
 }
 
 // ==================== 分治批次（大输入 fan-out） ====================

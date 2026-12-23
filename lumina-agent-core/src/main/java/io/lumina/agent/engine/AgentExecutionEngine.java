@@ -126,4 +126,19 @@ public interface AgentExecutionEngine {
                                                        AgentConfig config) {
         return executeMultimodalStream(businessType, task, contents, config, null);
     }
+
+    /**
+     * 续跑一次中断的执行（C5，阻塞等待结果）：不重新构建上下文，用上次中断处的模型可见上下文继续
+     *
+     * <p>上下文（含续跑说明）、结果未知不重放的工具调用（续跑守卫）与续跑来源都在 {@link ResumeContext} 里；
+     * 事件日志里这次执行是同一个 Turn 下的新 Run（kind = RESUME、首事件 RUN_RESUMED）。
+     *
+     * @param task           原任务描述（用于模型路由、追踪与 Run 的输入存档）
+     * @param config         Agent 配置
+     * @param conversationId 会话 ID（null 表示无会话）
+     * @param resume         续跑上下文（不能为空）
+     * @since 3.15.0
+     */
+    ExecuteResult resumeSync(String businessType, String task, AgentConfig config, String conversationId,
+                             io.lumina.agent.journal.ResumeContext resume);
 }

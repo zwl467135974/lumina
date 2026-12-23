@@ -196,7 +196,7 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     @Override
     @Observed(name = "agent.execute", contextualName = "agent-sync-execution")
     public ExecuteResult executeSync(String businessType, String task, AgentConfig config, String conversationId) {
-        return executeSyncInternal(businessType, task, Collections.emptyList(), config, conversationId);
+        return executeSyncInternal(businessType, task, Collections.emptyList(), config, conversationId, null);
     }
 
     /**
@@ -208,11 +208,26 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     @Observed(name = "agent.execute.multimodal", contextualName = "agent-multimodal-execution")
     public ExecuteResult executeMultimodalSync(String businessType, String task, List<MultimodalContent> contents,
                                                AgentConfig config, String conversationId) {
-        return executeSyncInternal(businessType, task, contents, config, conversationId);
+        return executeSyncInternal(businessType, task, contents, config, conversationId, null);
+    }
+
+    /**
+     * 续跑一次中断的执行（C5）：上下文用 {@code resume.contextMessages()}（上次中断处的还原 + 续跑说明），
+     * 不加载历史记忆、不重新保存用户消息；结果未知的工具调用由 Tracer 的续跑守卫拦下
+     */
+    @Override
+    @Observed(name = "agent.execute.resume", contextualName = "agent-resume-execution")
+    public ExecuteResult resumeSync(String businessType, String task, AgentConfig config, String conversationId,
+                                    io.lumina.agent.journal.ResumeContext resume) {
+        if (resume == null) {
+            throw new IllegalArgumentException("resumeSync 需要续跑上下文");
+        }
+        return executeSyncInternal(businessType, task, Collections.emptyList(), config, conversationId, resume);
     }
 
     private ExecuteResult executeSyncInternal(String businessType, String task, List<MultimodalContent> contents,
-                                             AgentConfig config, String conversationId) {
+                                             AgentConfig config, String conversationId,
+                                             io.lumina.agent.journal.ResumeContext resume) {
         long startTime = System.currentTimeMillis();
         BaseContext.setConversationId(conversationId);
         BaseContext.setSessionMode(effectiveSessionMode(config));
@@ -224,6 +239,7 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             traceCtx.setInputText(task);
             traceCtx.setConversationUuid(conversationId);
             traceCtx.setTaskUuid(io.lumina.common.core.BaseContext.getTaskUuid());
+            traceCtx.setResume(resume);
             if (config != null) {
                 traceCtx.setAgentName(config.getAgentName());
                 traceCtx.setAgentType(config.getAgentType());
@@ -243,10 +259,13 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                     agentConfig.getAgentName(), conversationId, false));
 
             // 决策型生命周期 Hook（v3.14 批次 3.1）：UserPromptSubmit（拒绝终止回合/替换输入/
-            // 附加上下文，在模型路由前生效——替换后的输入参与复杂度路由）+ SessionStart（首轮注入会话级上下文）
-            task = applyUserPromptHook(businessType, task, agentConfig, conversationId, false);
-            task = applySessionStartHook(businessType, task, agentConfig, conversationId);
-            task = appendPendingSteering(task, conversationId);
+            // 附加上下文，在模型路由前生效——替换后的输入参与复杂度路由）+ SessionStart（首轮注入会话级上下文）。
+            // 续跑（C5）不重新开一轮：上下文是上次中断处的还原 + 续跑说明，不再经过这两类钩子与转向消息
+            if (resume == null) {
+                task = applyUserPromptHook(businessType, task, agentConfig, conversationId, false);
+                task = applySessionStartHook(businessType, task, agentConfig, conversationId);
+                task = appendPendingSteering(task, conversationId);
+            }
 
             // 动态模型路由（可选）：根据复杂度选择模型
             String modelBeforeRoute = agentConfig.getLlmConfig() != null ? agentConfig.getLlmConfig().getModelName() : null;
@@ -281,8 +300,10 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             // 填充提示词
             String prompt = promptLoader.fillTemplate(promptTemplate, task);
 
-            // 构建上下文消息（含历史记忆 + 长期记忆）
-            List<Msg> contextMessages = buildContextMessages(conversationId, prompt, contents, agentConfig);
+            // 构建上下文消息（含历史记忆 + 长期记忆）；续跑直接用上次中断处还原的上下文 + 续跑说明
+            List<Msg> contextMessages = resume != null
+                    ? new ArrayList<>(resume.contextMessages())
+                    : buildContextMessages(conversationId, prompt, contents, agentConfig);
 
             // 执行 Agent（上下文溢出时紧急压缩后重试）；
             // 续跑段循环（v3.14 批次 3.1 Stop continue + 3.2 转向消息共享预算）：
@@ -340,8 +361,11 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             // 保存对话记忆（Redis 热记忆）——图片历史卸载：只留引用标记，Base64 本体不进历史；
             // 大消息外存化（v3.13 批次 2.3）：超阈值全文存档、记忆留预览 + artifactId
             if (conversationId != null) {
-                memoryManager.addMemory(conversationId, "user",
-                        spillHistory("user", conversationId, task + MultimodalImage.buildReferenceNote(contents)));
+                // 续跑不重复记用户消息（原执行已经记过），只补这次续跑给出的助手回复
+                if (resume == null) {
+                    memoryManager.addMemory(conversationId, "user",
+                            spillHistory("user", conversationId, task + MultimodalImage.buildReferenceNote(contents)));
+                }
                 memoryManager.addMemory(conversationId, "assistant",
                         spillHistory("assistant", conversationId, result));
             }
@@ -1696,11 +1720,16 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         // 同一个 Agent 的所有无会话执行（异步任务、直接执行、批次、OpenAI 兼容）就会共用一份不断增长的历史——
         // 上一次执行的任务与工具结果会进下一次执行的模型输入，跨用户、跨租户。无会话的执行没有需要跨实例恢复的状态
         String sessionId = BaseContext.getConversationId();
+        // 续跑（C5）：上下文完全由事件日志还原，不能让 SDK 再把会话持久化的状态拼进来
+        io.lumina.agent.tracing.TraceContext currentTrace = traceCollector != null ? traceCollector.getCurrentContext() : null;
+        boolean resuming = currentTrace != null && currentTrace.getResume() != null;
         if (redisAgentStateStore != null) {
-            if (sessionId != null) {
+            if (sessionId != null && !resuming) {
                 agentBuilder.stateStore(redisAgentStateStore);
                 agentBuilder.defaultSessionId(sessionId);
                 log.info("AgentStateStore 已注入: sessionId={}, userId={}", sessionId, BaseContext.getUserId());
+            } else if (resuming) {
+                log.debug("续跑不注入 AgentStateStore（上下文由事件日志还原）");
             } else {
                 log.debug("无会话的执行不注入 AgentStateStore（不落 Agent 名下的共享状态）");
             }

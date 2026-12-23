@@ -242,4 +242,35 @@ class ReActLoopJournalTest {
 
         assertThat(sink.events).isEmpty();
     }
+
+    @Test
+    void resumeGuardDeniesAnUnknownCallWithoutRunningIt() {
+        ScriptedModel model = new ScriptedModel("test.echo");
+        TraceContext ctx = startTrace();
+        // 续跑：上一次执行里 test.echo({x:1}) 的结果未知，这次没有授权重试（readOnlyClassifier 未注入 → 不算只读工具）
+        ctx.setResume(new io.lumina.agent.journal.ResumeContext("run-1", 9L,
+                List.of(Msg.builder().role(MsgRole.USER).textContent("调工具").build()),
+                List.of(new io.lumina.agent.journal.ResumeContext.DeniedCall("test.echo",
+                        new ObjectMapper().valueToTree(Map.of("x", "1"))))));
+
+        Msg response = agent(model).call(messages("调工具"))
+                .contextWrite(c -> c.put(TraceContext.KEY, ctx))
+                .block();
+        collector.finishTrace(ctx);
+
+        assertThat(response.getTextContent()).isEqualTo("done");
+        // 续跑的 Run 以 RUN_RESUMED 开头；守卫拦在写前日志之前：没有 TOOL_CALL_STARTED，工具没有真的执行
+        assertThat(sink.types()).containsExactly(
+                SessionEventType.RUN_RESUMED, SessionEventType.MODEL_INPUT, SessionEventType.MODEL_CALL_FINISHED,
+                SessionEventType.TOOL_CALL_FINISHED, SessionEventType.CHECKPOINT,
+                SessionEventType.MODEL_INPUT, SessionEventType.MODEL_CALL_FINISHED, SessionEventType.CHECKPOINT,
+                SessionEventType.RUN_FINISHED);
+        assertThat(sink.events.stream().map(SessionEventRecord::payload)).noneMatch(p -> p.contains("echo:1"));
+        SessionEventRecord refused = sink.events.stream()
+                .filter(e -> e.type().equals(SessionEventType.TOOL_CALL_FINISHED)).findFirst().orElseThrow();
+        assertThat(refused.payload()).contains("\"state\":\"DENIED\"").contains("\"executed\":false");
+        // 模型第二轮看到的是守卫的拒绝结果
+        assertThat(sink.events.stream().map(SessionEventRecord::payload))
+                .anyMatch(p -> p.contains("续跑守卫"));
+    }
 }

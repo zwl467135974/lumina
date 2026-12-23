@@ -132,10 +132,13 @@
 - [ ] **Tracer / 事件日志**: 主 Agent 只认引擎经 Reactor Context 交接 Trace 的那一次调用；内部 LLM（`InternalLlmClient`）与编排里的子 Agent 经 ThreadLocal 兜底进入，不记事件日志。改 `LuminaTraceTracer` 后跑 `ReActLoopJournalTest`（真实 `ReActAgent` 循环）——只直接调 Tracer 方法的单测覆盖不到"内部 LLM 先进入"这条路径
 - [ ] **Agent 状态存储**: 只在有会话时注入 `RedisAgentStateStore`。没有会话 ID 时 SDK 退回用 Agent 名当会话键，同一个 Agent 的所有无会话执行共用一份历史（跨用户、跨租户）；`DefaultAgentExecutionEngineStateStoreTest` 守护
 - [ ] **真实进程冒烟脚本**: 自建的数据自己清（表按开工前记下的最大 id 删、Redis 键按开工前快照的差集删）；脚本的期望值同样要复核——期望写错既会误报，也会把真问题带过去
+- [ ] **跨执行的指令列**: 请求线程写下、执行线程消费（如续跑的 `resume_from_run_id` / `resume_by` / `resume_allow_retry_unknown`）：受理按当前状态乐观更新（0 行 = 状态已变化 → 409），执行线程取走时清空（只消费一次）；run_id 类列一律 `VARCHAR(64)`（Trace UUID 36 位，V70 的 32 位就在真实进程里报过 Data too long）
+- [ ] **续跑守卫 / 事件日志语义**: 结果未知的工具调用默认不重放（`LuminaTraceTracer` 在写前日志之前拦下、记 DENIED、不发起审批），只读工具豁免，显式授权才重试；名单从事件日志单调推导，不另存标记。改 `LuminaTraceTracer` / `RunJournal` 后跑 `ReActLoopJournalTest`、`JournalResumeTest`
 
 ## 前端收尾检查清单
 
-- [ ] **真实数据目检**: 新增 / 修改的组件在亮 / 暗两套主题下、用真实数据目检一遍——测试夹具里看不出的（占位符、空态、长文本折行）只有真实数据会暴露
+- [ ] **真实数据目检**: 新增 / 修改的组件在亮 / 暗两套主题下、用真实数据目检一遍——测试夹具里看不出的（占位符、空态、长文本折行）只有真实数据会暴露；**弹层 / 对话框里嵌入的组件也要看**（嵌进续跑对话框时才发现 `unfinishedToolCalls` 在中断的 Run 上是 null）
+- [ ] **可空字段**: 后端只在某个条件下才填的数组 / 对象（如 `unfinishedToolCalls` 只在 RUN_FINISHED 到达后才有）按可空处理：模板里 `x ?? []` 兜底，类型写 `| null`，单测给一条缺省数据的用例；没有数据的统计不要显示成 0
 - [ ] **占位符**: 按"这条数据有没有内容"判断，不只看主文本字段（只带工具调用的消息，调用块就是内容）
 - [ ] **状态相关文案**: 提示 / 无障碍名称与视觉状态同步（图标换了，文案也要换）
 - [ ] **`el-button` link / plain**: 设计系统给 `primary / success / danger` 设了实心底色，新增后在两套主题下目检

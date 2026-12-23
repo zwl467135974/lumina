@@ -52,4 +52,21 @@ public interface ToolApprovalMapper extends BaseMapper<ToolApprovalDO> {
                      @Param("status") String status,
                      @Param("decidedBy") Long decidedBy,
                      @Param("decidedAt") LocalDateTime decidedAt);
+
+    /**
+     * 续跑 / 结算时（C5）：把这次任务之前的 Run 里还挂着的 PENDING 审批标成 EXPIRED——等待它的进程已经不在了，
+     * 不处理的话台账与通知里会一直显示"待审批"
+     *
+     * @param turnId   任务 UUID（Turn ID）
+     * @param tenantId 租户
+     * @param now      过期时间（记在 decided_at 上）
+     * @return 影响行数
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Update("UPDATE lumina_tool_approval a JOIN lumina_session_run r " +
+            "ON r.run_id = a.trace_uuid AND r.tenant_id = a.tenant_id " +
+            "SET a.status = 'EXPIRED', a.decided_at = #{now} " +
+            "WHERE a.status = 'PENDING' AND a.tenant_id = #{tenantId} AND r.turn_id = #{turnId}")
+    int expirePendingByTurn(@Param("turnId") String turnId, @Param("tenantId") Long tenantId,
+                            @Param("now") LocalDateTime now);
 }

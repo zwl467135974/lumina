@@ -313,7 +313,27 @@ public class AgentServiceImpl implements AgentService {
 
     @Override
     public ExecuteResult executeAgentForResult(Long agentId, String task, String conversationUuid, String sessionMode) {
-        log.info("执行 Agent: id={}, task={}, conversation={}", agentId, task, conversationUuid);
+        return doExecuteForResult(agentId, task, conversationUuid, sessionMode, null);
+    }
+
+    @Override
+    public ExecuteResult resumeAgentForResult(Long agentId, String task, String conversationUuid,
+                                              io.lumina.agent.journal.ResumeContext resume) {
+        if (resume == null) {
+            throw new IllegalArgumentException("resumeAgentForResult 需要续跑上下文");
+        }
+        return doExecuteForResult(agentId, task, conversationUuid, null, resume);
+    }
+
+    /**
+     * 执行 / 续跑的统一管线
+     *
+     * @param resume 续跑上下文（null = 正常执行；非 null = 从事件日志还原的上下文继续，不重复保存用户消息）
+     */
+    private ExecuteResult doExecuteForResult(Long agentId, String task, String conversationUuid, String sessionMode,
+                                             io.lumina.agent.journal.ResumeContext resume) {
+        log.info("执行 Agent: id={}, task={}, conversation={}, resume={}", agentId, task, conversationUuid,
+                resume != null ? resume.resumedFromRunId() : null);
         enforceAgentBoundary(agentId);
 
         // 先查询 Agent（用于读取 per-agent 限流配置与状态检查）
@@ -341,18 +361,15 @@ public class AgentServiceImpl implements AgentService {
             // 构建配置（传入 sessionId 用于 A/B 变体粘滞分配）
             AgentConfig config = buildExecutionConfig(agent, sessionId, sessionMode);
 
-            // 保存用户消息到数据库
-            if (sessionId != null) {
+            // 保存用户消息到数据库（续跑不重复保存：原执行已经记过）
+            if (sessionId != null && resume == null) {
                 conversationService.saveMessage(sessionId, "user", task, 0, null);
             }
 
-            // 执行 Agent（引擎加载历史记忆 + 保存到 Redis）
-            ExecuteResult result = agentExecutionEngine.executeSync(
-                    agent.getAgentType().toLowerCase(),
-                    task,
-                    config,
-                    sessionId
-            );
+            // 执行 Agent（引擎加载历史记忆 + 保存到 Redis）；续跑用事件日志还原的上下文继续
+            ExecuteResult result = resume != null
+                    ? agentExecutionEngine.resumeSync(agent.getAgentType().toLowerCase(), task, config, sessionId, resume)
+                    : agentExecutionEngine.executeSync(agent.getAgentType().toLowerCase(), task, config, sessionId);
 
             // A/B 曝光记录
             recordAbExposure(result, sessionId);
@@ -379,11 +396,11 @@ public class AgentServiceImpl implements AgentService {
             String sanitizedResult = outputSanitizer.sanitize(outputToSanitize);
             result.setResult(sanitizedResult);
 
-            // 保存助手回复到数据库
+            // 保存助手回复到数据库（续跑只多一条助手回复，用户消息原执行已记）
             if (sessionId != null) {
                 Integer tokenCount = result.getTokenUsage() != null ? result.getTokenUsage().getTotalTokens() : 0;
                 conversationService.saveMessage(sessionId, "assistant", sanitizedResult, tokenCount, result.getDuration());
-                conversationService.incrementMessageCount(sessionId, 2);
+                conversationService.incrementMessageCount(sessionId, resume == null ? 2 : 1);
             }
 
             // Reflective Memory: 异步提取关键事实（不阻塞用户响应）

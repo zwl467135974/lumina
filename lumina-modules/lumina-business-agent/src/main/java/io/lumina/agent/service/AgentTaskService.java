@@ -38,6 +38,13 @@ public interface AgentTaskService {
     /** 取消任务（仅 QUEUED / RUNNING 可取消） */
     AgentTaskDO cancelTask(String taskUuid);
 
+    /**
+     * 派发任务：优先 RocketMQ，不可用时回退本地线程池（提交与续跑共用）
+     *
+     * @param loginContext 执行线程恢复登录上下文用（可空）
+     */
+    void dispatchTask(String taskUuid, io.lumina.common.core.LoginContext loginContext);
+
     /** 获取任务进度流（用于 SSE 推送） */
     reactor.core.publisher.Flux<Map<String, Object>> streamTaskProgress(String taskUuid);
 }

@@ -17,15 +17,25 @@ package io.lumina.agent.journal;
  * @param agentType        Agent 类型（续跑只对单 Agent 的 ReAct 类开放）
  * @param conversationUuid 会话 UUID（可空）
  * @param taskUuid         异步任务 UUID（非任务入口为空）
+ * @param resumedFromRunId 续跑时：从哪次 Run 续（非续跑为空）
+ * @param resumedBy        续跑时：发起续跑的用户 ID
  * @author Lumina Team
  * @since 3.15.0
  */
 public record SessionRunInfo(String turnId, String runId, int runNo,
                              Long tenantId, Long userId, Long agentId, String agentName, String agentType,
-                             String conversationUuid, String taskUuid) {
+                             String conversationUuid, String taskUuid,
+                             String resumedFromRunId, Long resumedBy) {
+
+    /** 非续跑（首次执行）的 Run */
+    public SessionRunInfo(String turnId, String runId, int runNo,
+                          Long tenantId, Long userId, Long agentId, String agentName, String agentType,
+                          String conversationUuid, String taskUuid) {
+        this(turnId, runId, runNo, tenantId, userId, agentId, agentName, agentType, conversationUuid, taskUuid, null, null);
+    }
 
     public SessionRunInfo withRunNo(int newRunNo) {
         return new SessionRunInfo(turnId, runId, newRunNo, tenantId, userId, agentId, agentName, agentType,
-                conversationUuid, taskUuid);
+                conversationUuid, taskUuid, resumedFromRunId, resumedBy);
     }
 }

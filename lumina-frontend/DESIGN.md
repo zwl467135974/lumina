@@ -166,6 +166,12 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - **非真实数据必须带可见标记**：补出的结果、结果未知一类的条目用 `el-tag type="warning"` 标明，不能与真实数据同形；结果未知的条目另在区块顶部 `el-alert(type="warning")` 置顶
 - **占位符按"有没有内容"判断**：只带工具调用的助手消息没有正文，调用块（标题行里的 `el-tag type="warning" effect="plain"`）就是内容，正文位置不再补 `-`；只有连结果文本都没有的消息才留占位符。标题行是最后一行时去掉它的下边距
 - 载荷展示设上限（2 万字符）：单个事件可达 512KB，整段进 DOM 会卡；按对象缓存格式化结果
+- **未结束的 Run 没有统计**：没有 RUN_FINISHED 的 Run（执行中 / 中途被杀）后端给 `unfinishedToolCalls = null`、调用次数为 null——不显示"0 次模型调用"，用 `unfinishedOf(run) = run.unfinishedToolCalls ?? []` 兜住空数组（否则渲染时抛异常，整个面板被全局错误边界吞掉）
+
+### 续跑对话框（任务页 → 续跑）
+- 嵌在 `el-dialog`（860px）里：上方预检结论（`el-alert`：可续跑 = success / 结果未知的调用 = warning + 调用清单（等宽字体 `toolName(input)`）+ 默认不重放的说明 + 可选"允许重试"复选框 / 只差结算 = info + 最终回复预览 / 不可续跑 = warning + 原因），下方分隔线后嵌入事件轨迹面板（`SessionJournalPanel`，按任务 UUID 取 Turn）
+- 确认按钮只在预检 `eligible` 时可点；不勾选授权也能续跑（结果未知的调用由续跑守卫拦下，模型会被告知结果未知），勾选后才带 `allowRetryUnknown=true`
+- 预检失败给内联错误 + 重试按钮，不关闭对话框；确认失败（如状态已变化）由请求拦截器提示并重新预检
 
 ## Implemented Components (Phase 2 ✅)
 

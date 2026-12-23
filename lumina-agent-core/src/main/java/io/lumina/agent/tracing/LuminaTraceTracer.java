@@ -2,8 +2,11 @@ package io.lumina.agent.tracing;
 
 import io.agentscope.core.agent.AgentBase;
 import io.agentscope.core.agent.accumulator.ReasoningContext;
+import io.agentscope.core.message.ContentBlock;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.model.ChatResponse;
 import io.agentscope.core.model.ChatUsage;
@@ -181,6 +184,32 @@ public class LuminaTraceTracer implements Tracer {
             // 写前日志：调用意图落盘之后才执行；落不了盘（且不是可证明只读的工具）就不执行
             io.lumina.agent.journal.RunJournal journal = journalOf(ctx, ctxView);
             log.debug("tracer.callTool: tool={}, ctx={}, journal={}", finalToolName, ctx != null, journal != null);
+
+            // 续跑守卫（C5）：上一次执行里结果未知的工具调用默认不重放——写前日志之前就拦下，这次不执行、
+            // 不写意图，只记一条被守卫拒绝的结果（模型看得到）。可证明只读的工具没有副作用可丢，照常执行。
+            // 入参与事件日志里存的同源（ToolUseBlock 的入参）：日志里存的就是它，守卫按它比对"是不是同一次调用"
+            io.lumina.agent.journal.ResumeContext resume = ctx != null ? ctx.getResume() : null;
+            if (resume != null && !resume.deniedCalls().isEmpty()
+                    && !collector.isJournalWalExempt(ctx, finalToolName, param.getInput())) {
+                Map<String, Object> guardInput = param.getToolUseBlock() != null && param.getToolUseBlock().getInput() != null
+                        ? param.getToolUseBlock().getInput() : param.getInput();
+                com.fasterxml.jackson.databind.JsonNode canonical =
+                        collector.journalCodec().canonicalToolInput(guardInput);
+                io.lumina.agent.journal.ResumeContext.DeniedCall denied = resume.deny(finalToolName, canonical);
+                if (denied != null) {
+                    ToolUseBlock deniedUse = param.getToolUseBlock();
+                    String refusal = io.lumina.agent.journal.ResumeContext.DENIED_RESULT_TEXT;
+                    log.info("续跑守卫拒绝结果未知的工具调用: tool={}, traceUuid={}", finalToolName, ctx.getTraceUuid());
+                    if (journal != null) {
+                        journal.toolCallRefused(deniedUse, "resume_guard", refusal);
+                    }
+                    collector.recordToolStep(ctx, finalToolName, finalInput, TraceStep.truncate(refusal, 500), 0);
+                    return Mono.just(new ToolResultBlock(deniedUse != null ? deniedUse.getId() : null, finalToolName,
+                            List.<ContentBlock>of(TextBlock.builder().text(refusal).build()),
+                            Map.of("lumina_resume_guard", true), ToolResultState.DENIED));
+                }
+            }
+
             if (journal != null) {
                 ToolUseBlock toolUse = param.getToolUseBlock();
                 try {

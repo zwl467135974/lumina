@@ -352,6 +352,45 @@ class RunJournalTest {
         assertThat(sink.runs).isEmpty();
     }
 
+    @Test
+    void aResumedRunStartsWithRunResumedAndRecordsWhereItCameFrom() throws Exception {
+        sink = new RecordingSink();
+        RunJournal resumed = RunJournal.attach(sink, new JournalMsgCodec(mapper, 100_000),
+                () -> new RunJournal.Origin(new SessionRunInfo("turn-1", "run-2", 0, 7L, 42L, 3L, "main", "react",
+                        null, "task-1", "run-1", 9L), "帮我查天气"), JournalSettings.defaults());
+
+        assertThat(resumed.agentEntered("main")).isTrue();
+        await(() -> sink.events.size() >= 1);
+
+        assertThat(sink.types().get(0)).isEqualTo(SessionEventType.RUN_RESUMED);
+        JsonNode payload = payload(sink.events.get(0));
+        assertThat(payload.path("resumedFromRunId").asText()).isEqualTo("run-1");
+        assertThat(payload.path("resumedBy").asText()).isEqualTo("9");
+        // 落给 Sink 的归属带着续跑来源（Run 行写 kind=RESUME 与 resumed_from_run_id / resumed_by）
+        assertThat(sink.runs.get(0).resumedFromRunId()).isEqualTo("run-1");
+        assertThat(sink.runs.get(0).resumedBy()).isEqualTo(9L);
+    }
+
+    @Test
+    void aRefusedToolCallIsRecordedAsDeniedWithoutWriteAhead() throws Exception {
+        RunJournal journal = mainJournal(JournalSettings.defaults());
+        journal.modelInput(conversation("发邮件"), tools());
+        journal.modelCallFinished(Msg.builder().role(MsgRole.ASSISTANT).id("a1")
+                .content(call("call_1", "sendEmail")).build(), new ChatUsage(10, 5, 15), "tool_calls", 120);
+
+        journal.toolCallRefused(call("call_1", "sendEmail"), "resume_guard", "续跑守卫拒绝了这次调用");
+        journal.finish("SUCCESS", "没法重试，已告知用户");
+
+        assertThat(sink.types()).doesNotContain(SessionEventType.TOOL_CALL_STARTED);
+        JsonNode refused = payload(sink.event(SessionEventType.TOOL_CALL_FINISHED));
+        assertThat(refused.path("state").asText()).isEqualTo("DENIED");
+        assertThat(refused.path("executed").asBoolean(true)).isFalse();
+        assertThat(refused.path("reason").asText()).isEqualTo("resume_guard");
+        assertThat(refused.path("resultText").asText()).isEqualTo("续跑守卫拒绝了这次调用");
+        // 被拒绝的调用没有留在"未完成"里：收尾写了 CHECKPOINT 与 RUN_FINISHED
+        assertThat(sink.types()).contains(SessionEventType.CHECKPOINT, SessionEventType.RUN_FINISHED);
+    }
+
     private static void await(java.util.function.BooleanSupplier condition) {
         long deadline = System.currentTimeMillis() + 5_000;
         while (!condition.getAsBoolean() && System.currentTimeMillis() < deadline) {

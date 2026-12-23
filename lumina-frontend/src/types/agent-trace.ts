@@ -81,7 +81,8 @@ export interface SessionRunVO {
   /** 取自 RUN_FINISHED */
   modelCalls: number | null
   toolCalls: number | null
-  unfinishedToolCalls: { toolCallId?: string; toolName?: string }[]
+  /** 还没有 RUN_FINISHED 的 Run（执行中 / 中途被杀）：后端给 null */
+  unfinishedToolCalls: { toolCallId?: string; toolName?: string }[] | null
 }
 
 /** 事件载荷：正常是 JSON 对象；存坏了的原样给成字符串 */

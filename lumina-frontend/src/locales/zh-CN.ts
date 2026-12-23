@@ -510,6 +510,36 @@ export default {
       maxBundlesHint: '分片上限',
       required: 'Agent、处理指令、分治内容均为必填',
       submitted: '分治批次已提交'
+    },
+    resume: {
+      action: '续跑',
+      title: '续跑被中断的任务',
+      hint: '从事件日志还原中断前的模型可见上下文，在同一个任务下开一次新的执行（Run）：已完成的工作不重做，结果未知的工具调用默认不重放',
+      loading: '正在预检续跑条件…',
+      loadFailed: '续跑预检失败',
+      retry: '重试',
+      confirm: '确认续跑',
+      submitted: '续跑已受理，任务重新进入排队',
+      ready: '可以续跑：将从最近一次执行中断的地方继续',
+      readyWithLastRun: '可以续跑：从 Run {no} 之后继续（上次状态：{status}）',
+      needsAuthorization: '有 {count} 个工具调用的结果未知（可能已经执行、也可能没有）。续跑默认不会重放它们：模型如果再次请求同一次调用会被拦下，并被告知结果未知',
+      allowRetryHint: '确认后直接续跑（结果未知的调用不重放）；只有勾选下面的选项，才允许重试这些调用',
+      allowRetryLabel: '允许重试结果未知的工具调用（可能重复执行）',
+      unknownCallTitle: '结果未知的工具调用',
+      settleTitle: '最近一次执行已经成功结束，只差结算',
+      settleHint: '确认后直接把最终回复写回任务结果，不会重新执行',
+      settleOutputTitle: '最终回复',
+      ineligible: {
+        QUEUED: '任务在排队中，不能续跑',
+        RUNNING: '任务正在执行，不能续跑',
+        COMPLETED: '任务已完成，不需要续跑',
+        UNSUPPORTED_STATUS: '当前任务状态不支持续跑',
+        AGENT_UNAVAILABLE: 'Agent 不存在或未启用',
+        NO_JOURNAL: '这个任务没有事件日志（没有进入执行，或早于会话事件轨迹上线），无法续跑',
+        JOURNAL_INCOMPLETE: '事件日志不完整，无法原样重放，不能续跑',
+        default: '当前任务不能续跑'
+      },
+      journalTitle: '中断前的轨迹'
     }
   },
   trigger: {

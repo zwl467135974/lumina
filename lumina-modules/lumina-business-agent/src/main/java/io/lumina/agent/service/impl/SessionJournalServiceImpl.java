@@ -24,6 +24,7 @@ import io.lumina.agent.tracing.TraceCollector;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.LocalDateTime;
@@ -119,6 +120,25 @@ public class SessionJournalServiceImpl implements SessionJournalService {
                 .map(row -> new SessionEventRecord(row.getSeq(), row.getEventType(), row.getMessageId(),
                         row.getToolCallId(), row.getModelVisible() != null && row.getModelVisible() == 1, row.getPayload()))
                 .toList();
+    }
+
+    @Override
+    public io.lumina.agent.journal.JournalResume.Plan resumePlan(String turnId) {
+        return io.lumina.agent.journal.JournalResume.plan(loadEvents(turnId), codec());
+    }
+
+    @Override
+    public String runOutput(String runId) {
+        SessionEventDO finish = eventMapper.selectOne(Wrappers.<SessionEventDO>lambdaQuery()
+                .eq(SessionEventDO::getRunId, runId)
+                .eq(SessionEventDO::getEventType, SessionEventType.RUN_FINISHED)
+                .last("LIMIT 1"));
+        if (finish == null) {
+            return null;
+        }
+        JsonNode payload = readPayload(finish.getPayload());
+        String output = payload.path("outputText").asText(null);
+        return StringUtils.hasText(output) ? output : null;
     }
 
     @Override

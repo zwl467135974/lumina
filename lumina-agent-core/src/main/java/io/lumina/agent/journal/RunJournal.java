@@ -275,6 +275,33 @@ public final class RunJournal {
         }
     }
 
+    /**
+     * 续跑守卫拒绝了一次结果未知的工具调用：这次没有执行，模型收到拒绝结果
+     *
+     * <p>不写写前日志（没有副作用可丢，写前日志的"意图先落盘才执行"针对的是真要执行的调用）。
+     * 记成 {@code TOOL_CALL_FINISHED}、state=DENIED、executed=false——投影把它还原成模型看到的那条拒绝结果，
+     * 续跑名单（{@link JournalResume}）也不会把它当成"结果已知"。
+     *
+     * @param reason 拒绝原因（如 {@code resume_guard}）
+     */
+    public void toolCallRefused(ToolUseBlock toolUse, String reason, String resultText) {
+        String toolCallId = toolUse != null ? toolUse.getId() : null;
+        String toolName = toolUse != null ? toolUse.getName() : "unknown";
+        synchronized (lock) {
+            if (finished || pendingInfo == null || writeFailed.get()) {
+                return;
+            }
+            ObjectNode payload = mapper.createObjectNode();
+            payload.put("toolName", toolName);
+            payload.put("state", "DENIED");
+            payload.put("durationMs", 0L);
+            payload.put("resultText", truncate(resultText, settings.maxToolOutputChars()));
+            payload.put("executed", false);
+            payload.put("reason", reason);
+            enqueue(SessionEventType.TOOL_CALL_FINISHED, lastAssistantMessageId, toolCallId, true, payload);
+        }
+    }
+
     /** 工具调用以异常结束 */
     public void toolCallFailed(ToolUseBlock toolUse, Throwable error, long durationMs) {
         String toolCallId = toolUse != null ? toolUse.getId() : null;
@@ -352,7 +379,7 @@ public final class RunJournal {
 
     // ==================== 内部：排队与落盘 ====================
 
-    /** 调用方持有 lock；首次调用时取归属并排入 RUN_STARTED */
+    /** 调用方持有 lock；首次调用时取归属并排入 RUN_STARTED（续跑是 RUN_RESUMED） */
     private boolean ensureOpen() {
         if (pendingInfo != null) {
             return true;
@@ -370,7 +397,12 @@ public final class RunJournal {
         if (o.inputText() != null) {
             payload.put("inputText", truncate(o.inputText(), 4000));
         }
-        enqueue(SessionEventType.RUN_STARTED, null, null, false, payload);
+        boolean resumed = o.info().resumedFromRunId() != null;
+        if (resumed) {
+            payload.put("resumedFromRunId", o.info().resumedFromRunId());
+            putIfPresent(payload, "resumedBy", o.info().resumedBy());
+        }
+        enqueue(resumed ? SessionEventType.RUN_RESUMED : SessionEventType.RUN_STARTED, null, null, false, payload);
         return true;
     }
 
