@@ -7,9 +7,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import javax.sql.DataSource;
 
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -43,9 +46,25 @@ class PermissionEnforcementWiringTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private DataSource dataSource;
+
     @AfterEach
     void tearDown() {
         BaseContext.clear();
+        // 进到 Controller 的请求会留下一条"执行Agent"审计（异步落库；集成测试连的是开发库）：按本用例的租户 / 用户清掉
+        new JdbcTemplate(dataSource).update("DELETE FROM lumina_audit_log WHERE tenant_id = ? AND user_id = ?", TENANT, USER);
+    }
+
+    /** 审计由异步消费者落库：等它落下来用例才结束，teardown 才清得掉 */
+    private void awaitAuditRow() throws InterruptedException {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        long deadline = System.currentTimeMillis() + 3000L;
+        while (System.currentTimeMillis() < deadline
+                && jdbc.queryForObject("SELECT COUNT(*) FROM lumina_audit_log WHERE tenant_id = ? AND user_id = ?",
+                Long.class, TENANT, USER) == 0) {
+            Thread.sleep(20L);
+        }
     }
 
     private MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, String roles, String permissions) {
@@ -113,6 +132,7 @@ class PermissionEnforcementWiringTest {
                         .contentType("application/json").content("{}"))
                 .andExpect(jsonPath("$.code", not(403)))
                 .andExpect(jsonPath("$.code", not(200)));
+        awaitAuditRow();
 
         // 管理类端点不接受：仍然声明的是 agent:list
         mockMvc.perform(as(get("/api/v1/agents"), null, "agent:execute"))

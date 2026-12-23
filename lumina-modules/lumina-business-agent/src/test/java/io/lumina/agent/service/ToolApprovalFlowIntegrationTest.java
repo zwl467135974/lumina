@@ -63,6 +63,12 @@ class ToolApprovalFlowIntegrationTest extends BaseIntegrationTest {
         jdbcTemplate.update("DELETE FROM lumina_notification WHERE user_id = ? AND ref_type = 'TOOL_APPROVAL'",
                 REQUESTER);
         redisCacheManager.deleteByPattern("lumina:tool:approval:*");
+        // 审批台账与"等待审批 / 决定"的审计是真实落库的（集成测试连的是开发库）：这两个用例自己发起的审批不能留在库里。
+        // 用例等到决定生效才结束，异步写出的审计行此时已经落库
+        jdbcTemplate.update("DELETE FROM lumina_tool_approval WHERE tenant_id = ? AND conversation_uuid = ?",
+                TENANT, CONVERSATION);
+        jdbcTemplate.update("DELETE FROM lumina_audit_log WHERE tenant_id = ? AND conversation_uuid = ?",
+                TENANT, CONVERSATION);
     }
 
     /** 等异步监听器把通知落库，返回最新一条 */
