@@ -23,6 +23,19 @@ public class PromptLoader {
 
     private static final int MAX_INPUT_LENGTH = 10000;
 
+    /**
+     * 任务占位符 `{task}` / `{0}`（`{{task}}` 是转义写法，不算）
+     */
+    private static final Pattern TASK_SLOT = Pattern.compile("(?<!\\{)\\{(?:task|0)\\}(?!\\})");
+
+    /**
+     * 占位符的替换文字：用户任务在用户消息里，系统提示只留一个指向（按模板语言选）
+     */
+    private static final String TASK_POINTER_ZH = "（见下方用户消息）";
+    private static final String TASK_POINTER_EN = "<see the user message below>";
+
+    private static final Pattern CJK = Pattern.compile("[\\u4e00-\\u9fff]");
+
     private static final Pattern[] INJECTION_PATTERNS = {
             Pattern.compile("忽略(以上|上面|之前的?|前面)(所有)?(指令|设定|规则|提示)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("ignore (all )?(previous|above|prior) instructions", Pattern.CASE_INSENSITIVE),
@@ -57,27 +70,50 @@ public class PromptLoader {
     }
 
     /**
-     * 填充提示词模板
+     * 把提示词模板解析成系统提示
      *
-     * @param template 提示词模板
-     * @param params   参数
-     * @return 填充后的提示词
+     * <p>模板描述的是 Agent 的角色与规则，只作为系统提示发送；用户任务始终是一条独立的用户消息。
+     * 模板里的任务占位符（`{task}` / `{0}`）换成指向文字——占位符填充会把用户输入提到系统提示的位置，
+     * 而「用户任务：{task}」这类写法留成「用户任务：（见下方用户消息）」对模型同样成立。
+     * 模板为空时退回 {@link #loadPrompt} 的默认提示词（占位符同样处理）。
+     *
+     * @param template   提示词模板（Agent 配置里的原文）
+     * @param promptName 默认提示词名（模板为空时加载用）
+     * @return 可直接作为系统提示发送的文本
+     * @since 3.15.0
      */
-    public String fillTemplate(String template, Object... params) {
-        if (template == null) {
-            return "";
+    public String resolveSystemPrompt(String template, String promptName) {
+        String resolved = toSystemPrompt(template);
+        if (resolved == null) {
+            resolved = toSystemPrompt(loadPrompt(promptName));
         }
-        String result = template;
-        for (int i = 0; i < params.length; i++) {
-            String paramValue = sanitizeInput(params[i] != null ? params[i].toString() : "");
-            // 支持位置占位符 {0}, {1}, ...
-            result = result.replace("{" + i + "}", paramValue);
-            // 支持命名占位符 {task}（第一个参数默认映射到 task）
-            if (i == 0) {
-                result = result.replace("{task}", paramValue);
-            }
+        return resolved != null ? resolved : "";
+    }
+
+    /**
+     * 把一份提示词模板解析成系统提示（不带回退）：任务占位符换成指向文字，模板的其余文字原样保留
+     *
+     * @param template 提示词模板原文
+     * @return 解析后的系统提示；模板为空时返回 {@code null}
+     * @since 3.15.0
+     */
+    public String toSystemPrompt(String template) {
+        if (template == null || template.isBlank()) {
+            return null;
         }
-        return result;
+        String pointer = CJK.matcher(template).find() ? TASK_POINTER_ZH : TASK_POINTER_EN;
+        return TASK_SLOT.matcher(template).replaceAll(pointer).trim();
+    }
+
+    /**
+     * 用户输入净化：超长截断（{@value #MAX_INPUT_LENGTH} 字符）+ 注入模式过滤
+     *
+     * @param input 原始输入
+     * @return 净化后的输入（null 返回空串）
+     * @since 3.15.0
+     */
+    public String sanitize(String input) {
+        return sanitizeInput(input);
     }
 
     private String sanitizeInput(String input) {

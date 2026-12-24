@@ -14,7 +14,6 @@ import io.lumina.agent.journal.ResumeContext;
 import io.lumina.agent.loader.ConfigLoader;
 import io.lumina.agent.loader.PromptLoader;
 import io.lumina.agent.manager.MemoryManager;
-import io.lumina.agent.memory.RedisAgentStateStore;
 import io.lumina.agent.model.AgentConfig;
 import io.lumina.agent.model.ChatModelFactory;
 import io.lumina.agent.resilience.LlmResilienceWrapper;
@@ -39,28 +38,26 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
  * 引擎的续跑入口（C5）
  *
- * <p>续跑不重新构建上下文：模型收到的就是 {@link ResumeContext#contextMessages()}（系统提示由 SDK 带上）；
- * 不加载历史记忆、不保存用户消息（只补这次的助手回复）；即使带会话也不注入 AgentStateStore
- * （上下文完全由事件日志还原，不能再拼进会话持久化的状态）。
+ * <p>续跑不重新构建上下文：模型收到的就是「已解析的系统提示 + {@link ResumeContext#contextMessages()}」；
+ * 不加载历史记忆、不保存用户消息（只补这次的助手回复）。
  *
  * @author Lumina Team
  * @since 3.15.0
  */
 class DefaultAgentExecutionEngineResumeTest {
 
-    /** 只会回一段文本的模型 */
+    /** 只会回一段文本的模型，记下每次调用收到的「角色:文本」 */
     static final class TextModel extends ChatModelBase {
         final List<List<String>> inputsSeen = new CopyOnWriteArrayList<>();
 
         @Override
         protected Flux<ChatResponse> doStream(List<Msg> msgs, List<ToolSchema> tools, GenerateOptions options) {
-            inputsSeen.add(msgs.stream().map(m -> m.getRole().name()).toList());
+            inputsSeen.add(msgs.stream().map(m -> m.getRole().name() + ":" + m.getTextContent()).toList());
             return Flux.just(
                     new ChatResponse("t1", List.<ContentBlock>of(TextBlock.builder().text("续跑完成").build()), null, Map.of(), null),
                     new ChatResponse("t1", List.of(), new ChatUsage(3, 1, 4), Map.of(), "stop"));
@@ -73,7 +70,6 @@ class DefaultAgentExecutionEngineResumeTest {
     }
 
     private TextModel model;
-    private RedisAgentStateStore stateStore;
     private MemoryManager memoryManager;
     private DefaultAgentExecutionEngine engine;
 
@@ -82,17 +78,15 @@ class DefaultAgentExecutionEngineResumeTest {
         LuminaAgentProperties props = new LuminaAgentProperties();
         props.getLlm().setApiKey("test-key");
         PromptLoader promptLoader = mock(PromptLoader.class);
-        when(promptLoader.fillTemplate(anyString(), anyString())).thenAnswer(inv -> inv.getArgument(1));
+        when(promptLoader.resolveSystemPrompt(any(), any())).thenAnswer(inv -> inv.getArgument(0));
         ChatModelFactory chatModelFactory = mock(ChatModelFactory.class);
         LlmResilienceWrapper llmResilience = mock(LlmResilienceWrapper.class);
-        stateStore = mock(RedisAgentStateStore.class);
         memoryManager = mock(MemoryManager.class);
         engine = new DefaultAgentExecutionEngine(
                 mock(ConfigLoader.class), promptLoader, memoryManager, props, chatModelFactory,
                 llmResilience, mock(ApplicationContext.class), null, null, null,
                 new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), null, null);
-        ReflectionTestUtils.setField(engine, "redisAgentStateStore", stateStore);
-        // 引擎的 Trace 收集器（没有事件出口 → 不写日志）：续跑标记挂在这次 Trace 上，Agent 构建时据此不注入状态存储
+        // 引擎的 Trace 收集器（没有事件出口 → 不写日志）
         ReflectionTestUtils.setField(engine, "traceCollector",
                 new io.lumina.agent.tracing.TraceCollector(new com.fasterxml.jackson.databind.ObjectMapper()));
         model = new TextModel();
@@ -130,11 +124,12 @@ class DefaultAgentExecutionEngineResumeTest {
         String result = engine.resumeSync("biz", "原任务", config(), "c1", resume()).getResult();
 
         assertThat(result).isEqualTo("续跑完成");
-        // 模型收到的是：SDK 的系统提示 + 续跑上下文原样（没有历史记忆、没有重建的用户提示）
+        // 模型收到的是：系统提示 + 续跑上下文原样（没有历史记忆、没有重建的用户提示、没有别的执行留下的状态）
         assertThat(model.inputsSeen).hasSize(1);
-        assertThat(model.inputsSeen.get(0)).containsExactly("SYSTEM", "USER", "ASSISTANT", "USER");
-        // 带会话也不注入 AgentStateStore（不读、不写）
-        verifyNoInteractions(stateStore);
+        assertThat(model.inputsSeen.get(0)).containsExactly(
+                "SYSTEM:You are a helper.", "USER:原任务", "ASSISTANT:做到一半", "USER:" + ResumeContext.NOTE_TEXT);
+        // 不读历史
+        verify(memoryManager, never()).getMemories(any());
         // 不保存用户消息（原执行已经记过），只补这次的助手回复
         verify(memoryManager, never()).addMemory(eq("c1"), eq("user"), anyString());
         verify(memoryManager).addMemory(eq("c1"), eq("assistant"), eq("续跑完成"));

@@ -1,5 +1,13 @@
 # E05 — 跨实例状态共享：AgentStateStore
 
+> ⚠️ **v3.15.0 起引擎不再接入 SDK 的 `AgentStateStore`**（`RedisAgentStateStore` 已删除）。本节保留为 AgentScope 2.0
+> 状态存储机制的概念说明，但 Lumina 的跨实例共享现在只由 **MemoryManager**（Redis 热记忆 + DB 冷启）提供。
+>
+> 原因：带会话的执行里，引擎已经从 MemoryManager 加载历史（经预算 / 修剪 / 压缩）并显式传给模型；再接上 SDK 的
+> 状态存储，SDK 会把它持久化的完整上下文拼在入参前面——历史出现两遍、随轮次无限增长，还绕开了预算裁剪与溢出恢复。
+> 另外两条 SDK 约束：`call()` 入参里不能带 SYSTEM 消息（直接抛异常），`ReActAgent` 实例不能跨调用复用。
+> 设计与验收见 [`docs/zh/design/提示词语义与会话历史单一来源.md`](../../docs/zh/design/提示词语义与会话历史单一来源.md)。
+
 > **前置要求**：已完成 [E01 短期记忆](E01-short-term-memory.md) ~ [E04 会话生命周期](E04-conversation-lifecycle.md)
 > **预计阅读**：20 分钟
 > **难度**：⭐⭐⭐⭐☆

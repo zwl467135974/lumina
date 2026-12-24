@@ -701,6 +701,39 @@
   2 行审计，`PermissionEnforcementWiringTest` 留下 1 行"执行Agent"审计：两个用例的 teardown 按自己的租户 / 会话清掉
   （审计是异步落库的，用例等到那一行落下来再结束）；同时清掉了 12-21 以来积累的 8 行台账 + 25 行审计
 
+#### 提示词语义与会话历史单一来源（Q3 收尾时定位的既有缺陷，修复）
+
+- **现象**（事件日志 `MODEL_INPUT` 对照多轮对话）：提示词模板既原样当系统提示（`{task}` 不填充）又填充后当用户消息——模板文字
+  发两遍，模板没有占位符时用户任务根本到不了模型；带会话的执行里引擎加载的历史与 SDK `AgentStateStore` 持久化的上下文叠加，
+  第二轮起每条历史出现两次并随轮次增长；Service 层执行前落库的本轮用户消息被冷启回填带回，当前这句重复
+- **原因**：模板语义混用（A）、两套历史机制叠加（B）、在途消息被冷启回填（C）、SYSTEM 消息进了 `call()` 入参
+  （AgentScope 2.0.0 的 `ReActAgent` 直接抛异常；长期记忆 / 技能目录 / 历史摘要默认关闭所以没暴露，D）；验收时又发现
+  `lumina_message.create_time` 只到秒、冷启还原与消息列表只按它排序，同一秒内先后随机（E）
+- **修复**：
+  - `PromptLoader.resolveSystemPrompt`：模板里的 `{task}` / `{0}` 换成指向文字（中文模板「（见下方用户消息）」、英文模板
+    `<see the user message below>`），其余文字原样保留；用户消息 = 净化后的任务本身。解析结果写进配置副本
+    （`BeanUtils.copyProperties`），`ConfigLoader` 缓存的共享实例与调用方的配置不再被改写（模型路由也只改副本）；
+    把用户输入填进模板的 `PromptLoader.fillTemplate` 没有调用方了，删除
+  - 引擎是会话历史的唯一来源：不再注入 SDK 状态存储，`RedisAgentStateStore` 类删除；每次模型调用新建 `ReActAgent`
+    （同一实例第二次 call 会带上第一次的输入）。保存失败指标 `agent.state.save.errors` 改由 `MemoryManager` 上报
+    （SLO-4 口径不变，去掉 `userId` 标签）
+  - `ModelInput`：进入 SDK 前把模板与上下文段（长期记忆 / 技能目录 / 历史摘要 / 紧急压缩）合成系统提示，对话消息里只留
+    USER / ASSISTANT / TOOL——覆盖同步、Failover 链、流式（含溢出重试）、PlanAndExecute、MultiAgent（子 Agent 提示词同样解析）
+  - 每轮开始取一次历史快照，SessionStart 的首轮判断与历史装填共用；末尾是与本轮入参相同的孤立用户消息（在途）即从存储移除
+    （Redis 侧 RPOP + 比对，不是预期的那条就放回）
+  - `DbColdStartMemoryLoader` / `ConversationServiceImpl.listMessages` 排序追加 `message_id` 定序
+- **兼容**：存量模板不用改（「用户任务：{task}」照常可用，运行时是指向文字）；`{{task}}` 转义写法与其它占位符不动
+- 测试：新增 `DefaultAgentExecutionEngineModelInputTest`（真实 `ReActAgent`，14）、`PromptLoaderTest`（11）、
+  `DbColdStartMemoryLoaderTest`（3）；`MemoryManagerTest` +5、`DefaultAgentExecutionEngineHookTest` +1；
+  `DefaultAgentExecutionEngineStateStoreTest` 并入 `ModelInputTest` 后删除
+- 真实进程验收（`MODEL_INPUT` 逐条对照，22 项通过）：同步对话两轮、清掉 Redis 记忆后的流式（冷启动）、Redis 命中的流式、
+  多模态流式（文档）、无会话执行；消息表一问一答交替、Redis 记忆条数一致、没有 SDK 状态键；
+  `session_event_smoke.sh` 176 / 0、`task_resume_smoke.sh` 14 + 51 / 0
+- 全量回归：后端 2190 项运行（14 跳过，0 失败）；前端 50 文件 / 429 项，`vue-tsc --noEmit` 与 `vite build` 通过
+- 顺带：`task_resume_smoke.sh` 的状态文件默认路径从一次性的 `.tmp-q3/` 改为 `<仓库根>/.tmp/`（目录不存在时第 1 阶段写不进状态文件），
+  第 2 阶段结束时删除；`.tmp/` 进 `.gitignore`
+- 设计与验收明细见 `docs/zh/design/提示词语义与会话历史单一来源.md`
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

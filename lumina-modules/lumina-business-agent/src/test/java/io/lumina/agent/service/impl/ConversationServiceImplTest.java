@@ -1,6 +1,7 @@
 package io.lumina.agent.service.impl;
 
 import io.lumina.agent.infrastructure.entity.ConversationDO;
+import io.lumina.agent.infrastructure.entity.MessageDO;
 import io.lumina.agent.infrastructure.mapper.ConversationMapper;
 import io.lumina.agent.infrastructure.mapper.MessageMapper;
 import io.lumina.agent.manager.MemoryManager;
@@ -16,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -94,5 +96,28 @@ class ConversationServiceImplTest {
 
         assertThatThrownBy(() -> conversationService.listMessages("nonexistent", 1, 10))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void listMessagesBreaksSameSecondTiesById() {
+        // Wrapper 生成 SQL 片段需要实体的表信息（纯单测里没有 MyBatis 上下文，手动初始化）
+        com.baomidou.mybatisplus.core.MybatisConfiguration configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(configuration, ""), MessageDO.class);
+        BaseContext.setTenantId(3L);
+        ConversationDO conv = new ConversationDO();
+        conv.setConversationId(7L);
+        conv.setTenantId(3L);
+        when(conversationMapper.selectOne(any())).thenReturn(conv);
+        when(messageMapper.selectPage(any(), any())).thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
+
+        conversationService.listMessages("conv-uuid", 1, 20);
+
+        // create_time 只到秒：同一秒内的先后由 message_id 定
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<MessageDO>> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(messageMapper).selectPage(any(), captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("ORDER BY create_time ASC,message_id ASC");
     }
 }

@@ -818,7 +818,7 @@ npm install
 ### v3.7 AgentScope 2.0 升级 + Trace 可观测性
 
 - ✅ **AgentScope 2.0.0 升级** — 从 1.0.7 升级，模型扩展包路径迁移，`.memory()` → `.stateStore()`
-- ✅ **RedisAgentStateStore** — 跨实例记忆共享，AgentState Redis 持久化（7 天 TTL）
+- ✅ **RedisAgentStateStore** — 跨实例记忆共享，AgentState Redis 持久化（7 天 TTL）｜**v3.15.0 起移除**：会话历史只由引擎（MemoryManager：Redis 热记忆 + DB 冷启）加载，再接 SDK 状态存储会与引擎加载的历史叠加——见 `docs/zh/design/提示词语义与会话历史单一来源.md`
 - ✅ **推理链 Trace 系统** — LuminaTraceTracer 全链路拦截 + Reactor Context 传播 + 前端可视化 + 数据清理
 - ✅ **全路径覆盖** — 同步/流式/PlanAndExecute/FailoverChain 四条执行路径全覆盖
 

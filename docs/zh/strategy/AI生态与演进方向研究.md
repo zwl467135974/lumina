@@ -145,6 +145,8 @@
 2. **同步审批阻塞线程池**：`NotificationToolApprovalPort` 阻塞 `future.get(approvalTimeoutSeconds)`，而 `agentTaskExecutor`（framework/AsyncConfig）max=12——审批高峰饿死异步任务。
 3. 双工作流引擎语义漂移：自研引擎（SpEL、visited-set 仅 DAG、暂停态不持久化）vs Flowable `@Primary`（JUEL、multi-instance、实例持久化）静默切换，行为差异对用户不可见。
 4. 双记忆体系并存：自研 `MemoryManager`（Redis 热记忆）与 AgentScope `RedisAgentStateStore` 同时启用，职责重叠。
+   **v3.15.0 已处理**：引擎不再接 SDK 状态存储，历史只由 `MemoryManager` 加载，`RedisAgentStateStore` 移除——
+   `docs/zh/design/提示词语义与会话历史单一来源.md`。
 5. `Msg` 类型渗透最深：上下文构建、溢出压缩、续跑、Plan/MultiAgent 全以 `List<Msg>` 为通货——换 SDK 的改动面约 28 文件。
 6. `toolkitCache`（按 agentId、30 分钟）无"工具集全局变更 → 全部 agent 失效"机制，与运行期可增删工具的 `EnhancedToolManager` 矛盾。
 7. ThreadLocal/Reactor 边界：`BaseContext`（租户/会话）跨 `boundedElastic`/守护线程池不传播，靠巧合而非显式上下文传递。
@@ -302,8 +304,9 @@ nonce 防重放 + 每触发器每 IP 限频 + 请求体上限）；拒绝返回�
 只读工具豁免），可还原"模型看到了什么、哪些工具调用结果未知"；查询接口 + 推理链详情页的事件轨迹面板。**真实进程抓到两处只有
 真实模型 + 真实工具循环才看得出来的全站问题**：开了动态模型路由时内部 LLM（复杂度判定）被当成主 Agent，真正的 Agent 整段漏记；
 无会话的执行共用 Agent 名下的一份 Agent 状态（跨用户、跨租户读到同一份历史）。另修未知路径回 500。冒烟 177 项通过（八轮打磨），
-后端全量 2052 项 / 前端 403 项。**只记录不改、待定的既有问题**：Agent 的 `promptTemplate` 同时当系统提示（`{task}` 不填充）与用户消息；
-会话历史被加载两遍（SDK 持久化的 Agent 状态 + 引擎加载的历史）——事件日志正好是改之前 / 之后的对照材料。C5 已完成——断点续跑：
+后端全量 2052 项 / 前端 403 项。**当时只记录、v3.15.0 已修复的既有问题**：Agent 的 `promptTemplate` 同时当系统提示（`{task}` 不填充）与用户消息；
+会话历史被加载两遍（SDK 持久化的 Agent 状态 + 引擎加载的历史）。修复：模板只走系统提示、历史只由引擎加载、在途的当前用户消息去重、
+冷启排序按 `message_id` 定序——设计与验收见 `docs/zh/design/提示词语义与会话历史单一来源.md`。C5 已完成——断点续跑：
 被中断的异步任务（进程被杀 / 失败 / 取消）可以从事件日志还原的模型可见上下文继续，在同一个 Turn 下开新的 Run（`kind=RESUME`、
 首事件 `RUN_RESUMED`）；**结果未知的工具调用默认不重放**（续跑守卫在写前日志之前拦下、不执行、不发起审批，模型收到"结果未知"的拒绝
 结果并被告知需要用户显式授权；可证明只读的工具照常执行），显式授权（`allowRetryUnknown`）后才重试；预检接口 + 任务页「续跑」对话框

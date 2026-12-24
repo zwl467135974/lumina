@@ -321,7 +321,7 @@ Generational upgrade of core Agent capabilities. Mechanisms ported from [DeepSee
 ### v3.7 — AgentScope 2.0 Upgrade + Trace Observability
 
 - ✅ **AgentScope 2.0.0 Upgrade** — From 1.0.7, model extension package path migration, `.memory()` → `.stateStore()`
-- ✅ **RedisAgentStateStore** — Cross-instance memory sharing, AgentState Redis persistence (7-day TTL)
+- ✅ **RedisAgentStateStore** — Cross-instance memory sharing, AgentState Redis persistence (7-day TTL)｜**Removed in v3.15.0**: conversation history is loaded only by the engine (MemoryManager: Redis hot memory + DB cold start); wiring the SDK state store on top duplicated the history — see `docs/zh/design/提示词语义与会话历史单一来源.md`
 - ✅ **Reasoning Trace System** — LuminaTraceTracer full-chain interception + Reactor Context propagation + frontend visualization + data cleanup
 - ✅ **Full Path Coverage** — Sync/streaming/PlanAndExecute/FailoverChain all four execution paths covered
 

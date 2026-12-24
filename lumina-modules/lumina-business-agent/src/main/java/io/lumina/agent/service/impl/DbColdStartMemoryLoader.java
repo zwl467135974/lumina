@@ -50,11 +50,14 @@ public class DbColdStartMemoryLoader implements ColdStartMemoryLoader {
                 return List.of();
             }
 
-            // 2. 取最近 N 条（DESC），再反转为时间升序——这是冷启动语义
+            // 2. 取最近 N 条（DESC），再反转为时间升序——这是冷启动语义。
+            //    create_time 只到秒：回复与紧跟着的下一句常落在同一秒，同一秒内的先后必须由 message_id 定，
+            //    否则还原出来的对话会错位（用户两句在前、回复两句在后）
             List<MessageDO> recent = messageMapper.selectList(
                     new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<MessageDO>()
                             .eq(MessageDO::getConversationId, conv.getConversationId())
                             .orderByDesc(MessageDO::getCreateTime)
+                            .orderByDesc(MessageDO::getMessageId)
                             .last("LIMIT " + Math.max(1, limit)));
             if (recent.isEmpty()) {
                 log.debug("冷启记忆加载: conversationUuid={} 无 DB 记录", conversationUuid);

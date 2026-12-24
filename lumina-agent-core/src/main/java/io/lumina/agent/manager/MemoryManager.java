@@ -5,6 +5,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.lumina.framework.cache.RedisCacheManager;
 import io.lumina.agent.util.JsonUtils;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -65,6 +66,17 @@ public class MemoryManager {
     private final ObjectMapper objectMapper = JsonUtils.OBJECT_MAPPER;
 
     /**
+     * 记忆落 Redis 失败计数（指标 {@code agent.state.save.errors}，SLO-4「状态一致性」的数据来源）
+     *
+     * <p>保存失败会降级到本实例内存：其它实例看不到这几条，实例重启后丢失——必须可观测。
+     * 不带 userId 标签：用户数不受控，标签基数会跟着涨。
+     */
+    @Autowired(required = false)
+    private MeterRegistry meterRegistry;
+
+    private static final String SAVE_ERROR_METRIC = "agent.state.save.errors";
+
+    /**
      * 最大记忆条数
      */
     private static final int MAX_MEMORY_SIZE = 100;
@@ -117,8 +129,15 @@ public class MemoryManager {
 
         } catch (Exception e) {
             log.error("保存记忆到 Redis 失败，降级到内存存储: sessionId={}", sessionId, e);
+            recordSaveError();
             memoryStore.asMap().computeIfAbsent(sessionId, k -> Collections.synchronizedList(new LinkedList<>()))
                        .add(newMemory);
+        }
+    }
+
+    private void recordSaveError() {
+        if (meterRegistry != null) {
+            meterRegistry.counter(SAVE_ERROR_METRIC).increment();
         }
     }
 
@@ -154,10 +173,9 @@ public class MemoryManager {
 
             List<Memory> memories = new ArrayList<>(rawList.size());
             for (Object item : rawList) {
-                if (item instanceof Memory memory) {
+                Memory memory = toMemory(item);
+                if (memory != null) {
                     memories.add(memory);
-                } else if (item instanceof Map) {
-                    memories.add(objectMapper.convertValue(item, Memory.class));
                 }
             }
             return memories;
@@ -166,6 +184,80 @@ public class MemoryManager {
             log.error("从 Redis 获取记忆失败，尝试从内存获取: sessionId={}", sessionId, e);
             List<Memory> memories = memoryStore.getIfPresent(sessionId);
             return memories != null ? memories : new ArrayList<>();
+        }
+    }
+
+    /** Redis 列表里的一个元素 → 记忆（序列化形态可能是 Memory 或 Map；认不出的返回 null） */
+    private Memory toMemory(Object item) {
+        if (item instanceof Memory memory) {
+            return memory;
+        }
+        if (item instanceof Map) {
+            try {
+                return objectMapper.convertValue(item, Memory.class);
+            } catch (Exception e) {
+                log.debug("记忆元素无法转换，跳过: {}", e.getMessage());
+            }
+        }
+        return null;
+    }
+
+    private static boolean sameMemory(Memory a, Memory b) {
+        return a != null && b != null
+                && java.util.Objects.equals(a.role(), b.role())
+                && java.util.Objects.equals(a.content(), b.content());
+    }
+
+    /**
+     * 移除末尾那条记忆——仅当它就是 {@code expected}
+     *
+     * <p>用于剔除"在途"的用户消息：Service 层在执行前已把本轮用户消息落库，Redis 没有这个会话的记忆时
+     * 冷启回填会把它一起带回；不剔除的话它会作为历史进入本轮的模型输入，回合结束时引擎再记一次。
+     *
+     * <p>Redis 侧是 RPOP + 比对：弹出来的不是预期的那条（期间有别的写入）就原样放回，不动别人的数据。
+     *
+     * @return 是否移除；末尾不是预期的那条、或读写失败时返回 false（记忆保持原样）
+     * @since 3.15.0
+     */
+    public boolean removeLastMemory(String sessionId, Memory expected) {
+        if (sessionId == null || expected == null) {
+            return false;
+        }
+        if (redisCacheManager == null) {
+            List<Memory> memories = memoryStore.getIfPresent(sessionId);
+            if (memories == null || memories.isEmpty()) {
+                return false;
+            }
+            synchronized (memories) {
+                Memory last = memories.get(memories.size() - 1);
+                if (!sameMemory(last, expected)) {
+                    return false;
+                }
+                memories.remove(memories.size() - 1);
+                return true;
+            }
+        }
+        Object popped = null;
+        try {
+            String key = getRedisKey(sessionId);
+            popped = redisCacheManager.popFromList(key);
+            if (sameMemory(toMemory(popped), expected)) {
+                log.debug("已移除末尾记忆: sessionId={}", sessionId);
+                return true;
+            }
+            if (popped != null) {
+                redisCacheManager.pushToList(key, popped);
+                log.debug("末尾记忆与预期不符，已放回: sessionId={}", sessionId);
+            }
+            return false;
+        } catch (Exception e) {
+            if (popped != null) {
+                // 弹出后放回失败：这一条没有回到 Redis（DB 里仍有原文，下次冷启会再带回来）
+                log.warn("末尾记忆弹出后放回失败: sessionId={}, error={}", sessionId, e.getMessage());
+            } else {
+                log.warn("移除末尾记忆失败（记忆保持原样）: sessionId={}, error={}", sessionId, e.getMessage());
+            }
+            return false;
         }
     }
 

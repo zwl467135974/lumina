@@ -69,7 +69,7 @@ BaseContext.clearConversationId();
 | MySQL `lumina_message` 表 | 每条消息持久化（冷存储） | 永久 |
 | MySQL `lumina_agent_trace` 表 | 推理链记录（每次执行的步骤/Token/耗时） | 30 天自动清理 |
 
-> AgentStateStore 是 AgentScope 2.0 新增的跨实例状态共享机制，详见 [E05 — 跨实例状态共享](E05-agent-state-store.md)。推理链记录详见 [K01 — 推理链可观测性](K01-trace-observability.md)。
+> 跨实例共享由 MemoryManager 的 Redis 记忆提供（SDK 的 AgentStateStore 自 v3.15.0 起不再接入），详见 [E05 — 跨实例状态共享](E05-agent-state-store.md)。推理链记录详见 [K01 — 推理链可观测性](K01-trace-observability.md)。
 
 ---
 

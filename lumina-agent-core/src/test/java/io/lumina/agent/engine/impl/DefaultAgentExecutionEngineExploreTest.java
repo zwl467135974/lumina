@@ -171,8 +171,8 @@ class DefaultAgentExecutionEngineExploreTest {
 
         engine.executeSync("biz", "分析代码库", config("ReAct", null), "c9");
 
-        verify(promptLoader).fillTemplate(eq(null), contains("运行中转向指令"));
-        verify(promptLoader).fillTemplate(eq(null), contains("优先看订单模块"));
+        verify(promptLoader).sanitize(contains("运行中转向指令"));
+        verify(promptLoader).sanitize(contains("优先看订单模块"));
     }
 
     @Test
@@ -181,7 +181,7 @@ class DefaultAgentExecutionEngineExploreTest {
 
         engine.executeSync("biz", "分析代码库", config("ReAct", null), "c9");
 
-        verify(promptLoader).fillTemplate(null, "分析代码库");
+        verify(promptLoader).sanitize("分析代码库");
         assertThat(steeringStore.drain("c9")).containsExactly("不该出现");
     }
 
@@ -192,7 +192,7 @@ class DefaultAgentExecutionEngineExploreTest {
 
         engine.executeSync("biz", "任务", config("ReAct", null), null);
 
-        verify(promptLoader).fillTemplate(null, "任务");
+        verify(promptLoader).sanitize("任务");
     }
 
     // ==================== 转向续跑消息构建 ====================

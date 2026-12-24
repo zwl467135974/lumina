@@ -1,7 +1,7 @@
 # Lumina 告警规则（挂在已注册指标上，见 docs/zh/guides/SLO与告警.md）
 # 指标名核对来源：
 #   agent_turn_count{result}        AgentTurnMetricsListener（v3.11）
-#   agent_state_save_errors         RedisAgentStateStore（v3.10）
+#   agent_state_save_errors         MemoryManager（会话记忆落 Redis 失败；v3.15 起由它上报，原 RedisAgentStateStore 已移除）
 #   agent_config_reload_errors      ConfigLoader（v3.10）
 #   qdrant_error_count              Qdrant 客户端
 #   http_server_requests            Spring Boot Actuator 标准

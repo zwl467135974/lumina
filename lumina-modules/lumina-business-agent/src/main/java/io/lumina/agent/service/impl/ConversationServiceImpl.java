@@ -164,8 +164,10 @@ public class ConversationServiceImpl implements ConversationService {
         ConversationDO conv = getByUuid(conversationUuid);
 
         LambdaQueryWrapper<MessageDO> wrapper = new LambdaQueryWrapper<>();
+        // create_time 只到秒：同一秒内的消息按 message_id 定序，否则先后是随机的
         wrapper.eq(MessageDO::getConversationId, conv.getConversationId())
-                .orderByAsc(MessageDO::getCreateTime);
+                .orderByAsc(MessageDO::getCreateTime)
+                .orderByAsc(MessageDO::getMessageId);
 
         Page<MessageDO> page = new Page<>(pageNum, pageSize);
         Page<MessageDO> result = messageMapper.selectPage(page, wrapper);

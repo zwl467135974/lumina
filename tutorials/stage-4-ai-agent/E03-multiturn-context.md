@@ -64,7 +64,7 @@
 - **MemoryManager** 决定：这轮调用 LLM 时，messages 数组放几条历史（防止超 Token 窗口）
 - **AgentStateStore** 保证：多实例部署时，Agent 在实例 B 也能读到实例 A 保存的历史
 
-两者互补：滑动窗口管"宽度"（每次看多少），AgentStateStore 管"深度"（跨实例不丢）。详见 [E05 — 跨实例状态共享](E05-agent-state-store.md)。
+两者互补：滑动窗口管"宽度"（每次看多少），MemoryManager 的 Redis 记忆管"深度"（跨实例不丢）。详见 [E05 — 跨实例状态共享](E05-agent-state-store.md)。
 
 ---
 

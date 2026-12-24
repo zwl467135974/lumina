@@ -49,6 +49,7 @@ import io.lumina.agent.util.TokenEstimator;
 import io.lumina.common.core.BaseContext;
 import io.micrometer.observation.annotation.Observed;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.BeanUtils;
 import org.springframework.context.ApplicationContext;
 import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
@@ -124,9 +125,6 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.lumina.agent.tracing.TraceCollector traceCollector;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private io.lumina.agent.memory.RedisAgentStateStore redisAgentStateStore;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.lumina.agent.service.ContextSummarizer contextSummarizer;
@@ -252,8 +250,10 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             log.info("开始执行 Agent: businessType={}, task={}, contentCount={}, conversationId={}",
                     businessType, task, contentCount, conversationId);
 
-            // 加载配置
-            AgentConfig agentConfig = config != null ? config : configLoader.loadConfig(businessType);
+            // 加载配置；提示词模板解析成系统提示后写进副本，引擎内一律读副本
+            //（ConfigLoader 缓存的共享实例与调用方传入的配置都不被改写，模型路由也只改副本）
+            AgentConfig agentConfig = withSystemPrompt(
+                    config != null ? config : configLoader.loadConfig(businessType), businessType);
 
             publishTurn(AgentTurnEvent.started(businessType, agentConfig.getAgentId(),
                     agentConfig.getAgentName(), conversationId, false));
@@ -261,9 +261,12 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             // 决策型生命周期 Hook（v3.14 批次 3.1）：UserPromptSubmit（拒绝终止回合/替换输入/
             // 附加上下文，在模型路由前生效——替换后的输入参与复杂度路由）+ SessionStart（首轮注入会话级上下文）。
             // 续跑（C5）不重新开一轮：上下文是上次中断处的还原 + 续跑说明，不再经过这两类钩子与转向消息
+            ConversationHistory history = ConversationHistory.NONE;
             if (resume == null) {
+                // 本轮开始时的会话历史快照（已剔除在途的当前用户消息）：钩子的首轮判断与历史装填共用这一份
+                history = loadConversationHistory(conversationId, task);
                 task = applyUserPromptHook(businessType, task, agentConfig, conversationId, false);
-                task = applySessionStartHook(businessType, task, agentConfig, conversationId);
+                task = applySessionStartHook(businessType, task, agentConfig, conversationId, history);
                 task = appendPendingSteering(task, conversationId);
             }
 
@@ -291,19 +294,13 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 traceCollector.auditModelRoute(traceCtx, modelBeforeRoute, modelAfterRoute);
             }
 
-            // 加载提示词
-            String promptTemplate = agentConfig.getPromptTemplate();
-            if (promptTemplate == null || promptTemplate.isEmpty()) {
-                promptTemplate = promptLoader.loadPrompt(businessType);
-            }
-
-            // 填充提示词
-            String prompt = promptLoader.fillTemplate(promptTemplate, task);
+            // 用户消息：净化后的任务文本（超长截断 + 注入过滤）。提示词模板不拼进用户消息——它只走系统提示
+            String userPrompt = promptLoader.sanitize(task);
 
             // 构建上下文消息（含历史记忆 + 长期记忆）；续跑直接用上次中断处还原的上下文 + 续跑说明
             List<Msg> contextMessages = resume != null
                     ? new ArrayList<>(resume.contextMessages())
-                    : buildContextMessages(conversationId, prompt, contents, agentConfig);
+                    : buildContextMessages(conversationId, history, userPrompt, contents, agentConfig);
 
             // 执行 Agent（上下文溢出时紧急压缩后重试）；
             // 续跑段循环（v3.14 批次 3.1 Stop continue + 3.2 转向消息共享预算）：
@@ -474,7 +471,8 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         }
 
         try {
-            AgentConfig agentConfig = config != null ? config : configLoader.loadConfig(businessType);
+            AgentConfig agentConfig = withSystemPrompt(
+                    config != null ? config : configLoader.loadConfig(businessType), businessType);
 
             // 补充 Trace agent 信息
             if (traceCtx != null) {
@@ -483,26 +481,25 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 traceCtx.setAgentId(agentConfig.getAgentId());
             }
 
-            // 加载并填充提示词
-            String promptTemplate = agentConfig.getPromptTemplate();
-            if (promptTemplate == null || promptTemplate.isEmpty()) {
-                promptTemplate = promptLoader.loadPrompt(businessType);
-            }
+            // 本轮开始时的会话历史快照（已剔除在途的当前用户消息）
+            ConversationHistory history = loadConversationHistory(conversationId, task);
             // 决策型生命周期 Hook：UserPromptSubmit / SessionStart（拒绝经 catch 转 ERROR 流）
             task = applyUserPromptHook(businessType, task, agentConfig, conversationId, true);
-            task = applySessionStartHook(businessType, task, agentConfig, conversationId);
+            task = applySessionStartHook(businessType, task, agentConfig, conversationId, history);
             task = appendPendingSteering(task, conversationId);
 
-            String prompt = promptLoader.fillTemplate(promptTemplate, task);
+            // 用户消息：净化后的任务文本；提示词模板只走系统提示
+            String userPrompt = promptLoader.sanitize(task);
 
             // 构建上下文消息（含历史记忆 + 长期记忆）
-            List<Msg> contextMessages = buildContextMessages(conversationId, prompt, Collections.emptyList(), agentConfig);
+            List<Msg> contextMessages = buildContextMessages(
+                    conversationId, history, userPrompt, Collections.emptyList(), agentConfig);
 
             final io.lumina.agent.tracing.TraceContext finalTraceCtx = traceCtx;
             Flux<StreamChunk> ragSourcesFlux = buildRagSourcesFlux(task, agentConfig, finalTraceCtx);
 
             // 按 agentType 分发（PlanAndExecute 走组合流，其他走 ReAct）
-            Flux<StreamChunk> agentFlux = buildAgentStreamFlux(agentConfig, contextMessages, prompt, task,
+            Flux<StreamChunk> agentFlux = buildAgentStreamFlux(agentConfig, contextMessages, userPrompt, task,
                     conversationId, null);
 
             // 注入 TraceContext 到 Reactor Context，供 Tracer 的 callModel/callTool 读取
@@ -563,25 +560,25 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         BaseContext.setConversationId(conversationId);
         BaseContext.setSessionMode(effectiveSessionMode(config));
         try {
-            AgentConfig agentConfig = config != null ? config : configLoader.loadConfig(businessType);
+            AgentConfig agentConfig = withSystemPrompt(
+                    config != null ? config : configLoader.loadConfig(businessType), businessType);
 
-            String promptTemplate = agentConfig.getPromptTemplate();
-            if (promptTemplate == null || promptTemplate.isEmpty()) {
-                promptTemplate = promptLoader.loadPrompt(businessType);
-            }
+            // 本轮开始时的会话历史快照（已剔除在途的当前用户消息）
+            ConversationHistory history = loadConversationHistory(conversationId, task);
             // 决策型生命周期 Hook：UserPromptSubmit / SessionStart（拒绝经 catch 转 ERROR 流）
             task = applyUserPromptHook(businessType, task, agentConfig, conversationId, true);
-            task = applySessionStartHook(businessType, task, agentConfig, conversationId);
+            task = applySessionStartHook(businessType, task, agentConfig, conversationId, history);
             task = appendPendingSteering(task, conversationId);
 
-            String prompt = promptLoader.fillTemplate(promptTemplate, task);
+            // 用户消息：净化后的任务文本；提示词模板只走系统提示
+            String userPrompt = promptLoader.sanitize(task);
 
-            List<Msg> contextMessages = buildContextMessages(conversationId, prompt, contents, agentConfig);
+            List<Msg> contextMessages = buildContextMessages(conversationId, history, userPrompt, contents, agentConfig);
 
             Flux<StreamChunk> ragSourcesFlux = buildRagSourcesFlux(task, agentConfig, null);
 
             // 按 agentType 分发（PlanAndExecute 走组合流，其他走 ReAct）
-            Flux<StreamChunk> agentFlux = buildAgentStreamFlux(agentConfig, contextMessages, prompt, task,
+            Flux<StreamChunk> agentFlux = buildAgentStreamFlux(agentConfig, contextMessages, userPrompt, task,
                     conversationId, contents);
 
             return Flux.concat(ragSourcesFlux, agentFlux)
@@ -599,30 +596,6 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     }
 
     /**
-     * 构建上下文消息列表（加载历史记忆 + 当前用户输入）
-     *
-     * @param conversationId 会话 ID（null 则无历史，仅当前输入）
-     * @param currentPrompt  当前用户提示词（已填充模板）
-     * @return AgentScope Msg 列表
-     */
-    private List<Msg> buildContextMessages(String conversationId, String currentPrompt) {
-        return buildContextMessages(conversationId, currentPrompt, Collections.emptyList(), null);
-    }
-
-    private List<Msg> buildContextMessages(String conversationId, String currentPrompt,
-                                           List<MultimodalContent> contents) {
-        return buildContextMessages(conversationId, currentPrompt, contents, null);
-    }
-
-    /**
-     * 构建上下文消息列表（加载历史记忆 + 当前多模态用户输入）
-     *
-     * @param conversationId 会话 ID（null 则无历史，仅当前输入）
-     * @param currentPrompt  当前用户提示词（已填充模板）
-     * @param images         当前用户输入携带的图片
-     * @return AgentScope Msg 列表
-     */
-    /**
      * 构建上下文消息（含历史记忆 + 当前多模态输入）
      *
      * <p>多模态内容按类型分发：
@@ -631,12 +604,17 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
      *   <li>{@link MultimodalDocument} → {@code TextBlock}（文档提取文本）</li>
      * </ul>
      *
+     * <p>列表里可以有 SYSTEM 消息（长期记忆 / 技能目录 / 历史摘要），它们只承载上下文段、参与预算计价；
+     * 进入 SDK 前由 {@link ModelInput#of} 折进系统提示——对话消息本身只含当前用户输入，不含提示词模板。
+     *
      * @param conversationId 会话 ID（null 则无历史，仅当前输入）
-     * @param currentPrompt  当前用户提示词（已填充模板）
+     * @param history        本轮开始时的会话历史快照（已剔除在途的当前用户消息）
+     * @param currentPrompt  当前用户消息文本（净化后的任务）
      * @param contents       当前用户输入携带的多模态内容（图片或文档）
+     * @param agentConfig    Agent 配置（副本：提示词模板已解析成系统提示）
      * @return AgentScope Msg 列表
      */
-    private List<Msg> buildContextMessages(String conversationId, String currentPrompt,
+    private List<Msg> buildContextMessages(String conversationId, ConversationHistory history, String currentPrompt,
                                            List<MultimodalContent> contents, AgentConfig agentConfig) {
         List<Msg> messages = new ArrayList<>();
 
@@ -670,20 +648,20 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         }
 
         if (conversationId != null) {
-            HistorySelection selection = loadHistoryWithinBudget(conversationId, currentPrompt,
+            HistorySelection selection = loadHistoryWithinBudget(history.memories(), currentPrompt,
                     contents, agentConfig, messages);
-            List<MemoryManager.Memory> history = selection.selected();
+            List<MemoryManager.Memory> retained = selection.selected();
             List<MemoryManager.Memory> dropped = selection.dropped();
 
             // 上下文压缩（两级）：压缩区域 = 预算裁掉的部分 + 条数阈值触发时更早的保留区消息
             LuminaAgentProperties.CompressionConfig compressionConfig =
                     agentProperties.getMemory().getCompression();
             List<MemoryManager.Memory> toCompress = new ArrayList<>(dropped);
-            if (compressionConfig.isEnabled() && history.size() > compressionConfig.getThreshold()) {
-                int splitIndex = history.size() - compressionConfig.getRecentKeepCount();
+            if (compressionConfig.isEnabled() && retained.size() > compressionConfig.getThreshold()) {
+                int splitIndex = retained.size() - compressionConfig.getRecentKeepCount();
                 if (splitIndex > 0) {
-                    toCompress.addAll(history.subList(0, splitIndex));
-                    history = new ArrayList<>(history.subList(splitIndex, history.size()));
+                    toCompress.addAll(retained.subList(0, splitIndex));
+                    retained = new ArrayList<>(retained.subList(splitIndex, retained.size()));
                 }
             }
 
@@ -700,7 +678,7 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                     messages.add(Msg.builder().role(MsgRole.SYSTEM)
                             .textContent("[对话历史摘要] " + summary).build());
                     log.info("上下文压缩: {} 条旧消息压缩为检查点摘要，保留 {} 条最近消息",
-                            toCompress.size(), history.size());
+                            toCompress.size(), retained.size());
                 } else {
                     log.info("上下文预算裁剪: 摘要不可用，丢弃 {} 条最旧历史", toCompress.size());
                 }
@@ -708,16 +686,16 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 log.info("上下文预算裁剪: 丢弃 {} 条最旧历史", toCompress.size());
             }
 
-            for (MemoryManager.Memory m : history) {
+            for (MemoryManager.Memory m : retained) {
                 MsgRole role = "assistant".equals(m.role()) ? MsgRole.ASSISTANT
                         : "system".equals(m.role()) ? MsgRole.SYSTEM : MsgRole.USER;
                 messages.add(Msg.builder().role(role).textContent(m.content()).build());
             }
-            log.debug("加载历史记忆: conversationId={}, 条数={}", conversationId, history.size());
+            log.debug("加载历史记忆: conversationId={}, 条数={}", conversationId, retained.size());
 
             // Trace 埋点：记忆注入（原始历史总量）
             if (traceCollector != null) {
-                traceCollector.recordMemoryStep(longTermCount, history.size() + toCompress.size());
+                traceCollector.recordMemoryStep(longTermCount, retained.size() + toCompress.size());
             }
         }
 
@@ -751,6 +729,78 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
 
     /** 历史装填结果（预算内保留 + 被裁掉的部分，内容均为确定性修剪后的视图） */
     private record HistorySelection(List<MemoryManager.Memory> selected, List<MemoryManager.Memory> dropped) {
+    }
+
+    /** 系统提示为空时的兜底（模板解析后总有正文，正常走不到这里） */
+    private static final String DEFAULT_SYSTEM_PROMPT = "You are a helpful AI assistant.";
+
+    private static String systemOrDefault(String systemPrompt) {
+        return systemPrompt != null && !systemPrompt.isBlank() ? systemPrompt : DEFAULT_SYSTEM_PROMPT;
+    }
+
+    /**
+     * 本轮开始时的会话历史快照
+     *
+     * @param memories  历史记忆（时间升序，已剔除在途的当前用户消息）
+     * @param firstTurn 没有历史——SessionStart 钩子按它判断首轮
+     */
+    private record ConversationHistory(List<MemoryManager.Memory> memories, boolean firstTurn) {
+
+        static final ConversationHistory NONE = new ConversationHistory(List.of(), true);
+    }
+
+    /**
+     * 读取会话历史，并剔除"在途"的当前用户消息
+     *
+     * <p>带会话的执行，Service 层在调用引擎前已把本轮用户消息落库（中断的回合也留得下用户这一句）。
+     * Redis 里没有这个会话的记忆时（新会话首轮、过期、换实例）会从 DB 冷启回填，本轮这句也被带回 Redis——
+     * 不剔除的话它会作为"历史"进入本轮的模型输入，回合结束时引擎再记一次，之后每一轮的历史里都有两句。
+     * 判定：末尾是一条孤立的用户消息，且与本轮入参相同。剔除后由引擎在本轮末尾记入规范的那一份。
+     * 读不到历史不影响回合（按没有历史处理）。
+     */
+    private ConversationHistory loadConversationHistory(String conversationId, String inputTask) {
+        if (conversationId == null) {
+            return ConversationHistory.NONE;
+        }
+        List<MemoryManager.Memory> memories;
+        try {
+            memories = memoryManager.getMemories(conversationId);
+        } catch (Exception e) {
+            log.warn("读取会话历史失败（本轮不带历史）: conversationId={}, error={}", conversationId, e.getMessage());
+            return ConversationHistory.NONE;
+        }
+        if (memories == null || memories.isEmpty()) {
+            return ConversationHistory.NONE;
+        }
+        // 内存模式下拿到的是存储里的同一个列表：先留快照，再动存储
+        List<MemoryManager.Memory> snapshot = new ArrayList<>(memories);
+        MemoryManager.Memory last = snapshot.get(snapshot.size() - 1);
+        if (!isInFlightUserMessage(last, inputTask)) {
+            return new ConversationHistory(snapshot, false);
+        }
+        memoryManager.removeLastMemory(conversationId, last);
+        List<MemoryManager.Memory> rest = new ArrayList<>(snapshot.subList(0, snapshot.size() - 1));
+        log.info("剔除在途的当前用户消息: conversationId={}, 剩余历史 {} 条", conversationId, rest.size());
+        return new ConversationHistory(rest, rest.isEmpty());
+    }
+
+    /** 末尾这条是不是本轮自己的用户消息（执行前已落库、被冷启回填带回的那一份） */
+    private static boolean isInFlightUserMessage(MemoryManager.Memory last, String inputTask) {
+        return "user".equals(last.role()) && inputTask != null && !inputTask.isEmpty()
+                && inputTask.equals(last.content());
+    }
+
+    /**
+     * 提示词模板解析成系统提示，写进配置副本
+     *
+     * <p>引擎内一律读副本：下游（ReAct 系统提示 / Plan 系统提示 / MultiAgent Supervisor / 历史预算）拿到的是
+     * 同一份已解析的系统提示；ConfigLoader 缓存的共享实例与调用方传入的配置保持原样。
+     */
+    private AgentConfig withSystemPrompt(AgentConfig source, String businessType) {
+        AgentConfig effective = new AgentConfig();
+        BeanUtils.copyProperties(source, effective);
+        effective.setPromptTemplate(promptLoader.resolveSystemPrompt(source.getPromptTemplate(), businessType));
+        return effective;
     }
 
     /**
@@ -795,27 +845,25 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
      * 预算 = contextWindowTokens - [系统提示词 + 已注入的长期记忆 + 当前输入（含多模态）] 的估算成本。
      * 预算关闭（contextWindowTokens <= 0）时退回固定条数窗口（historyWindowSize）。
      *
-     * @param conversationId 会话 ID
-     * @param currentPrompt  当前用户提示词（已填充模板）
+     * @param memories       本轮开始时的会话历史快照（时间升序，已剔除在途的当前用户消息）
+     * @param currentPrompt  当前用户消息文本
      * @param contents       当前输入的多模态内容（图片按固定成本、文档按文本估算）
-     * @param agentConfig    Agent 配置（取系统提示词模板）
+     * @param agentConfig    Agent 配置（取系统提示词）
      * @param assembled      已组装的消息（含长期记忆 SYSTEM 消息）
      * @return 装填结果（selected 时间升序；dropped 为未装进预算的更旧消息，时间升序）
      * @since 3.11.0
      */
-    private HistorySelection loadHistoryWithinBudget(String conversationId, String currentPrompt,
+    private HistorySelection loadHistoryWithinBudget(List<MemoryManager.Memory> memories, String currentPrompt,
                                                       List<MultimodalContent> contents,
                                                       AgentConfig agentConfig, List<Msg> assembled) {
         LuminaAgentProperties.MemoryConfig memoryConfig = agentProperties.getMemory();
         int windowTokens = memoryConfig.getContextWindowTokens();
         if (windowTokens <= 0) {
-            List<MemoryManager.Memory> recent = memoryManager.getRecentMemories(conversationId,
-                    memoryConfig.getHistoryWindowSize());
+            List<MemoryManager.Memory> recent = tail(memories, memoryConfig.getHistoryWindowSize());
             return new HistorySelection(pruneHistoryView(recent), List.of());
         }
 
-        List<MemoryManager.Memory> recent = pruneHistoryView(
-                memoryManager.getRecentMemories(conversationId, memoryConfig.getMaxHistoryMessages()));
+        List<MemoryManager.Memory> recent = pruneHistoryView(tail(memories, memoryConfig.getMaxHistoryMessages()));
 
         int spent = TokenEstimator.estimateTokens(currentPrompt)
                 + TokenEstimator.estimateTokens(agentConfig != null ? agentConfig.getPromptTemplate() : null)
@@ -838,6 +886,14 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         return new HistorySelection(
                 new ArrayList<>(recent.subList(recent.size() - keep, recent.size())),
                 new ArrayList<>(recent.subList(0, recent.size() - keep)));
+    }
+
+    /** 历史快照的最后 n 条（与 {@link MemoryManager#getRecentMemories} 同语义） */
+    private static List<MemoryManager.Memory> tail(List<MemoryManager.Memory> memories, int n) {
+        if (memories.isEmpty() || memories.size() <= n) {
+            return memories;
+        }
+        return new ArrayList<>(memories.subList(memories.size() - n, memories.size()));
     }
 
     /**
@@ -894,6 +950,33 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             "prompt is too long", "messages too long", "too long for this model",
             "exceeds the context", "input too large"
     };
+
+    /**
+     * 交给模型的一次输入：系统提示与对话消息分离
+     *
+     * <p>系统提示只走 {@code sysPrompt}：已解析的模板 + 引擎用 SYSTEM 消息承载的上下文段（长期记忆 /
+     * 技能目录 / 历史摘要 / 紧急压缩段）。SDK 的 ReActAgent 不接受 {@code call()} / {@code streamEvents()}
+     * 入参里的 SYSTEM 消息（2.0.0 起直接抛 IllegalStateException），对话消息里只留 USER / ASSISTANT / TOOL。
+     */
+    private record ModelInput(String systemPrompt, List<Msg> conversation) {
+
+        static ModelInput of(AgentConfig config, List<Msg> messages) {
+            StringBuilder system = new StringBuilder(
+                    config.getPromptTemplate() != null ? config.getPromptTemplate() : DEFAULT_SYSTEM_PROMPT);
+            List<Msg> conversation = new ArrayList<>(messages.size());
+            for (Msg message : messages) {
+                if (!MsgRole.SYSTEM.equals(message.getRole())) {
+                    conversation.add(message);
+                    continue;
+                }
+                String section = message.getTextContent();
+                if (section != null && !section.isBlank()) {
+                    system.append("\n\n").append(section);
+                }
+            }
+            return new ModelInput(system.toString(), conversation);
+        }
+    }
 
     /**
      * 执行 Agent，上下文溢出时紧急压缩后重试（最多 maxOverflowRetries 次）
@@ -1006,9 +1089,10 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 if (fallbacks != null && !fallbacks.isEmpty()) {
                     response = executeWithFailoverChain(config, messages, fallbacks);
                 } else {
-                    ReActAgent agent = createReActAgent(config);
+                    ModelInput input = ModelInput.of(config, messages);
+                    ReActAgent agent = createReActAgent(config, input.systemPrompt());
                     response = llmResilience.execute("agent-call",
-                            () -> injectTraceContext(agent.call(messages)).block());
+                            () -> injectTraceContext(agent.call(input.conversation())).block());
                 }
             }
 
@@ -1060,13 +1144,16 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         List<java.util.function.Supplier<Msg>> chain = new java.util.ArrayList<>();
         List<String> names = new java.util.ArrayList<>();
 
+        // 系统提示与对话消息在这里拆一次，链上每个 Provider 用同一份
+        ModelInput input = ModelInput.of(config, messages);
+
         // 主 Provider
         AgentConfig.LLMConfig primaryConfig = resolveLlmConfig(config);
         chain.add(() -> {
             Model model = buildModelFromConfig(primaryConfig);
-            ReActAgent agent = buildReActAgent(model, toolkit, config);
+            ReActAgent agent = buildReActAgent(model, toolkit, input.systemPrompt());
             return llmResilience.execute("agent-call",
-                    () -> injectTraceContext(agent.call(messages)).block());
+                    () -> injectTraceContext(agent.call(input.conversation())).block());
         });
         names.add(primaryConfig.getModelType() + "/" + primaryConfig.getModelName());
 
@@ -1084,8 +1171,8 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             chain.add(() -> {
                 log.info("Failover 尝试: {}/{}", fp.getModelType(), fp.getModelName());
                 Model model = buildModelFromConfig(fbConfig);
-                ReActAgent agent = buildReActAgent(model, toolkit, config);
-                return injectTraceContext(agent.call(messages)).block();
+                ReActAgent agent = buildReActAgent(model, toolkit, input.systemPrompt());
+                return injectTraceContext(agent.call(input.conversation())).block();
             });
             names.add(fp.getModelType() + "/" + fp.getModelName());
         }
@@ -1107,12 +1194,12 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     }
 
     /**
-     * 从 Model + Toolkit 构建 ReActAgent
+     * 从 Model + Toolkit 构建 ReActAgent（Failover 链用；不接状态存储，同 {@link #createReActAgent}）
      */
-    private ReActAgent buildReActAgent(Model model, Toolkit toolkit, AgentConfig config) {
+    private ReActAgent buildReActAgent(Model model, Toolkit toolkit, String systemPrompt) {
         return ReActAgent.builder()
-                .name(config.getAgentName() != null ? config.getAgentName() : "LuminaAgent")
-                .sysPrompt(config.getPromptTemplate() != null ? config.getPromptTemplate() : "You are a helpful AI assistant.")
+                .name("LuminaAgent")
+                .sysPrompt(systemOrDefault(systemPrompt))
                 .model(model)
                 .toolkit(toolkit)
                 .build();
@@ -1126,17 +1213,12 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
      * @since 3.3.0
      */
     private Msg executePlanAndExecute(AgentConfig config, List<Msg> messages) {
+        // 系统提示（模板 + 上下文段）与对话消息分离：Planner / Executor / Summarizer 都从这份输入取
+        ModelInput input = ModelInput.of(config, messages);
         // 提取最后一条用户消息作为执行任务
-        String userPrompt = "";
-        for (int i = messages.size() - 1; i >= 0; i--) {
-            Msg msg = messages.get(i);
-            if (MsgRole.USER.equals(msg.getRole())) {
-                userPrompt = msg.getTextContent() != null ? msg.getTextContent() : "";
-                break;
-            }
-        }
+        String userPrompt = lastUserText(input.conversation());
         // 历史上下文按 Token 预算装填（替代固定 6 条 x 500 字符）
-        String conversationContext = buildPlanConversationContext(messages);
+        String conversationContext = buildPlanConversationContext(input.conversation());
 
         AgentConfig.LLMConfig llmConfig = resolveLlmConfig(config);
         String modelKey = buildModelCacheKey(llmConfig);
@@ -1148,10 +1230,21 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         Toolkit toolkit = resolveToolkit(config);
 
         PlanExecuteAgent peAgent = new PlanExecuteAgent(model, toolkit, userPrompt,
-                config.getPromptTemplate() != null ? config.getPromptTemplate() + "\n\n" + conversationContext : conversationContext);
+                input.systemPrompt() + "\n\n" + conversationContext);
         peAgent.setTraceCollector(traceCollector);
 
         return llmResilience.execute("agent-call", () -> peAgent.execute());
+    }
+
+    /** 最后一条用户消息的文本（没有则取末尾消息） */
+    private static String lastUserText(List<Msg> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Msg msg = messages.get(i);
+            if (MsgRole.USER.equals(msg.getRole())) {
+                return msg.getTextContent() != null ? msg.getTextContent() : "";
+            }
+        }
+        return messages.isEmpty() ? "" : messages.get(messages.size() - 1).getTextContent();
     }
 
     /**
@@ -1197,9 +1290,13 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         List<AgentConfig.SubAgentConfig> subAgentConfigs = config.getSubAgents();
         if (subAgentConfigs == null || subAgentConfigs.isEmpty()) {
             log.warn("MultiAgent 未配置子 Agent，降级为 ReAct 模式");
-            ReActAgent agent = createReActAgent(config);
-            return injectTraceContext(agent.call(messages)).block();
+            ModelInput fallback = ModelInput.of(config, messages);
+            ReActAgent agent = createReActAgent(config, fallback.systemPrompt());
+            return injectTraceContext(agent.call(fallback.conversation())).block();
         }
+
+        // 系统提示（模板 + 上下文段）交给 Supervisor，对话消息不含 SYSTEM
+        ModelInput input = ModelInput.of(config, messages);
 
         // 解析 Supervisor 的 Model
         AgentConfig.LLMConfig supervisorLlmConfig = resolveLlmConfig(config);
@@ -1247,8 +1344,7 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                         subToolkit = new Toolkit();
                         specs.add(new io.lumina.agent.engine.MultiAgentSupervisor.SubAgentSpec(
                                 subCfg.getName(), subCfg.getDescription(),
-                                subCfg.getSysPrompt() != null ? subCfg.getSysPrompt() : config.getPromptTemplate(),
-                                subModel, subToolkit));
+                                resolveSubAgentPrompt(subCfg, config), subModel, subToolkit));
                         continue;
                     }
                     AgentConfig.ToolConfig frozen = new AgentConfig.ToolConfig();
@@ -1266,8 +1362,7 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 subToolkit = resolveToolkit(config);
             }
 
-            String subSysPrompt = subCfg.getSysPrompt() != null
-                    ? subCfg.getSysPrompt() : config.getPromptTemplate();
+            String subSysPrompt = resolveSubAgentPrompt(subCfg, config);
 
             specs.add(new io.lumina.agent.engine.MultiAgentSupervisor.SubAgentSpec(
                     subCfg.getName(), subCfg.getDescription(), subSysPrompt, subModel, subToolkit));
@@ -1277,11 +1372,19 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
 
         io.lumina.agent.engine.MultiAgentSupervisor supervisor =
                 new io.lumina.agent.engine.MultiAgentSupervisor(
-                        supervisorModel, specs, config.getPromptTemplate(),
+                        supervisorModel, specs, input.systemPrompt(),
                         config.getMaxIterations() != null ? config.getMaxIterations() : 5);
         supervisor.setTraceCollector(traceCollector);
 
-        return llmResilience.execute("agent-call", () -> supervisor.execute(messages));
+        return llmResilience.execute("agent-call", () -> supervisor.execute(input.conversation()));
+    }
+
+    /**
+     * 子 Agent 的系统提示：自带提示词同样只当系统提示（去掉末尾的任务占位行），没有则继承父 Agent 的
+     */
+    private String resolveSubAgentPrompt(AgentConfig.SubAgentConfig subCfg, AgentConfig config) {
+        String resolved = promptLoader.toSystemPrompt(subCfg.getSysPrompt());
+        return resolved != null ? resolved : config.getPromptTemplate();
     }
 
     /**
@@ -1317,13 +1420,16 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                     .getMaxOverflowRetries() > 0;
             segmentBuilder = msgs -> {
                 // 订阅 AgentScope 细粒度事件流（streamEvents）：正文/思考/工具调用/工具结果各自独立成事件
-                ReActAgent agent = createReActAgent(agentConfig);
-                return projectChunks(agent.streamEvents(msgs))
+                ModelInput input = ModelInput.of(agentConfig, msgs);
+                ReActAgent agent = createReActAgent(agentConfig, input.systemPrompt());
+                return projectChunks(agent.streamEvents(input.conversation()))
                         .onErrorResume(e -> {
                             if (overflowRetryEnabled && isContextOverflow(e) && msgs.size() > 3) {
                                 log.warn("流式上下文溢出（{}），紧急压缩后重试", e.getMessage());
-                                ReActAgent retryAgent = createReActAgent(agentConfig);
-                                return projectChunks(retryAgent.streamEvents(emergencyCompact(msgs)));
+                                // 压缩产生的 SYSTEM 摘要段同样折进系统提示
+                                ModelInput retryInput = ModelInput.of(agentConfig, emergencyCompact(msgs));
+                                ReActAgent retryAgent = createReActAgent(agentConfig, retryInput.systemPrompt());
+                                return projectChunks(retryAgent.streamEvents(retryInput.conversation()));
                             }
                             return Flux.error(e);
                         });
@@ -1436,23 +1542,13 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     }
 
     /**
-     * SessionStart 钩子：会话首轮（历史记忆为空）注入会话级上下文。
-     * 首轮检测只在钩子启用时多读一次记忆（非首轮与未启用路径零开销）；
-     * 记忆读取故障不影响回合
+     * SessionStart 钩子：会话首轮（没有历史）注入会话级上下文。
+     * 首轮判断用本轮开始时的历史快照（已剔除在途的当前用户消息）——否则 Service 层先落库的本轮消息
+     * 会让首轮被当成非首轮
      */
     private String applySessionStartHook(String businessType, String task, AgentConfig agentConfig,
-                                         String conversationId) {
-        if (hookInvoker == null || !hookInvoker.isEnabled() || conversationId == null) {
-            return task;
-        }
-        List<MemoryManager.Memory> recent;
-        try {
-            recent = memoryManager.getRecentMemories(conversationId, 1);
-        } catch (Exception e) {
-            log.warn("SessionStart 首轮检测读取记忆失败（不影响回合）: {}", e.getMessage());
-            return task;
-        }
-        if (recent != null && !recent.isEmpty()) {
+                                         String conversationId, ConversationHistory history) {
+        if (hookInvoker == null || !hookInvoker.isEnabled() || conversationId == null || !history.firstTurn()) {
             return task;
         }
         HookDecision decision = hookInvoker.onSessionStart(new AgentLifecycleHook.SessionStartInput(
@@ -1642,8 +1738,9 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
      */
     private Flux<StreamChunk> buildPlanExecuteStreamFlux(AgentConfig agentConfig, String userPrompt,
                                                           List<Msg> contextMessages) {
-        // 历史上下文按 Token 预算装填（替代固定 6 条 x 500 字符）
-        String conversationContext = buildPlanConversationContext(contextMessages);
+        // 系统提示（模板 + 上下文段）与对话消息分离；历史上下文按 Token 预算装填（替代固定 6 条 x 500 字符）
+        ModelInput input = ModelInput.of(agentConfig, contextMessages);
+        String conversationContext = buildPlanConversationContext(input.conversation());
 
         AgentConfig.LLMConfig llmConfig = resolveLlmConfig(agentConfig);
         String modelKey = buildModelCacheKey(llmConfig);
@@ -1654,12 +1751,8 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         });
         Toolkit toolkit = resolveToolkit(agentConfig);
 
-        String sysPrompt = agentConfig.getPromptTemplate() != null
-                ? agentConfig.getPromptTemplate() + "\n\n" + conversationContext
-                : conversationContext;
-
         PlanExecuteAgent peAgent = new PlanExecuteAgent(model, toolkit,
-                userPrompt != null ? userPrompt : "", sysPrompt);
+                userPrompt != null ? userPrompt : "", input.systemPrompt() + "\n\n" + conversationContext);
 
         // 流式场景不包裹 resilience（Flux 是 lazy 的，内部各子任务的 block() 调用
         // 已是同步点，熔断器对 Flux 组装无意义；错误由调用方的 onErrorResume 兜底）
@@ -1690,10 +1783,16 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     /**
      * 创建 AgentScope ReActAgent
      *
-     * <p>ChatModel 和 Toolkit 走 Caffeine 缓存（重量级、无状态），
-     * ReActAgent 每次新建（有状态，记忆由 AgentScope 2.0 内部 AgentStateStore 管理）。
+     * <p>ChatModel 和 Toolkit 走 Caffeine 缓存（重量级、无状态），ReActAgent 每次调用新建。
+     *
+     * <p>不接 SDK 的 AgentStateStore：会话历史只由引擎加载（{@link MemoryManager} 的历史经预算 / 修剪 /
+     * 压缩后每次调用显式传入）。接上之后 SDK 会把它持久化的完整上下文拼在入参前面——历史出现两遍、
+     * 随轮次无限增长，而且绕开引擎的预算裁剪、压缩与溢出恢复。实例也不跨调用复用：
+     * 同一个实例第二次 call 会带上第一次的输入（SDK 的实例内状态）。
+     *
+     * @param systemPrompt 本次的系统提示（已解析的模板 + 上下文段，见 {@link ModelInput#of}）
      */
-    private ReActAgent createReActAgent(AgentConfig config) {
+    private ReActAgent createReActAgent(AgentConfig config, String systemPrompt) {
         AgentConfig.LLMConfig llmConfig = resolveLlmConfig(config);
 
         String modelKey = buildModelCacheKey(llmConfig);
@@ -1711,31 +1810,9 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
 
         ReActAgent.Builder agentBuilder = ReActAgent.builder()
                 .name(config.getAgentName() != null ? config.getAgentName() : "LuminaAgent")
-                .sysPrompt(config.getPromptTemplate() != null ? config.getPromptTemplate() : "You are a helpful AI assistant.")
+                .sysPrompt(systemOrDefault(systemPrompt))
                 .model(model)
                 .toolkit(toolkit);
-
-        // 注入 Redis AgentStateStore（跨实例共享同一个会话的 Agent 状态）。
-        // 只对带会话的执行注入：SDK 在没有 sessionId 时退回用 Agent 名当会话键（userId 也是空的），
-        // 同一个 Agent 的所有无会话执行（异步任务、直接执行、批次、OpenAI 兼容）就会共用一份不断增长的历史——
-        // 上一次执行的任务与工具结果会进下一次执行的模型输入，跨用户、跨租户。无会话的执行没有需要跨实例恢复的状态
-        String sessionId = BaseContext.getConversationId();
-        // 续跑（C5）：上下文完全由事件日志还原，不能让 SDK 再把会话持久化的状态拼进来
-        io.lumina.agent.tracing.TraceContext currentTrace = traceCollector != null ? traceCollector.getCurrentContext() : null;
-        boolean resuming = currentTrace != null && currentTrace.getResume() != null;
-        if (redisAgentStateStore != null) {
-            if (sessionId != null && !resuming) {
-                agentBuilder.stateStore(redisAgentStateStore);
-                agentBuilder.defaultSessionId(sessionId);
-                log.info("AgentStateStore 已注入: sessionId={}, userId={}", sessionId, BaseContext.getUserId());
-            } else if (resuming) {
-                log.debug("续跑不注入 AgentStateStore（上下文由事件日志还原）");
-            } else {
-                log.debug("无会话的执行不注入 AgentStateStore（不落 Agent 名下的共享状态）");
-            }
-        } else {
-            log.warn("RedisAgentStateStore 未注入，跨实例记忆共享不可用");
-        }
 
         // 循环迭代限制（防止死循环烧 Token）
         int maxIters = config.getMaxIterations() != null

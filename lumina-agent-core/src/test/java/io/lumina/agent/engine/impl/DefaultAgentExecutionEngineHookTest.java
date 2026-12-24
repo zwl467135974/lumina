@@ -32,7 +32,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
@@ -118,7 +117,7 @@ class DefaultAgentExecutionEngineHookTest {
     }
 
     @Test
-    void userPromptReplaceFlowsIntoPromptFill() throws Exception {
+    void userPromptReplaceFlowsIntoUserMessage() throws Exception {
         installHook(new AgentLifecycleHook() {
             @Override
             public HookDecision onUserPromptSubmit(AgentLifecycleHook.PromptSubmitInput input) {
@@ -128,12 +127,12 @@ class DefaultAgentExecutionEngineHookTest {
 
         engine.executeSync("biz", "原始任务", agentConfig, null);
 
-        verify(promptLoader).fillTemplate(null, "脱敏后的任务");
+        // 替换后的输入成为本轮的用户消息
+        verify(promptLoader).sanitize("脱敏后的任务");
     }
 
     @Test
     void sessionStartInjectsContextOnFirstTurn() throws Exception {
-        Mockito.when(memoryManager.getRecentMemories("c1", 1)).thenReturn(List.of());
         installHook(new AgentLifecycleHook() {
             @Override
             public HookDecision onSessionStart(AgentLifecycleHook.SessionStartInput input) {
@@ -143,12 +142,31 @@ class DefaultAgentExecutionEngineHookTest {
 
         engine.executeSync("biz", "任务", agentConfig, "c1");
 
-        verify(promptLoader).fillTemplate(eq(null), contains("会话开始上下文"));
+        verify(promptLoader).sanitize(contains("会话开始上下文"));
+    }
+
+    @Test
+    void sessionStartInjectsContextWhenOnlyTheInFlightMessageExists() throws Exception {
+        // Service 层执行前已把本轮用户消息落库，冷启回填后历史里只有这一句——仍是首轮
+        Mockito.when(memoryManager.getMemories("c1"))
+                .thenReturn(new java.util.ArrayList<>(List.of(new MemoryManager.Memory("user", "任务", 1L))));
+        installHook(new AgentLifecycleHook() {
+            @Override
+            public HookDecision onSessionStart(AgentLifecycleHook.SessionStartInput input) {
+                return HookDecision.addContext("本会话为合规审计模式");
+            }
+        });
+
+        engine.executeSync("biz", "任务", agentConfig, "c1");
+
+        verify(memoryManager).removeLastMemory(
+                org.mockito.ArgumentMatchers.eq("c1"), org.mockito.ArgumentMatchers.any());
+        verify(promptLoader).sanitize(contains("会话开始上下文"));
     }
 
     @Test
     void sessionStartSkippedWhenHistoryExists() throws Exception {
-        Mockito.when(memoryManager.getRecentMemories("c1", 1))
+        Mockito.when(memoryManager.getMemories("c1"))
                 .thenReturn(List.of(new MemoryManager.Memory("user", "上一轮", 1L)));
         java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
         installHook(new AgentLifecycleHook() {
@@ -162,7 +180,8 @@ class DefaultAgentExecutionEngineHookTest {
         engine.executeSync("biz", "任务", agentConfig, "c1");
 
         assertThat(calls.get()).isZero();
-        verify(promptLoader).fillTemplate(null, "任务");
+        verify(promptLoader).sanitize("任务");
+        Mockito.verify(memoryManager, Mockito.never()).removeLastMemory(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -171,7 +190,7 @@ class DefaultAgentExecutionEngineHookTest {
 
         // 无钩子时决策点零介入（后续因 mocked LLM 工厂失败属既有行为，不因钩子改动改变）
         assertThat(result).isNotNull();
-        verify(promptLoader).fillTemplate(null, "任务");
+        verify(promptLoader).sanitize("任务");
     }
 
     @Test

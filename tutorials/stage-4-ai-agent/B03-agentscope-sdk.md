@@ -47,7 +47,7 @@ Lumina 的 Agent 不是从零写的——它底层依赖 **AgentScope Java SDK 2
 
 - **配置管理**：AgentConfig（从 DB 加载，不是硬编码）
 - **多模型适配**：ChatModelFactory（统一接口适配 5+ 厂商）
-- **记忆管理**：MemoryManager（Redis 短期热存储）+ RedisAgentStateStore（**跨实例状态共享**）
+- **记忆管理**：MemoryManager（Redis 热记忆 + DB 冷启，**跨实例共享**；SDK 的 AgentStateStore 自 v3.15.0 起不再接入，见 E05 开头说明）
 - **推理链追踪**：LuminaTraceTracer（实现 AgentScope Tracer SPI，采集推理步骤）
 - **安全防护**：Prompt 注入检测 + PII 脱敏
 - **成本追踪**：Token 统计持久化
@@ -85,7 +85,7 @@ return agentBuilder.build();
 | `.prompt(systemPrompt)` | `.sysPrompt(systemPrompt)` | 方法名变更 |
 | `io.agentscope.core.model.DashScopeChatModel` | `io.agentscope.extensions.model.dashscope.DashScopeChatModel` | 模型实现移到 extensions 包 |
 
-> **为什么去掉 `.memory()`？** 1.0.7 中每个 ReActAgent 实例自带一个 InMemoryMemory，多实例部署时记忆不共享。2.0 将记忆抽到 `AgentStateStore` 接口，可以存 Redis，任何实例都能读取——这就是 [E02 长期记忆](E02-long-term-memory.md) 和 [RedisAgentStateStore](E05-agent-state-store.md) 的基础。
+> **为什么去掉 `.memory()`？** 1.0.7 中每个 ReActAgent 实例自带一个 InMemoryMemory，多实例部署时记忆不共享。2.0 将记忆抽到 `AgentStateStore` 接口，可以存 Redis，任何实例都能读取——这是 SDK 层面的机制（[E02 长期记忆](E02-long-term-memory.md)）。Lumina 引擎自 v3.15.0 起不接它：会话历史只由 MemoryManager 加载，原因见 [E05](E05-agent-state-store.md) 开头说明。
 
 ---
 
@@ -181,7 +181,7 @@ TracerRegistry.register(luminaTraceTracer);  // 自动 enableTracingHook()
 | 层 | 职责 | 2.0 关键变化 |
 |----|------|-------------|
 | AgentScope SDK | ReActAgent 循环、Model/Toolkit | `.memory()` → `.stateStore()`；新增 Tracer SPI |
-| Lumina 引擎层 | 配置/记忆/安全/成本/Trace 封装 | RedisAgentStateStore + LuminaTraceTracer |
+| Lumina 引擎层 | 配置/记忆/安全/成本/Trace 封装 | MemoryManager + LuminaTraceTracer |
 | Lumina 业务层 | Agent CRUD/会话/知识库 | 不变 |
 
 ### 自测题

@@ -86,6 +86,7 @@ logs/
 *.log.*
 tmp/
 temp/
+.tmp/
 data/knowledge/
 logs_80459789065/
 logs_*/

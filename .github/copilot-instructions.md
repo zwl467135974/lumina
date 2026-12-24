@@ -130,8 +130,9 @@
 - [ ] **下载 / 导出类接口**: 新增的响应头要同时加进单体 `WebMvcConfig` 与网关 `GatewayConfig` 的 CORS 暴露清单，否则跨域下前端读不到
 - [ ] **运行时审计事件**: 在工作线程上发布的 `AuditEvent` 带 `user_id` + `traceUuid`（操作人姓名落库时补齐）；agent-core 只依赖 `ExecutionAuditPort`，不依赖业务模块
 - [ ] **Tracer / 事件日志**: 主 Agent 只认引擎经 Reactor Context 交接 Trace 的那一次调用；内部 LLM（`InternalLlmClient`）与编排里的子 Agent 经 ThreadLocal 兜底进入，不记事件日志。改 `LuminaTraceTracer` 后跑 `ReActLoopJournalTest`（真实 `ReActAgent` 循环）——只直接调 Tracer 方法的单测覆盖不到"内部 LLM 先进入"这条路径
-- [ ] **Agent 状态存储**: 只在有会话时注入 `RedisAgentStateStore`。没有会话 ID 时 SDK 退回用 Agent 名当会话键，同一个 Agent 的所有无会话执行共用一份历史（跨用户、跨租户）；`DefaultAgentExecutionEngineStateStoreTest` 守护
-- [ ] **真实进程冒烟脚本**: 自建的数据自己清（表按开工前记下的最大 id 删、Redis 键按开工前快照的差集删）；脚本的期望值同样要复核——期望写错既会误报，也会把真问题带过去
+- [ ] **提示词模板 = 系统提示**: `promptTemplate` 只走 `sysPrompt`（`{task}` / `{0}` 运行时换成指向文字，用户输入不进系统角色），用户任务始终是独立的用户消息；会话历史只由引擎（`MemoryManager`）加载——不接 SDK 的 `AgentStateStore`（会把持久化的完整上下文叠加在入参前面）、`ReActAgent` 实例不跨调用复用（同一实例第二次 call 会带上第一次的输入）；进入 SDK 前把 SYSTEM 消息折进系统提示（`call()` 入参里带 SYSTEM 会直接抛异常）；解析后的模板写进配置副本，不改 `ConfigLoader` 缓存的共享实例；`DefaultAgentExecutionEngineModelInputTest` 守护
+- [ ] **会话历史排序**: `lumina_message.create_time` 只到秒，回复与紧跟着的下一句常落在同一秒——按它排序必须追加 `message_id` 定序，否则冷启还原 / 消息列表会错位
+- [ ] **真实进程冒烟脚本**: 自建的数据自己清（表按开工前记下的最大 id 删、Redis 键按开工前快照的差集删）；脚本的期望值同样要复核——期望写错既会误报，也会把真问题带过去。Windows 版 `redis-cli --scan` 不输出任何东西，取键用 `KEYS`
 - [ ] **跨执行的指令列**: 请求线程写下、执行线程消费（如续跑的 `resume_from_run_id` / `resume_by` / `resume_allow_retry_unknown`）：受理按当前状态乐观更新（0 行 = 状态已变化 → 409），执行线程取走时清空（只消费一次）；run_id 类列一律 `VARCHAR(64)`（Trace UUID 36 位，V70 的 32 位就在真实进程里报过 Data too long）
 - [ ] **续跑守卫 / 事件日志语义**: 结果未知的工具调用默认不重放（`LuminaTraceTracer` 在写前日志之前拦下、记 DENIED、不发起审批），只读工具豁免，显式授权才重试；名单从事件日志单调推导，不另存标记。改 `LuminaTraceTracer` / `RunJournal` 后跑 `ReActLoopJournalTest`、`JournalResumeTest`
 - [ ] **策略护栏（D6）**: 规则落库前统一走 `PolicyRule.of` 校验（效果 / 匹配方式 / 正则当场编译）；运行时按租户 + Agent 现读库、不缓存；命中记审计（`policy / APPLY`）只记规则与命中次数、**不记原文**；流式输出策略必须同时覆盖思考增量（`REASONING_CHUNK`）——它同样会流到客户端（真实进程冒烟抓到过思考分片把关键词带出去）；流式脱敏靠回扣缓冲（`lumina.policy.holdback-chars`），正则规则的最长匹配不要超过它

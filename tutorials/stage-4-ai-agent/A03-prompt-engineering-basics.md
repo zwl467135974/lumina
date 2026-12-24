@@ -60,27 +60,33 @@ User task:
 
 **这段文字就是 ReAct Agent 的 System Prompt**——告诉 AI"你有工具可用，要先思考再行动"。
 
-注意最后的 `{0}`——这是**占位符**，运行时会被实际的用户任务替换。
+注意最后的 `{0}`——这是**任务占位符**。运行时引擎不会把用户任务填进 System Prompt：占位符换成指向文字
+（英文模板是 `<see the user message below>`），用户任务作为一条独立的用户消息跟在后面发送。这样用户输入不会出现在系统角色里，
+存量模板（以「用户任务：{task}」结尾的写法）也不用改。
 
 ---
 
 ## Prompt 模板与占位符
 
-### 占位符替换
+### 模板只当系统提示
 
 ```java
-// 文件：lumina-agent-core/.../loader/PromptLoader.java 的 fillTemplate 方法
-public String fillTemplate(String template, String task) {
-    return template.replace("{0}", task)        // {0} → 用户任务
-                   .replace("{task}", task);
-}
+// 文件：lumina-agent-core/.../loader/PromptLoader.java
+promptLoader.resolveSystemPrompt(template, "react");   // {0} / {task} → 指向文字，其余文字原样保留
+promptLoader.sanitize(task);                            // 用户消息 = 任务本身（超长截断 + 注入过滤）
 ```
 
 ```
-模板: "请帮我完成任务: {0}"
-任务: "写一个冒泡排序"
-最终 Prompt: "请帮我完成任务: 写一个冒泡排序"
+模板:   "请帮我完成任务: {0}"
+任务:   "写一个冒泡排序"
+
+运行时发给模型：
+  system: "请帮我完成任务: <see the user message below>"
+  user:   "写一个冒泡排序"
 ```
+
+模板描述的是 Agent 的角色与规则，用户任务永远是单独的一条 user 消息。v3.15.0 之前任务会被拼进模板再当用户消息发送，
+同一段模板文字等于发了两遍；`{{task}}` 是转义写法，不会被替换。
 
 ---
 
@@ -137,7 +143,7 @@ Lumina 支持Prompt 的版本管理：
 |------|-----------|
 | Prompt | 给 AI 的任务说明书 |
 | System Prompt | 定义 AI 角色/行为的系统指令 |
-| 占位符 `{0}` | 运行时替换为实际内容 |
+| 占位符 `{0}` | 任务占位符：运行时换成指向文字，用户任务走独立的用户消息 |
 | Prompt 管理 | classpath 内置 + 数据库版本管理（DB 优先） |
 | Prompt 要素 | 角色 + 任务 + 规则 + 上下文 |
 

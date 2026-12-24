@@ -110,7 +110,7 @@ AI 概念对小白最陌生，这阶**类比密度最高**。先记住这组类�
 | E02 | [长期记忆](E02-long-term-memory.md) | Reflective Memory：LLM 提取关键事实 |
 | E03 | [多轮上下文管理](E03-multiturn-context.md) | 窗口裁剪策略、上下文注入顺序 |
 | E04 | [会话生命周期](E04-conversation-lifecycle.md) | conversationId UUID、创建/续聊/删除 |
-| E05 | [跨实例状态共享](E05-agent-state-store.md) | AgentScope 2.0 AgentStateStore + Redis 持久化 |
+| E05 | [跨实例状态共享](E05-agent-state-store.md) | MemoryManager 的 Redis 记忆；SDK AgentStateStore 为什么不接（v3.15.0） |
 | E06 | [上下文压缩](E06-context-compression.md) | 长对话滚动摘要：旧消息 LLM 压缩不丢弃 |
 | E07 | [冷启记忆恢复](E07-cold-start-memory-recovery.md) | Redis 丢了从 MySQL 恢复 + warm-up 回填 |
 

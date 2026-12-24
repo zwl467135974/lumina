@@ -182,10 +182,7 @@ class DefaultAgentExecutionEngineUnitTest {
     @Test
     void buildContextMessagesKeepsAllHistoryUnderBudget() throws Exception {
         agentProperties.getMemory().setContextWindowTokens(16000);
-        Mockito.when(memoryManager.getRecentMemories("conv-1", 100))
-                .thenReturn(buildMemories(30, 20));
-
-        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题");
+        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题", buildMemories(30, 20));
 
         // 30 条历史（30*20=600 token << 预算）+ 1 条当前输入
         assertThat(messages).hasSize(31);
@@ -198,10 +195,7 @@ class DefaultAgentExecutionEngineUnitTest {
     void buildContextMessagesDropsOldestWhenBudgetExceeded() throws Exception {
         // 预算 100，prompt 占 2，5 条历史每条 20 token → 只能装 4 条最新的
         agentProperties.getMemory().setContextWindowTokens(100);
-        Mockito.when(memoryManager.getRecentMemories("conv-1", 100))
-                .thenReturn(buildMemories(5, 20));
-
-        List<Msg> messages = invokeBuildContextMessages("conv-1", "你好");
+        List<Msg> messages = invokeBuildContextMessages("conv-1", "你好", buildMemories(5, 20));
 
         // 4 条历史（消息1~消息4，最旧的消息0 被裁掉）+ 1 条当前输入
         assertThat(messages).hasSize(5);
@@ -212,13 +206,13 @@ class DefaultAgentExecutionEngineUnitTest {
     @Test
     void buildContextMessagesFallsBackToCountWindowWhenBudgetDisabled() throws Exception {
         agentProperties.getMemory().setContextWindowTokens(0);
-        Mockito.when(memoryManager.getRecentMemories("conv-1", 20))
-                .thenReturn(buildMemories(20, 20).subList(0, 20));
-
-        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题");
+        // 快照里有 40 条：预算关闭时只取最后 20 条
+        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题", buildMemories(40, 20));
 
         // 固定窗口 20 条 + 1 条当前输入
         assertThat(messages).hasSize(21);
+        assertThat(messages.get(0).getTextContent()).startsWith("消息20");
+        assertThat(messages.get(19).getTextContent()).startsWith("消息39");
     }
 
     private List<MemoryManager.Memory> buildMemories(int count, int cjkCharsPerMessage) {
@@ -232,12 +226,20 @@ class DefaultAgentExecutionEngineUnitTest {
     }
 
     @SuppressWarnings("unchecked")
-    private List<Msg> invokeBuildContextMessages(String conversationId, String currentPrompt) throws Exception {
+    private List<Msg> invokeBuildContextMessages(String conversationId, String currentPrompt,
+                                                 List<MemoryManager.Memory> memories) throws Exception {
+        Mockito.when(memoryManager.getMemories(conversationId)).thenReturn(memories);
+        // 与引擎入口同一条路径：先取本轮的历史快照（入参传 null = 不做在途消息判定），再装填上下文
+        Method snapshot = DefaultAgentExecutionEngine.class.getDeclaredMethod(
+                "loadConversationHistory", String.class, String.class);
+        snapshot.setAccessible(true);
+        Object history = snapshot.invoke(engine, conversationId, null);
+
         Method method = DefaultAgentExecutionEngine.class.getDeclaredMethod(
-                "buildContextMessages", String.class, String.class, List.class,
+                "buildContextMessages", String.class, history.getClass(), String.class, List.class,
                 io.lumina.agent.model.AgentConfig.class);
         method.setAccessible(true);
-        return (List<Msg>) method.invoke(engine, conversationId, currentPrompt,
+        return (List<Msg>) method.invoke(engine, conversationId, history, currentPrompt,
                 java.util.Collections.emptyList(), (io.lumina.agent.model.AgentConfig) null);
     }
 
@@ -248,15 +250,13 @@ class DefaultAgentExecutionEngineUnitTest {
         // 预算 100，prompt 占 2，5 条历史每条 20 token → 裁掉最旧 1 条，压缩为摘要
         agentProperties.getMemory().setContextWindowTokens(100);
         agentProperties.getMemory().getCompression().setEnabled(true);
-        Mockito.when(memoryManager.getRecentMemories("conv-1", 100))
-                .thenReturn(buildMemories(5, 20));
         io.lumina.agent.service.ContextSummarizer summarizer =
                 Mockito.mock(io.lumina.agent.service.ContextSummarizer.class);
         Mockito.when(summarizer.summarizeCheckpoint(Mockito.anyList(), Mockito.any(), Mockito.any()))
                 .thenReturn("检查点摘要");
         injectField("contextSummarizer", summarizer);
 
-        List<Msg> messages = invokeBuildContextMessages("conv-1", "你好");
+        List<Msg> messages = invokeBuildContextMessages("conv-1", "你好", buildMemories(5, 20));
 
         // [摘要 SYSTEM] + 4 条保留历史 + 1 条当前输入
         assertThat(messages).hasSize(6);
@@ -270,15 +270,13 @@ class DefaultAgentExecutionEngineUnitTest {
     void buildContextMessagesDegradesToDropWhenSummaryUnavailable() throws Exception {
         agentProperties.getMemory().setContextWindowTokens(100);
         agentProperties.getMemory().getCompression().setEnabled(true);
-        Mockito.when(memoryManager.getRecentMemories("conv-1", 100))
-                .thenReturn(buildMemories(5, 20));
         io.lumina.agent.service.ContextSummarizer summarizer =
                 Mockito.mock(io.lumina.agent.service.ContextSummarizer.class);
         Mockito.when(summarizer.summarizeCheckpoint(Mockito.anyList(), Mockito.any(), Mockito.any()))
                 .thenReturn(null);
         injectField("contextSummarizer", summarizer);
 
-        List<Msg> messages = invokeBuildContextMessages("conv-1", "你好");
+        List<Msg> messages = invokeBuildContextMessages("conv-1", "你好", buildMemories(5, 20));
 
         // 摘要不可用 -> 降级为丢弃，无摘要消息
         assertThat(messages).hasSize(5);
@@ -289,10 +287,8 @@ class DefaultAgentExecutionEngineUnitTest {
     void buildContextMessagesAppliesDeterministicPruneToOversizedHistory() throws Exception {
         // 单条历史 5000 字（超过默认 pruneThresholdChars=4000），预算充足也应被修剪
         agentProperties.getMemory().setContextWindowTokens(16000);
-        Mockito.when(memoryManager.getRecentMemories("conv-1", 100))
-                .thenReturn(List.of(new MemoryManager.Memory("user", "字".repeat(5000), 1L)));
-
-        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题");
+        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题",
+                List.of(new MemoryManager.Memory("user", "字".repeat(5000), 1L)));
 
         assertThat(messages).hasSize(2);
         String historyContent = messages.get(0).getTextContent();
@@ -352,7 +348,7 @@ class DefaultAgentExecutionEngineUnitTest {
                         "refund-policy", "客服退款政策问答规范", "用户咨询退款时")));
         injectField("skillCatalogProvider", provider);
 
-        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题");
+        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题", List.of());
 
         // 第一条 = 技能目录 SYSTEM 块
         assertThat(messages.get(0).getTextContent())
@@ -368,7 +364,7 @@ class DefaultAgentExecutionEngineUnitTest {
                 Mockito.mock(io.lumina.agent.service.SkillCatalogProvider.class);
         injectField("skillCatalogProvider", provider);
 
-        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题");
+        List<Msg> messages = invokeBuildContextMessages("conv-1", "当前问题", List.of());
 
         assertThat(messages.get(0).getTextContent()).isEqualTo("当前问题");
         Mockito.verifyNoInteractions(provider);

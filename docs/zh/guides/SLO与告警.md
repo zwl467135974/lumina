@@ -14,7 +14,7 @@
 | SLO-1 | API 可用性（月） | 非 5xx 请求占比 | ≥ 99.5% | `http_server_requests_seconds_count{status}` |
 | SLO-2 | Agent 轮次成功率 | FAILED / (FAILED+COMPLETED) | ≤ 10% | `agent_turn_count_total{result}` |
 | SLO-3 | Agent 轮次时延 | p95 | < 60s（按模型/工具集校准） | `agent_turn_duration_seconds` |
-| SLO-4 | 状态一致性 | 状态保存失败次数 | 0 | `agent_state_save_errors_total` |
+| SLO-4 | 状态一致性 | 会话记忆落 Redis 失败次数 | 0 | `agent_state_save_errors_total`（`MemoryManager`；保存失败会降级到本实例内存，其它实例看不到、重启即丢） |
 | SLO-5 | 配置一致性 | 热更新失败次数 | 0 | `agent_config_reload_errors_total` |
 
 **语义约定**：

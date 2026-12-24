@@ -15,7 +15,7 @@
 #     并且 LUMINA_TOOL_EXTERNAL_ASK=true：异步任务（非交互入口）的非只读工具调用才会等审批（这就是中断点）
 #   - node、curl、mysql 客户端、redis-cli（REDIS_CLI 覆盖）；管理员账号 admin / admin123（ADMIN_USER / ADMIN_PASSWORD 覆盖）
 #   - AGENT_ID 默认 1：须是启用状态、未限定工具的 Agent
-#   - 状态文件默认 .tmp-q3/resume-smoke-state.env（STATE 覆盖），两个阶段共用
+#   - 状态文件默认 <仓库根>/.tmp/resume-smoke-state.env（STATE 覆盖），两个阶段共用，第 2 阶段结束时删除
 #   - CLEANUP=0 保留现场（默认清理）
 set -u
 BASE=${BASE:-http://127.0.0.1:8080}
@@ -26,7 +26,8 @@ MYSQL_BIN=${MYSQL_BIN:-"/c/Program Files/MySQL/MySQL Server 8.0/bin/mysql.exe"}
 MYSQL_PASSWORD=${MYSQL_PASSWORD:-123456}
 REDIS_CLI=${REDIS_CLI:-/d/Redis/redis-cli.exe}
 PHASE=${PHASE:-1}
-STATE=${STATE:-/d/work/lumina/.tmp-q3/resume-smoke-state.env}
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+STATE=${STATE:-$ROOT/.tmp/resume-smoke-state.env}
 CLEANUP=${CLEANUP:-1}
 WORK=$(mktemp -d)
 OUT="$WORK/out.json"
@@ -152,6 +153,7 @@ if [ "$PHASE" = "1" ]; then
     check "  approval is PENDING" PENDING "$(sql "SELECT status FROM lumina_tool_approval WHERE approval_id = '$a'")"
   done
 
+  mkdir -p "$(dirname "$STATE")"
   {
     echo "TASK_A=$TASK_A"; echo "TASK_B=$TASK_B"
     echo "RUN_A=$RUN_A"; echo "RUN_B=$RUN_B"
@@ -286,4 +288,5 @@ check "trace rows" "$BEFORE_TRACE" "$(sql "SELECT COALESCE(MAX(trace_id),0) FROM
 check "tool usage rows" "$BEFORE_USAGE" "$(sql "SELECT COALESCE(MAX(id),0) FROM lumina_tool_usage")"
 check "approval ledger rows" "$BEFORE_APPROVAL" "$(sql "SELECT COUNT(*) FROM lumina_tool_approval")"
 check "audit rows" "$BEFORE_AUDIT" "$(sql "SELECT COALESCE(MAX(audit_id),0) FROM lumina_audit_log")"
+[ "$CLEANUP" = "1" ] && rm -f "$STATE"
 finish

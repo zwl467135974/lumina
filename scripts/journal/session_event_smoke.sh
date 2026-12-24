@@ -33,8 +33,8 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 OUT="$WORK/out.json"
 touch "$WORK/mem-before.txt" "$WORK/mem-after.txt" "$WORK/state-before.txt" "$WORK/state-after.txt"
-# Agent 状态键（lumina:agent:state:*）：带会话的执行按会话写；无会话的执行不该写（否则同一个 Agent 的所有
-# 无会话执行共用一份不断增长的历史）。开工前记一份，结束时新出现的键全部删掉
+# SDK 的 Agent 状态键（lumina:agent:state:*）：v3.15.0 起引擎不再接 AgentStateStore（会话历史只由引擎加载），
+# 任何执行都不该写。开工前记一份，结束时新出现的键全部删掉（兜底历史版本留下的键）
 state_keys() { [ -x "$REDIS_CLI" ] && "$REDIS_CLI" keys 'lumina:agent:state:*' 2>/dev/null | tr -d '\r' | sort; }
 
 cat > "$WORK/jp.js" <<'EOF'
