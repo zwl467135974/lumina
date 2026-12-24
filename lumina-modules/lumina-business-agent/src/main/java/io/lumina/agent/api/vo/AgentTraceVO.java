@@ -52,7 +52,10 @@ public class AgentTraceVO {
         vo.setPromptTokens(entity.getPromptTokens());
         vo.setCompletionTokens(entity.getCompletionTokens());
         vo.setTotalTokens(entity.getTotalTokens());
-        vo.setDurationMs(entity.getDurationMs());
+        // 执行中的那一行：耗时按"到现在"算（收尾前 duration_ms 只随进度刷新更新）
+        vo.setDurationMs("RUNNING".equals(entity.getStatus()) && entity.getStartedAt() != null
+                ? java.time.Duration.between(entity.getStartedAt(), java.time.LocalDateTime.now()).toMillis()
+                : entity.getDurationMs());
         vo.setStartedAt(entity.getStartedAt());
         vo.setFinishedAt(entity.getFinishedAt());
         vo.setCreateTime(entity.getCreateTime());

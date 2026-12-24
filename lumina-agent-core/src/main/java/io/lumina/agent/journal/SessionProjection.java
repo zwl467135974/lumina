@@ -37,6 +37,9 @@ public final class SessionProjection {
     /** 意图还没写进日志就中断了：这次调用确定没有执行 */
     public static final String NOT_STARTED_RESULT_TEXT =
             "[系统] 上一次执行在这次工具调用开始前中断，调用未执行。";
+    /** 执行还在进行中：这次调用已经开始了，结果还没有返回 */
+    public static final String IN_FLIGHT_RESULT_TEXT =
+            "[系统] 这次工具调用正在执行，结果还没有返回。";
 
     /** 补进来的消息上的标记键 */
     public static final String METADATA_REPLAY = "lumina_journal_replay";
@@ -47,6 +50,8 @@ public final class SessionProjection {
     public static final String GAP_UNKNOWN = "unknown";
     /** 意图没有落盘：确定未执行 */
     public static final String GAP_NOT_STARTED = "not_started";
+    /** 执行还在进行：这次调用已经开始了，结果还没有返回（只在查看进行中的执行时出现） */
+    public static final String GAP_IN_FLIGHT = "in_flight";
 
     /** 悬空工具调用的处理结果 */
     public record ToolGap(String toolCallId, String toolName, String outcome, String detail) {
@@ -72,6 +77,14 @@ public final class SessionProjection {
     }
 
     public static Result derive(List<SessionEventRecord> events, JournalMsgCodec codec) {
+        return derive(events, codec, false);
+    }
+
+    /**
+     * @param inFlight 这次执行还在进行中（推理链页看执行中的 Trace 时为 true）：写了意图还没有结果的调用
+     *                 按"正在执行"补位（{@link #GAP_IN_FLIGHT}），而不是"结果未知"。续跑一律按中断处理
+     */
+    public static Result derive(List<SessionEventRecord> events, JournalMsgCodec codec, boolean inFlight) {
         ObjectMapper mapper = codec.mapper();
         List<Msg> context = new ArrayList<>();
         Map<String, String> toolCallsWithoutResult = new LinkedHashMap<>();
@@ -159,12 +172,16 @@ public final class SessionProjection {
             String toolCallId = call.getKey();
             String toolName = call.getValue();
             boolean started = startedSinceInput.contains(toolCallId);
-            String outcome = started ? GAP_UNKNOWN : GAP_NOT_STARTED;
+            boolean pending = started && inFlight;
+            String outcome = pending ? GAP_IN_FLIGHT : started ? GAP_UNKNOWN : GAP_NOT_STARTED;
             context.add(toolMessage(toolCallId, toolName,
-                    started ? UNKNOWN_RESULT_TEXT : NOT_STARTED_RESULT_TEXT,
-                    ToolResultState.INTERRUPTED,
+                    pending ? IN_FLIGHT_RESULT_TEXT
+                            : started ? UNKNOWN_RESULT_TEXT : NOT_STARTED_RESULT_TEXT,
+                    pending ? ToolResultState.RUNNING : ToolResultState.INTERRUPTED,
                     Map.of(METADATA_REPLAY, true, METADATA_GAP, outcome)));
-            gaps.add(new ToolGap(toolCallId, toolName, outcome, started
+            gaps.add(new ToolGap(toolCallId, toolName, outcome, pending
+                    ? "工具调用已开始，结果还没有返回"
+                    : started
                     ? "工具调用意图已落盘，没有任何结果事件：可能已执行、可能未执行"
                     : "工具调用意图没有落盘：调用未执行"));
         }

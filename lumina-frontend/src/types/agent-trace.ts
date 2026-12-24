@@ -13,10 +13,12 @@ export interface AgentTraceVO {
   agentType: string | null
   inputText: string | null
   outputText: string | null
+  /** RUNNING（随执行刷新）/ SUCCESS / FAILED / INTERRUPTED（结果未知） */
   status: string
   promptTokens: number
   completionTokens: number
   totalTokens: number
+  /** 执行中：后端按「到现在」算；终态：落库的耗时 */
   durationMs: number | null
   startedAt: string | null
   finishedAt: string | null
@@ -53,11 +55,16 @@ export const STEP_TYPE_TAG: Record<string, { label: string; color: string }> = {
   SUMMARIZE: { label: '汇总', color: 'info' }
 }
 
-/** 状态标签映射 */
+/**
+ * 状态标签映射
+ *
+ * RUNNING：开始执行即落库，随执行刷新；INTERRUPTED：没有走到正常结束（连接断开 / 被取消 / 服务重启），结果未知
+ */
 export const TRACE_STATUS_TAG: Record<string, { label: string; color: string }> = {
   SUCCESS: { label: '成功', color: 'success' },
   RUNNING: { label: '执行中', color: 'warning' },
-  FAILED: { label: '失败', color: 'danger' }
+  FAILED: { label: '失败', color: 'danger' },
+  INTERRUPTED: { label: '已中断', color: 'warning' }
 }
 
 // ==================== 会话事件日志（C2） ====================
@@ -109,15 +116,18 @@ export interface SessionContextMessageVO {
   text: string | null
   toolCalls: { id?: string; name?: string }[]
   toolResult: { id?: string; name?: string; state?: string | null; text?: string } | null
-  /** 这条是补出来的（不是真实发生的）：unknown = 结果未知；not_started = 调用未执行 */
+  /**
+   * 这条是补出来的（不是真实发生的）：unknown = 结果未知；not_started = 调用未执行；
+   * in_flight = 执行还在进行中，调用已经在跑、结果尚未返回
+   */
   synthetic: string | null
 }
 
-/** 结果未知的工具调用 */
+/** 没有结果事件的工具调用 */
 export interface SessionContextGapVO {
   toolCallId: string
   toolName: string
-  /** unknown = 意图已落盘、没有任何结果事件；not_started = 意图没有落盘，调用未执行 */
+  /** unknown = 意图已落盘、没有任何结果事件；not_started = 意图没有落盘，调用未执行；in_flight = 正在执行 */
   outcome: string
   detail: string
 }

@@ -220,6 +220,10 @@ public class LuminaTraceTracer implements Tracer {
             }
             final io.lumina.agent.journal.RunJournal finalJournal = journal;
 
+            // 工具开始执行：已有的步骤立刻刷出去。等审批时执行就停在这里，
+            // 推理链页要能看到"模型决定调这个工具"的那一步，而不是一直"等待第一步"
+            collector.flushProgressNow(ctx);
+
             return next.get()
                     .doOnSuccess(result -> {
                         if (ctx == null) return;

@@ -11,8 +11,10 @@ import io.agentscope.core.message.ToolUseBlock;
 import io.lumina.agent.api.vo.SessionContextVO;
 import io.lumina.agent.api.vo.SessionEventVO;
 import io.lumina.agent.api.vo.SessionRunVO;
+import io.lumina.agent.infrastructure.entity.AgentTraceDO;
 import io.lumina.agent.infrastructure.entity.SessionEventDO;
 import io.lumina.agent.infrastructure.entity.SessionRunDO;
+import io.lumina.agent.infrastructure.mapper.AgentTraceMapper;
 import io.lumina.agent.infrastructure.mapper.SessionEventMapper;
 import io.lumina.agent.infrastructure.mapper.SessionRunMapper;
 import io.lumina.agent.journal.JournalMsgCodec;
@@ -21,6 +23,7 @@ import io.lumina.agent.journal.SessionEventType;
 import io.lumina.agent.journal.SessionProjection;
 import io.lumina.agent.service.SessionJournalService;
 import io.lumina.agent.tracing.TraceCollector;
+import io.lumina.agent.tracing.TraceContext;
 import jakarta.validation.constraints.NotBlank;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -56,6 +59,7 @@ public class SessionJournalServiceImpl implements SessionJournalService {
 
     private final SessionRunMapper runMapper;
     private final SessionEventMapper eventMapper;
+    private final AgentTraceMapper traceMapper;
     private final TraceCollector traceCollector;
     private final ObjectMapper objectMapper;
 
@@ -87,10 +91,12 @@ public class SessionJournalServiceImpl implements SessionJournalService {
     @Override
     public SessionContextVO project(String turnId) {
         List<SessionEventRecord> events = loadEvents(turnId);
-        SessionProjection.Result result = SessionProjection.derive(events, codec());
+        SessionProjection.Result result;
         if (events.isEmpty()) {
             // 没有任何事件：不存在的 Turn，或还没来得及写第一个事件
             result = new SessionProjection.Result(List.of(), false, INCOMPLETE_NOT_FOUND, List.of(), 0);
+        } else {
+            result = SessionProjection.derive(events, codec(), isExecutionRunning(turnId));
         }
 
         SessionContextVO vo = new SessionContextVO();
@@ -109,6 +115,19 @@ public class SessionJournalServiceImpl implements SessionJournalService {
             return g;
         }).toList());
         return vo;
+    }
+
+    /**
+     * 这次执行还在进行中：写了意图还没有结果的调用是"正在执行"，不是"结果未知"
+     *
+     * <p>以 Trace 行为准（推理链开始执行即落库），而不是 Run 行：进程死亡的 Run 行会一直停在 RUNNING，
+     * Trace 行则会被对账改成已中断——那时缺口重新按"结果未知"展示。
+     */
+    private boolean isExecutionRunning(String turnId) {
+        Long running = traceMapper.selectCount(Wrappers.<AgentTraceDO>lambdaQuery()
+                .eq(AgentTraceDO::getStatus, TraceContext.STATUS_RUNNING)
+                .and(w -> w.eq(AgentTraceDO::getTraceUuid, turnId).or().eq(AgentTraceDO::getTaskUuid, turnId)));
+        return running != null && running > 0;
     }
 
     @Override

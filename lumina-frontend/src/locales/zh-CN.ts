@@ -402,12 +402,15 @@ export default {
     incomplete: '轨迹不完整',
     droppedBlocks: '{count} 个内容块因超长被截断',
     gapsTitle: '{count} 个工具调用的结果未知',
+    inFlightTitle: '{count} 个工具调用正在执行，结果还没有返回',
     gap: {
       unknown: '结果未知',
-      not_started: '未执行'
+      not_started: '未执行',
+      in_flight: '正在执行'
     },
     syntheticUnknown: '补出的结果：实际结果未知',
     syntheticNotStarted: '补出的结果：调用未执行',
+    syntheticInFlight: '补的占位：调用还在执行，结果尚未返回',
     runsLabel: '执行次数',
     run: 'Run {no}',
     kind: {
@@ -417,7 +420,8 @@ export default {
     runStatus: {
       RUNNING: '执行中',
       SUCCESS: '成功',
-      FAILED: '失败'
+      FAILED: '失败',
+      INTERRUPTED: '已中断'
     },
     calls: '{model} 次模型调用 · {tool} 次工具调用',
     unfinished: '{count} 个工具调用未结束',

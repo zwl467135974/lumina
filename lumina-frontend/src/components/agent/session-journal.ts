@@ -3,7 +3,7 @@
  *
  * 不依赖 axios 与 i18n 实例（翻译以参数传入）：组件测试整体 mock 网络模块时，这里仍然用真实实现。
  */
-import type { SessionContextMessageVO, SessionEventPayload, SessionEventVO, SessionRunVO } from '@/types/agent-trace'
+import type { SessionContextGapVO, SessionContextMessageVO, SessionEventPayload, SessionEventVO, SessionRunVO } from '@/types/agent-trace'
 
 export type Translate = (key: string, named?: Record<string, unknown>) => string
 export type TagColor = 'primary' | 'success' | 'warning' | 'danger' | 'info'
@@ -20,11 +20,20 @@ export const EVENT_TYPES = [
   'TOOL_CALL_STARTED', 'TOOL_CALL_FINISHED', 'TOOL_CALL_FAILED',
   'CHECKPOINT', 'POLICY_ACTION', 'RUN_FINISHED'
 ] as const
-export const RUN_STATUSES = ['RUNNING', 'SUCCESS', 'FAILED'] as const
+export const RUN_STATUSES = ['RUNNING', 'SUCCESS', 'FAILED', 'INTERRUPTED'] as const
 export const TOOL_RESULT_STATES = ['SUCCESS', 'ERROR', 'INTERRUPTED', 'DENIED', 'RUNNING'] as const
 export const MESSAGE_ROLES = ['SYSTEM', 'USER', 'ASSISTANT', 'TOOL'] as const
-/** 缺口类型：unknown = 意图已落盘、没有结果事件；not_started = 意图没落盘，调用未执行 */
-export const GAP_OUTCOMES = ['unknown', 'not_started'] as const
+/**
+ * 缺口类型（与后端 SessionProjection 一致）：
+ * unknown = 意图已落盘、没有结果事件；not_started = 意图没落盘，调用未执行；
+ * in_flight = 执行还在进行中，调用已经开始了、结果还没有返回
+ */
+export const GAP_OUTCOMES = ['unknown', 'not_started', 'in_flight'] as const
+
+/** 缺口里有没有需要警示的（结果未知 / 未执行）；全是"正在执行"的按信息提示 */
+export function hasUnknownOutcome(gaps: SessionContextGapVO[]): boolean {
+  return gaps.some((gap) => gap.outcome !== 'in_flight')
+}
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : ''
@@ -101,10 +110,10 @@ export function eventTagColor(type: string): TagColor {
   }
 }
 
-/** Run 的终态颜色：停留在 RUNNING 的多半是进程崩溃，按警示色 */
+/** Run 的终态颜色：停留在 RUNNING 的多半是进程崩溃，按警示色；INTERRUPTED（流被取消）是结果未知，同样是警示色 */
 export function runStatusColor(status: string): TagColor {
   if (status === 'SUCCESS') return 'success'
-  if (status === 'RUNNING') return 'warning'
+  if (status === 'RUNNING' || status === 'INTERRUPTED') return 'warning'
   return 'danger'
 }
 

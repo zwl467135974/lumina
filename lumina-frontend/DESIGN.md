@@ -167,6 +167,17 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - **占位符按"有没有内容"判断**：只带工具调用的助手消息没有正文，调用块（标题行里的 `el-tag type="warning" effect="plain"`）就是内容，正文位置不再补 `-`；只有连结果文本都没有的消息才留占位符。标题行是最后一行时去掉它的下边距
 - 载荷展示设上限（2 万字符）：单个事件可达 512KB，整段进 DOM 会卡；按对象缓存格式化结果
 - **未结束的 Run 没有统计**：没有 RUN_FINISHED 的 Run（执行中 / 中途被杀）后端给 `unfinishedToolCalls = null`、调用次数为 null——不显示"0 次模型调用"，用 `unfinishedOf(run) = run.unfinishedToolCalls ?? []` 兜住空数组（否则渲染时抛异常，整个面板被全局错误边界吞掉）
+- **进行中 ≠ 结果未知**：执行还在进行时，"写了意图还没有结果"的调用后端给 `in_flight`——置顶提示用 `el-alert(type="info")`（「N 个工具调用正在执行」），缺口标签 primary；有 unknown / not_started 才是 warning。`hasUnknownOutcome(gaps)` 决定提示级别
+- **静默刷新**（`refresh()`，推理链详情页每 3 秒调一次）：不转圈、不收起已展开的长消息、保留选中的 Run；首次加载在途时让开。与 `load()` 分开——周期性整套重置会让用户正在看的内容不停跳动
+- 内部 LLM 调用（`agent_type = INTERNAL_LLM`）的详情不挂这个面板：它们的 Trace 行带着任务的 `task_uuid`，按它取数会把主执行的事件挂在内部调用名下
+
+### 推理链页（执行中 / 已中断）
+- Trace 行开始执行即落库，页面上会读到 `RUNNING` 与 `INTERRUPTED`（结果未知）两种非成功状态；状态标签：成功 = success、执行中 / 已中断 = warning（执行中另加 `el-icon.is-loading` 转圈）、失败 = danger——与任务页同一套颜色
+- 列表：只在其中有执行中的行时每 5 秒静默刷新，表头用 `role="status"` 的小字说明（`--lumina-text-secondary`）；自动刷新不置 loading
+- 详情：执行中 = `el-alert(type="info")` + 头部「执行中，每 3 秒刷新」+ 耗时每秒走一格（按"最近一次取回的耗时 + 经过的时间"，不拿本地时钟减开始时间）；已中断 = `el-alert(type="warning")` 讲清"结果未知"，异步任务给 `agent:task-resume` 才可见的续跑入口；统计卡片 `LumStatCard` 必须带 `icon`（不带就是一个空的色块占位）
+- 占位按状态分：执行中没有输出 =「执行中，最终回复还没有落下」、没有步骤 =「执行中，等待第一步…」，时间线末尾挂一个"进行中"节点；终态才用 `-` / `el-empty`
+- 耗时用 `formatDuration`（毫秒 → 一位小数的秒 → 时分）：执行中的耗时持续增长，一长串毫秒读不出来
+- keep-alive 页面：定时器在 `onDeactivated` 停、`onActivated` 按状态重排（`onBeforeUnmount` 切走时不触发）
 
 ### 续跑对话框（任务页 → 续跑）
 - 嵌在 `el-dialog`（860px）里：上方预检结论（`el-alert`：可续跑 = success / 结果未知的调用 = warning + 调用清单（等宽字体 `toolName(input)`）+ 默认不重放的说明 + 可选"允许重试"复选框 / 只差结算 = info + 最终回复预览 / 不可续跑 = warning + 原因），下方分隔线后嵌入事件轨迹面板（`SessionJournalPanel`，按任务 UUID 取 Turn）

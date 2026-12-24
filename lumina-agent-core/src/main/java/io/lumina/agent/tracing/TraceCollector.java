@@ -49,6 +49,23 @@ public class TraceCollector {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.lumina.agent.tool.security.ReadOnlyToolClassifier readOnlyClassifier;
 
+    /**
+     * 推理链开始执行即落库（执行中可见）
+     *
+     * <p>此前 Trace 行在执行结束时才落库：执行进行中（审批等待、长工具循环）推理链页看不到它，
+     * 进程中途死亡时这一行永远不会写，事件轨迹面板也就没有入口。开启后开始时落一行"执行中"，
+     * 执行中按步骤刷新，收尾时更新为终态；进程死亡的对账把残留的"执行中"改成 INTERRUPTED。
+     */
+    @org.springframework.beans.factory.annotation.Value("${lumina.agent.trace.live-progress:true}")
+    private boolean liveProgress;
+
+    /** 执行中进度刷新的最小间隔（毫秒） */
+    @org.springframework.beans.factory.annotation.Value("${lumina.agent.trace.progress-flush-interval-ms:2000}")
+    private long progressFlushIntervalMs;
+
+    /** 收尾时状态还没定的说明（流被取消 / 连接断开 / 执行线程异常退出） */
+    static final String INTERRUPTED_NOTE = "执行未正常结束（连接断开或被取消），结果未知";
+
     /** 审计 description 里证据列表的上限字符数 */
     static final int EVIDENCE_MAX_CHARS = 300;
 
@@ -82,6 +99,19 @@ public class TraceCollector {
     }
 
     /**
+     * 执行开始：落一行"执行中"
+     *
+     * <p>在 Agent / 会话 / 任务归属填进 ctx 之后调用。之后每记一步都会刷新进度（节流），收尾时更新为终态。
+     */
+    public void traceRunning(TraceContext ctx) {
+        if (ctx == null || !liveProgress || traceSink == null || ctx.isTerminal()) return;
+        ctx.markRowStarted();
+        // 这一笔就是第一次刷新：之后的进度刷新从现在起节流
+        ctx.setLastProgressFlushAt(System.currentTimeMillis());
+        persist(ctx);
+    }
+
+    /**
      * 完成 Trace——异步落库
      */
     public void finishTrace(TraceContext ctx) {
@@ -89,6 +119,8 @@ public class TraceCollector {
         CURRENT.remove();  // 清理 ThreadLocal
         BaseContext.clearTraceUuid();
 
+        // 流被取消 / 连接断开时没有人标记终态：按中断闭合，不留一行永远"执行中"
+        ctx.closeIfStillRunning(INTERRUPTED_NOTE);
         finishJournal(ctx);
         persist(ctx);
     }
@@ -176,21 +208,65 @@ public class TraceCollector {
      */
     public void saveStandalone(TraceContext ctx) {
         if (ctx == null) return;
+        ctx.closeIfStillRunning(INTERRUPTED_NOTE);
         persist(ctx);
     }
 
+    /** 执行中的那一行现在能不能刷新：开始执行时落过库、功能开着、还没有终态 */
+    private boolean isLiveRow(TraceContext ctx) {
+        return ctx != null && liveProgress && traceSink != null && ctx.isRowStarted() && !ctx.isTerminal();
+    }
+
+    /** 执行中的进度刷新（节流：同一次 Trace 至多每 {@code progress-flush-interval-ms} 一次；收尾不节流） */
+    private void flushProgress(TraceContext ctx) {
+        if (!isLiveRow(ctx)) return;
+        long now = System.currentTimeMillis();
+        if (now - ctx.getLastProgressFlushAt() < progressFlushIntervalMs) return;
+        ctx.setLastProgressFlushAt(now);
+        persist(ctx);
+    }
+
+    /**
+     * 立即刷新执行中的那一行（不经节流）
+     *
+     * <p>用在"接下来可能要等很久"的时刻：工具调用开始（等审批时执行就停在这里）。
+     * 这时前面的推理步骤要已经落库——否则页面上一直显示"等待第一步"。
+     */
+    public void flushProgressNow(TraceContext ctx) {
+        if (!isLiveRow(ctx)) return;
+        ctx.setLastProgressFlushAt(System.currentTimeMillis());
+        persist(ctx);
+    }
+
+    /**
+     * 落库：同一次 Trace 的多次落库（执行中的刷新与收尾）串成一条链按序执行
+     *
+     * <p>每次落库读的都是 ctx 的当前状态，所以链上任何一次写下的都是写下那一刻的最新值。
+     */
     private void persist(TraceContext ctx) {
         // traceSink 可能为 null（如 base 模块测试无 AgentTraceSink），跳过落库
         if (traceSink == null) return;
 
-        CompletableFuture.runAsync(() -> {
-            try {
-                traceSink.save(ctx);
-            } catch (Exception e) {
-                log.warn("Trace 落库失败（不影响主流程）: traceUuid={}, error={}",
-                        ctx.getTraceUuid(), e.getMessage());
-            }
-        });
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        CompletableFuture<Void> previous = ctx.queuePersist(done);
+        if (previous == null) {
+            CompletableFuture.runAsync(() -> write(ctx, done));
+        } else {
+            // 上一笔写完再排这一笔。上一笔可能早已完成（回调会在调用线程上直接执行）：
+            // 这里仍然交给线程池，不在执行线程 / Reactor 线程上碰数据库
+            previous.whenComplete((ignored, error) -> CompletableFuture.runAsync(() -> write(ctx, done)));
+        }
+    }
+
+    private void write(TraceContext ctx, CompletableFuture<Void> done) {
+        try {
+            traceSink.save(ctx);
+        } catch (Exception e) {
+            log.warn("Trace 落库失败（不影响主流程）: traceUuid={}, error={}",
+                    ctx.getTraceUuid(), e.getMessage());
+        } finally {
+            done.complete(null);
+        }
     }
 
     /**
@@ -218,6 +294,7 @@ public class TraceCollector {
         step.setCompletionTokens(completionTokens);
         step.finish();
         ctx.addStep(step);
+        flushProgress(ctx);
     }
 
     /**
@@ -234,6 +311,7 @@ public class TraceCollector {
         step.setCompletionTokens(completionTokens);
         step.finish();
         ctx.addStep(step);
+        flushProgress(ctx);
     }
 
     /**
@@ -249,6 +327,7 @@ public class TraceCollector {
         step.setOutput(output);
         step.setDurationMs(durationMs);
         ctx.addStep(step);
+        flushProgress(ctx);
     }
 
     /**

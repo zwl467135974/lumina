@@ -24,19 +24,24 @@
       <el-empty v-else-if="!loading && runs.length === 0" :description="t('journal.noEvents')" :image-size="64" />
 
       <template v-else>
-        <!-- 缺口：结果未知的工具调用（不是真实发生的结果，续跑前必须让人看见） -->
+        <!-- 缺口：结果未知的工具调用（不是真实发生的结果，续跑前必须让人看见）；
+             执行还在进行中时，写了意图还没返回的调用是"正在执行"，按信息提示，不报警 -->
         <el-alert
           v-if="context && context.gaps.length > 0"
-          type="warning"
+          :type="gapsNeedWarning ? 'warning' : 'info'"
           :closable="false"
           show-icon
           class="journal-panel__alert"
         >
-          <template #title>{{ t('journal.gapsTitle', { count: context.gaps.length }) }}</template>
+          <template #title>
+            {{ gapsNeedWarning
+              ? t('journal.gapsTitle', { count: context.gaps.length })
+              : t('journal.inFlightTitle', { count: context.gaps.length }) }}
+          </template>
           <ul class="journal-panel__gaps">
             <li v-for="gap in context.gaps" :key="gap.toolCallId" class="journal-panel__gap">
               <code class="journal-panel__mono">{{ gap.toolName }}</code>
-              <el-tag size="small" :type="gap.outcome === 'not_started' ? 'info' : 'warning'">
+              <el-tag size="small" :type="gapTagColor(gap.outcome)">
                 {{ gapLabel(gap.outcome) }}
               </el-tag>
               <span class="journal-panel__muted">{{ gap.detail }}</span>
@@ -101,7 +106,9 @@
               <el-tag v-if="row.toolResult" size="small" :type="resultStateColor(row.toolResult.state)">
                 {{ stateLabel(row.toolResult.state) }}
               </el-tag>
-              <el-tag v-if="row.synthetic" size="small" type="warning">{{ syntheticLabel(row.synthetic) }}</el-tag>
+              <el-tag v-if="row.synthetic" size="small" :type="row.synthetic === 'in_flight' ? 'primary' : 'warning'">
+                {{ syntheticLabel(row.synthetic) }}
+              </el-tag>
             </div>
             <!-- 只带工具调用的助手消息没有正文：调用块已经在标题行里，不再补占位符 -->
             <pre v-if="row.text" class="journal-panel__text" :class="{ 'is-clamped': row.long && !isExpanded(row.index) }">{{ row.text }}</pre>
@@ -176,11 +183,13 @@ import {
   describeEvent,
   eventTagColor,
   formatPayload,
+  hasUnknownOutcome,
   isLongText,
   messageText,
   resultStateColor,
   roleColor,
-  runStatusColor
+  runStatusColor,
+  type TagColor
 } from './session-journal'
 
 /**
@@ -228,11 +237,11 @@ const load = async () => {
   }
 }
 
-const selectRun = async (runId: string | null, seq = loadSeq) => {
+const selectRun = async (runId: string | null, seq = loadSeq, silent = false) => {
   selectedRunId.value = runId
-  events.value = []
+  if (!silent) events.value = []
   if (!runId) return
-  eventsLoading.value = true
+  if (!silent) eventsLoading.value = true
   try {
     const res = await listSessionEvents(runId)
     // 期间切到了别的 Run：这份响应过期
@@ -240,7 +249,33 @@ const selectRun = async (runId: string | null, seq = loadSeq) => {
   } catch {
     // 请求层已提示；明细留空
   } finally {
-    if (seq === loadSeq) eventsLoading.value = false
+    if (seq === loadSeq && !silent) eventsLoading.value = false
+  }
+}
+
+/**
+ * 执行中的 Turn：静默刷新（推理链详情页每 3 秒调一次）
+ *
+ * 与 load 的区别：不转圈、不收起已展开的长消息、保留选中的 Run（它还在的话）——
+ * 周期性地整套重置的话，用户正在看的内容会不停跳动。失败也不报错：保留当前内容，下个周期再试。
+ */
+const refresh = async () => {
+  // 首次加载还在途：这一轮让开（抢它的序号会让那次加载的结果被丢弃、转圈永远不停）
+  if (loading.value) return
+  const seq = ++loadSeq
+  try {
+    const [runsRes, contextRes] = await Promise.all([
+      listSessionRuns(props.turnId),
+      getSessionContext(props.turnId)
+    ])
+    if (seq !== loadSeq) return
+    runs.value = runsRes.data || []
+    context.value = contextRes.data
+    error.value = false
+    const keepSelected = runs.value.some(run => run.runId === selectedRunId.value)
+    await selectRun(keepSelected ? selectedRunId.value : defaultRunId(runs.value), seq, true)
+  } catch {
+    // 静默刷新失败：保留当前内容
   }
 }
 
@@ -295,12 +330,18 @@ const stateLabel = (state: string | null | undefined) =>
   state && (TOOL_RESULT_STATES as readonly string[]).includes(state) ? t(`journal.state.${state}`) : state || '-'
 const gapLabel = (outcome: string) =>
   (GAP_OUTCOMES as readonly string[]).includes(outcome) ? t(`journal.gap.${outcome}`) : outcome
+const gapTagColor = (outcome: string): TagColor =>
+  outcome === 'not_started' ? 'info' : outcome === 'in_flight' ? 'primary' : 'warning'
 const syntheticLabel = (outcome: string) =>
-  outcome === 'unknown' ? t('journal.syntheticUnknown') : t('journal.syntheticNotStarted')
+  outcome === 'unknown'
+    ? t('journal.syntheticUnknown')
+    : outcome === 'in_flight' ? t('journal.syntheticInFlight') : t('journal.syntheticNotStarted')
+/** 置顶提示要不要按警示色：全是"正在执行"的缺口只是执行还没结束，不是问题 */
+const gapsNeedWarning = computed(() => hasUnknownOutcome(context.value?.gaps ?? []))
 
 watch(() => props.turnId, load, { immediate: true })
 
-defineExpose({ load, selectRun })
+defineExpose({ load, selectRun, refresh })
 </script>
 
 <style scoped lang="scss">

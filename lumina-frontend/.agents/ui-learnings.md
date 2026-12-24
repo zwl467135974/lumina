@@ -3,6 +3,12 @@
 > This file is read before every UI task and updated after.
 > Keep entries specific and actionable. Prune at ~80 lines.
 
+## 2026-12-24 — 推理链页的"执行中 / 已中断"与事件轨迹面板的静默刷新
+
+- Observation: ① 把脚本里的计算属性改名（`hasRunningRow` → `listLive`）后模板还在用旧名：不报错、`vue-tsc` 也不报，那一块只是永远不渲染——单测断言 `[role="status"]` 才抓到 ② `vi.useFakeTimers()` 下 `flushPromises()` 自己挂在 `setImmediate` 上，会一直等：改用 `vi.advanceTimersByTimeAsync(0)` 冲微任务；用完的页面要 `unmount()`，否则真定时器带着刷新请求跑进后面的用例 ③ `let resolve: (v: R<Run[]>) => void = () => {}` 的**下一行**直接写 `new Promise<R<Run[]>>(…)`，esbuild 会把它读成 `new Promise() < R(…)`（运行时报 `Promise resolver undefined is not a function`，位置指向那一行）；同文件里隔了一行的同样写法没事。泛型写到变量上（`const p: Promise<R<Run[]>> = new Promise(...)`）就对了 ④ 真实数据目检（执行停在审批等待里）才看得出：事件轨迹面板把还在跑的工具调用显示成「结果未知 / 中断」；流被取消的 Run 行状态是 `INTERRUPTED`，不在 `RUN_STATUSES` 里，显示成原始状态码 + 红色；`LumStatCard` 不传 `icon` 时是四个空的色块占位；内部 LLM 调用（复杂度路由）的 Trace 行带着任务的 `task_uuid`，它的详情把主执行的事件轨迹挂在了自己名下 ⑤ 默认排序列表的第一行是内部 LLM 调用（它比主执行晚开始），不是主执行 ⑥ keep-alive 页面切走时 `onBeforeUnmount` 不触发，自动刷新的定时器会在后台继续跑
+- Action: ① 重命名后 grep 模板里的旧名；给"条件渲染的那块"留一条单测 ②③ 见上 ④ "进行中"是会被读到的状态：同一份数据在"进行中 / 已中断"下的文案要分开（后端给 `in_flight` 缺口，前端 `hasUnknownOutcome` 决定提示级别）；给状态枚举加值时把所有映射表（标签、颜色、i18n）一起过一遍；`LumStatCard` 必须带 `icon`；`agent_type = INTERNAL_LLM` 不挂事件轨迹面板 ⑤ 冒烟脚本按 Run ID 取 Trace（主执行的 Trace UUID = Run ID），不要按 `task_uuid` 取最新 ⑥ `onDeactivated` 停表、`onActivated` 按状态重排
+- Confidence: high
+
 ## 2026-12-23 — 事件轨迹面板（SessionJournalPanel）与对应测试
 
 - Observation: ① `shallowMount` 的自动替身把 prop 原样渲染成小写属性（`turnId` → `turnid="…"`，不是 kebab-case） ② `shallowMount` 会渲染子组件的默认插槽：列表页 `el-table-column` 插槽里的 `row` 在替身里是 undefined，渲染即抛 TypeError ③ 自动替身不会解析应用指令，`v-loading` 要在 `global.directives` 里给一个空指令 ④ vue-tsc 对 mock 返回值严格：`mockResolvedValue(ok({ list: [] }))` 过不了，要 `ok<PageResult<T>>(...)`；测试里 VO 类型要从各自的类型文件导入（不在 `@/types/api`） ⑤ 面板要显示"这条结果是补出来的"，而后端把缺口标记挂在 `ToolResultBlock` 的 metadata 上、不在 `Msg` 上——展示层读错位置标记就静默丢失（后端单测抓到；浏览器上只会表现为"少了标记"）
@@ -12,7 +18,7 @@
 ## 2026-12-23 — 事件轨迹面板的真实数据目检（亮 / 暗）
 
 - Observation: ① 真实数据里"只带工具调用的助手消息"正文为空，模板的 `v-else` 占位符给它补了一个孤零零的 `-`（夹在调用块和下一条消息之间像个残留）——测试夹具里助手消息的 text 同样是空的，但没有断言它渲染成什么 ② 暗色下 `el-tag effect="plain"` 的 primary / success / warning 文字、等宽正文在 `--lumina-bg-elevated` 上对比正常，不需要主题分支 ③ Trace 行在执行结束时才落库：进行中的执行在推理链页打不开详情，事件轨迹面板在执行结束前不可达；"结果未知"这种只在进行中 / 中断时才有的状态，界面入口要挂在按任务 UUID 组织的页面上 ④ 顶栏主题按钮的提示固定写"暗色主题"，暗色下点了其实是切回浅色（图标是对的，登录页的同一个按钮也是对的）⑤ 在开发服务器页面上，浏览器自动化点顶栏按钮会超时（可点击性检查过不去），`locator.evaluate(el => el.click())` 能触发
-- Action: ① 占位符按"这条消息有没有内容"判断——工具调用块就是内容：`v-else-if="!row.toolCalls?.length"`；标题行成为最后一行时去掉下边距；补单测固定 ② — ③ C2 不改 Trace 的落库时机；入口随 C5 放到任务页（面板已支持按 `taskUuid` 取 Turn）④ 提示随主题切换（`isDark ? lightMode : darkMode`）⑤ 同一个控件的状态相关文案（提示 / 无障碍名称）要跟视觉状态一起对：图标换了、文案没换，只有切到那个状态下目检才看得出来
+- Action: ① 占位符按"这条消息有没有内容"判断——工具调用块就是内容：`v-else-if="!row.toolCalls?.length"`；标题行成为最后一行时去掉下边距；补单测固定 ② — ③ C2 不改 Trace 的落库时机；入口随 C5 放到任务页（面板已支持按 `taskUuid` 取 Turn）——**Q4 起已改**：Trace 行开始执行即落库，推理链页在执行结束前可达，见 2026-12-24 的记录 ④ 提示随主题切换（`isDark ? lightMode : darkMode`）⑤ 同一个控件的状态相关文案（提示 / 无障碍名称）要跟视觉状态一起对：图标换了、文案没换，只有切到那个状态下目检才看得出来
 - Confidence: high
 
 ## 2026-12-23 — 续跑对话框（任务页 → 续跑 → 事件轨迹面板）

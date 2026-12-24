@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatDate, formatFileSize, formatNumber } from '../format'
+import { formatDate, formatDuration, formatFileSize, formatNumber } from '../format'
 
 describe('formatDate', () => {
   it('formats ISO string with default format', () => {
@@ -60,5 +60,22 @@ describe('formatNumber', () => {
 
   it('handles zero', () => {
     expect(formatNumber(0)).toBe('0')
+  })
+})
+
+describe('formatDuration', () => {
+  it('keeps milliseconds for short executions', () => {
+    expect(formatDuration(0)).toBe('0ms')
+    expect(formatDuration(4321)).toBe('4321ms')
+  })
+
+  it('switches to seconds once the millisecond count gets hard to read', () => {
+    expect(formatDuration(10_000)).toBe('10.0s')
+    expect(formatDuration(184_230)).toBe('184.2s')
+  })
+
+  it('uses hours and minutes past one hour', () => {
+    expect(formatDuration(3_600_000)).toBe('1h 00m')
+    expect(formatDuration(7_385_000)).toBe('2h 03m')
   })
 })

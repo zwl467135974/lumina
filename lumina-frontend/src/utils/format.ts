@@ -30,3 +30,15 @@ export function formatFileSize(bytes: number): string {
 export function formatNumber(num: number): string {
   return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')
 }
+
+/**
+ * 格式化耗时（毫秒）：10 秒以内给毫秒，一小时内给一位小数的秒，更长给「时 分」
+ *
+ * 执行中的耗时是持续增长的，执行几分钟后一长串毫秒读不出来
+ */
+export function formatDuration(ms: number): string {
+  if (ms < 10_000) return `${ms}ms`
+  if (ms < 3_600_000) return `${(ms / 1000).toFixed(1)}s`
+  const totalMinutes = Math.floor(ms / 60_000)
+  return `${Math.floor(totalMinutes / 60)}h ${String(totalMinutes % 60).padStart(2, '0')}m`
+}

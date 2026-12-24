@@ -402,12 +402,15 @@ export default {
     incomplete: 'Trajectory incomplete',
     droppedBlocks: '{count} content blocks were truncated for length',
     gapsTitle: '{count} tool calls have unknown outcomes',
+    inFlightTitle: '{count} tool calls are still running, no result yet',
     gap: {
       unknown: 'Outcome unknown',
-      not_started: 'Not executed'
+      not_started: 'Not executed',
+      in_flight: 'In flight'
     },
     syntheticUnknown: 'Synthesized result: actual outcome unknown',
     syntheticNotStarted: 'Synthesized result: call never executed',
+    syntheticInFlight: 'Synthesized placeholder: the call is still running, no result yet',
     runsLabel: 'Runs',
     run: 'Run {no}',
     kind: {
@@ -417,7 +420,8 @@ export default {
     runStatus: {
       RUNNING: 'Running',
       SUCCESS: 'Succeeded',
-      FAILED: 'Failed'
+      FAILED: 'Failed',
+      INTERRUPTED: 'Interrupted'
     },
     calls: '{model} model calls · {tool} tool calls',
     unfinished: '{count} tool calls unfinished',

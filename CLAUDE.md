@@ -137,6 +137,8 @@
 - [ ] **续跑守卫 / 事件日志语义**: 结果未知的工具调用默认不重放（`LuminaTraceTracer` 在写前日志之前拦下、记 DENIED、不发起审批），只读工具豁免，显式授权才重试；名单从事件日志单调推导，不另存标记。改 `LuminaTraceTracer` / `RunJournal` 后跑 `ReActLoopJournalTest`、`JournalResumeTest`
 - [ ] **策略护栏（D6）**: 规则落库前统一走 `PolicyRule.of` 校验（效果 / 匹配方式 / 正则当场编译）；运行时按租户 + Agent 现读库、不缓存；命中记审计（`policy / APPLY`）只记规则与命中次数、**不记原文**；流式输出策略必须同时覆盖思考增量（`REASONING_CHUNK`）——它同样会流到客户端（真实进程冒烟抓到过思考分片把关键词带出去）；流式脱敏靠回扣缓冲（`lumina.policy.holdback-chars`），正则规则的最长匹配不要超过它
 - [ ] **评测门禁（D3）**: 评测 / 门禁执行走 `AgentService.buildExecutionConfig(agentId)`（与在线执行同一套：DB 生效 Prompt / LLM / 工具 / 知识库）——不要自建精简 `AgentConfig`（会跑成 classpath 默认提示词，真实进程冒烟抓到过）；门禁判定用纯函数 `EvalGateServiceImpl.evaluate`，回归口径与批量回归共用 `compareRegressed`（5 个百分点）；轨迹抽样跳过 `agent_type = INTERNAL_LLM`（复杂度路由等内部调用不是面向用户的执行）；业务错误是 HTTP 200 + 响应体 `code`（CI 脚本与冒烟按 body `code` 断言，不要只看 HTTP 状态）
+- [ ] **Trace 落库时机**: Trace 行开始执行即落库（`TraceCollector.traceRunning`，状态 RUNNING、带 `instance_id`），收尾必须有终态——新增的执行路径绕过 `finishTrace` / 不标 `markSuccess` / `markFailed` 的，那一行会被闭合为 INTERRUPTED 或一直"执行中"到实例心跳过期被对账；主执行的 Trace UUID 就是 Run ID，按 `task_uuid` 取"最新一条"会取到内部 LLM 调用（复杂度路由）的行。改 `TraceCollector` / `LuminaTraceTracer` 后跑 `TraceCollectorLiveProgressTest`、`DefaultAgentExecutionEngineTraceTest`；真实进程冒烟 `scripts/journal/trace_live_smoke.sh`
+- [ ] **事件日志缺口的两种含义**: "写了意图没有结果"对已中断的执行是"结果未知"（续跑守卫用），对还在执行的执行是"正在执行"——查看路径 `SessionProjection.derive(…, inFlight)` 以 Trace 行状态为准，续跑（`JournalResume`）一律按中断处理；`lumina_session_run` 的状态语义不变（进程死亡的 Run 行停在 RUNNING，续跑预检依赖它）
 
 ## 前端收尾检查清单
 
@@ -145,6 +147,9 @@
 - [ ] **可空字段**: 后端只在某个条件下才填的数组 / 对象（如 `unfinishedToolCalls` 只在 RUN_FINISHED 到达后才有）按可空处理：模板里 `x ?? []` 兜底，类型写 `| null`，单测给一条缺省数据的用例；没有数据的统计不要显示成 0
 - [ ] **占位符**: 按"这条数据有没有内容"判断，不只看主文本字段（只带工具调用的消息，调用块就是内容）
 - [ ] **状态相关文案**: 提示 / 无障碍名称与视觉状态同步（图标换了，文案也要换）
+- [ ] **进行中的数据**: "执行中"是会被读到的状态——详情随执行刷新时用静默刷新（不转圈、不收起已展开的内容、保留选中项），定时器只对着进行中的数据转，keep-alive 页面切走要停表（`onDeactivated`；`onBeforeUnmount` 不触发）；同一份数据在"进行中"与"已中断"下的文案分开（目检才发现执行中的工具调用被显示成"结果未知"）
+- [ ] **带任务归属的内部调用**: 内部 LLM 调用的 Trace 行带 `task_uuid`，详情按它挂事件轨迹面板会把主执行的事件挂在内部调用名下——`agent_type = INTERNAL_LLM` 不挂面板
+- [ ] **改名后的模板引用**: 重命名 script 里的计算属性后，模板还在用旧名不报错、只是永远为假（`vue-tsc` 也不报）——靠单测抓
 - [ ] **`el-button` link / plain**: 设计系统给 `primary / success / danger` 设了实心底色，新增后在两套主题下目检
 - [ ] **下载类接口**: `responseType: 'blob'` 的响应先过 `readJsonBlob`，后端按统一响应体回的错误不能当文件下载
 - [ ] **表格列宽**: 1440 视口下表格容器 1064px，先算总账再分配

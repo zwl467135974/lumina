@@ -13,8 +13,10 @@ import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.ToolUseBlock;import io.lumina.agent.api.vo.SessionContextVO;
 import io.lumina.agent.api.vo.SessionEventVO;
 import io.lumina.agent.api.vo.SessionRunVO;
+import io.lumina.agent.infrastructure.entity.AgentTraceDO;
 import io.lumina.agent.infrastructure.entity.SessionEventDO;
 import io.lumina.agent.infrastructure.entity.SessionRunDO;
+import io.lumina.agent.infrastructure.mapper.AgentTraceMapper;
 import io.lumina.agent.infrastructure.mapper.SessionEventMapper;
 import io.lumina.agent.infrastructure.mapper.SessionRunMapper;
 import io.lumina.agent.journal.JournalMsgCodec;
@@ -64,6 +66,7 @@ class SessionJournalServiceImplTest {
 
     private SessionRunMapper runMapper;
     private SessionEventMapper eventMapper;
+    private AgentTraceMapper traceMapper;
     private SessionJournalServiceImpl service;
 
     @BeforeEach
@@ -73,11 +76,13 @@ class SessionJournalServiceImplTest {
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(mpConfig, "");
         TableInfoHelper.initTableInfo(assistant, SessionRunDO.class);
         TableInfoHelper.initTableInfo(assistant, SessionEventDO.class);
+        TableInfoHelper.initTableInfo(assistant, AgentTraceDO.class);
         runMapper = Mockito.mock(SessionRunMapper.class);
         eventMapper = Mockito.mock(SessionEventMapper.class);
+        traceMapper = Mockito.mock(AgentTraceMapper.class);
         TraceCollector traceCollector = Mockito.mock(TraceCollector.class);
         when(traceCollector.journalCodec()).thenReturn(codec);
-        service = new SessionJournalServiceImpl(runMapper, eventMapper, traceCollector, objectMapper);
+        service = new SessionJournalServiceImpl(runMapper, eventMapper, traceMapper, traceCollector, objectMapper);
     }
 
     private static SessionRunDO run(String runId, int runNo, String status) {
@@ -300,6 +305,43 @@ class SessionJournalServiceImplTest {
         assertThat(vo.getGaps().get(0).getToolCallId()).isEqualTo("call-1");
         assertThat(vo.getGaps().get(0).getToolName()).isEqualTo("echo");
         assertThat(vo.getGaps().get(0).getOutcome()).isEqualTo(SessionProjection.GAP_UNKNOWN);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void projectOfARunningExecutionShowsTheDanglingCallAsInFlightNotUnknown() {
+        Opened opened = journalThroughToolCallStart();
+        stubEvents(opened.rows().toArray(new SessionEventDO[0]));
+        // 推理链页正在看一次执行中的 Trace（Trace 行还是"执行中"）
+        when(traceMapper.selectCount(any(Wrapper.class))).thenReturn(1L);
+
+        SessionContextVO vo = service.project("turn-1");
+
+        // 工具确实还在跑：按"正在执行"补位，不把它说成"结果未知"
+        SessionContextVO.Message tool = vo.getMessages().get(3);
+        assertThat(tool.getSynthetic()).isEqualTo(SessionProjection.GAP_IN_FLIGHT);
+        assertThat(tool.getToolResult()).containsEntry("state", "RUNNING")
+                .containsEntry("text", SessionProjection.IN_FLIGHT_RESULT_TEXT);
+        assertThat(vo.getGaps()).hasSize(1);
+        assertThat(vo.getGaps().get(0).getOutcome()).isEqualTo(SessionProjection.GAP_IN_FLIGHT);
+        assertThat(vo.getGaps().get(0).getDetail()).contains("结果还没有返回");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void inFlightIsDecidedByARunningTraceOfThisTurn() {
+        Opened opened = journalThroughToolCallStart();
+        stubEvents(opened.rows().toArray(new SessionEventDO[0]));
+
+        // Trace 行已被对账成"已中断"（进程死亡）：没有"执行中"的行 → 缺口回到"结果未知"
+        when(traceMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+        assertThat(service.project("turn-1").getGaps().get(0).getOutcome())
+                .isEqualTo(SessionProjection.GAP_UNKNOWN);
+
+        // 没有任何事件时不查 Trace（不存在的 Turn 没有缺口可判）
+        stubEvents();
+        service.project("turn-404");
+        verify(traceMapper, times(1)).selectCount(any());
     }
 
     @Test

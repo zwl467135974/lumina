@@ -43,6 +43,8 @@ public class AgentTraceDO {
     /** steps JSON 字符串（由 Service 层序列化） */
     private String steps;
 
+    /** 执行实例标识（开始执行时写入；进程死亡后对账据此判活） */
+    private String instanceId;
     @TableField("tenant_id")
     private Long tenantId;
     private Long createBy;

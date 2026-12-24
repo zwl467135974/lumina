@@ -10,6 +10,7 @@ import {
   describeEvent,
   eventTagColor,
   formatPayload,
+  hasUnknownOutcome,
   isLongText,
   messageText,
   payloadObject,
@@ -104,9 +105,10 @@ describe('标签颜色', () => {
     expect(eventTagColor('SOMETHING_NEW')).toBe('info')
   })
 
-  it('Run 状态：只有成功是绿色，执行中是警示色', () => {
+  it('Run 状态：只有成功是绿色，执行中 / 已中断是警示色（结果未知），失败才是红色', () => {
     expect(runStatusColor('SUCCESS')).toBe('success')
     expect(runStatusColor('RUNNING')).toBe('warning')
+    expect(runStatusColor('INTERRUPTED')).toBe('warning')
     expect(runStatusColor('FAILED')).toBe('danger')
   })
 
@@ -144,5 +146,20 @@ describe('defaultRunId', () => {
   it('默认选最近的一次执行', () => {
     expect(defaultRunId([run('run-1'), run('run-2'), run('run-3')])).toBe('run-3')
     expect(defaultRunId([])).toBeNull()
+  })
+})
+
+describe('hasUnknownOutcome', () => {
+  const gap = (outcome: string) => ({ toolCallId: 'c', toolName: 'echo', outcome, detail: '' })
+
+  it('执行还在进行中的缺口不报警：全是"正在执行"就按信息提示', () => {
+    expect(hasUnknownOutcome([])).toBe(false)
+    expect(hasUnknownOutcome([gap('in_flight'), gap('in_flight')])).toBe(false)
+  })
+
+  it('只要有结果未知 / 未执行的就报警', () => {
+    expect(hasUnknownOutcome([gap('unknown')])).toBe(true)
+    expect(hasUnknownOutcome([gap('not_started')])).toBe(true)
+    expect(hasUnknownOutcome([gap('in_flight'), gap('unknown')])).toBe(true)
   })
 })

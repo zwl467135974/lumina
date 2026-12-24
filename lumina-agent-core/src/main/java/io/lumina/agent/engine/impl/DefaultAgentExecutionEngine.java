@@ -288,6 +288,10 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 traceCtx.setAgentType(agentConfig.getAgentType());
                 traceCtx.setAgentId(agentConfig.getAgentId());
             }
+            // 推理链开始即落库：执行中可见（按步骤刷新进度），收尾时更新为终态
+            if (traceCollector != null) {
+                traceCollector.traceRunning(traceCtx);
+            }
 
             // 模型路由是审计面要能回答的 AI 事件（这次执行用的哪个模型、是不是路由换过的）
             if (routerConfigured && traceCollector != null) {
@@ -510,6 +514,13 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             }
 
             return combined
+                    // 订阅即开始执行：这时才落"执行中"的那一行（按步骤刷新进度）——
+                    // 没人订阅的流不留一行永远"执行中"
+                    .doFirst(() -> {
+                        if (finalTraceCtx != null && traceCollector != null) {
+                            traceCollector.traceRunning(finalTraceCtx);
+                        }
+                    })
                     .doOnComplete(() -> {
                         if (finalTraceCtx != null) {
                             finalTraceCtx.markSuccess("流式执行完成");

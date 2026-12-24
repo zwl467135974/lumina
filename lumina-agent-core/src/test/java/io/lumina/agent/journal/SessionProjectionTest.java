@@ -120,6 +120,53 @@ class SessionProjectionTest {
     }
 
     @Test
+    void theSameEventsReadWhileTheExecutionIsStillRunningShowTheCallAsInFlight() {
+        RunJournal journal = journal();
+        Msg assistant = Msg.builder().role(MsgRole.ASSISTANT).id("a1")
+                .content(new ToolUseBlock("call_1", "sendEmail", Map.of("to", "a@b.c"))).build();
+
+        journal.agentEntered("main");
+        journal.modelInput(List.of(system(), user("发邮件")), null);
+        journal.modelCallFinished(assistant, null, "tool_calls", 10);
+        journal.toolCallStarted(new ToolUseBlock("call_1", "sendEmail", Map.of("to", "a@b.c")), false);
+        await(() -> sink.events.size() >= 4);
+
+        // 推理链页看的是执行中的 Trace：日志与崩溃后一模一样，但工具是真的还在跑
+        SessionProjection.Result live = SessionProjection.derive(sink.events, codec, true);
+
+        assertThat(live.gaps()).hasSize(1);
+        assertThat(live.gaps().get(0).outcome()).isEqualTo(SessionProjection.GAP_IN_FLIGHT);
+        ToolResultBlock block = live.messages().get(3).getContentBlocks(ToolResultBlock.class).get(0);
+        assertThat(block.getState()).isEqualTo(ToolResultState.RUNNING);
+        assertThat(((TextBlock) block.getOutput().get(0)).getText()).isEqualTo(SessionProjection.IN_FLIGHT_RESULT_TEXT);
+        assertThat(block.getMetadata()).containsEntry(SessionProjection.METADATA_GAP, SessionProjection.GAP_IN_FLIGHT);
+
+        // 续跑一律按中断处理：不带 inFlight 的入口照旧给出"结果未知"
+        SessionProjection.Result interrupted = SessionProjection.derive(sink.events, codec);
+        assertThat(interrupted.gaps().get(0).outcome()).isEqualTo(SessionProjection.GAP_UNKNOWN);
+    }
+
+    @Test
+    void inFlightNeverTurnsACallThatNeverStartedIntoAPendingOne() {
+        RunJournal journal = journal();
+        Msg assistant = Msg.builder().role(MsgRole.ASSISTANT).id("a1")
+                .content(new ToolUseBlock("call_1", "sendEmail", Map.of("to", "a@b.c"))).build();
+
+        journal.agentEntered("main");
+        journal.modelInput(List.of(system(), user("发邮件")), null);
+        journal.modelCallFinished(assistant, null, "tool_calls", 10);
+        await(() -> sink.events.size() >= 3);
+
+        SessionProjection.Result result = SessionProjection.derive(sink.events, codec, true);
+
+        // 写前日志里没有这次调用的意图：执行还在进行中，它也只是"还没开始"，不是"正在执行"
+        assertThat(result.gaps()).hasSize(1);
+        assertThat(result.gaps().get(0).outcome()).isEqualTo(SessionProjection.GAP_NOT_STARTED);
+        ToolResultBlock block = result.messages().get(3).getContentBlocks(ToolResultBlock.class).get(0);
+        assertThat(block.getState()).isEqualTo(ToolResultState.INTERRUPTED);
+    }
+
+    @Test
     void aCrashBeforeTheIntentWasLoggedMeansTheCallNeverRan() {
         RunJournal journal = journal();
         Msg assistant = Msg.builder().role(MsgRole.ASSISTANT).id("a1")

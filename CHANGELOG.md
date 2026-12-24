@@ -734,6 +734,45 @@
   第 2 阶段结束时删除；`.tmp/` 进 `.gitignore`
 - 设计与验收明细见 `docs/zh/design/提示词语义与会话历史单一来源.md`
 
+### 路线图 Q4：交付物成型（推理链执行中可见 / C1 / D7 / D4 / 行业包）
+
+#### 推理链执行中可见与中断闭合（补 Q3 落地记录里的已知边界）
+
+- **问题**：`lumina_agent_trace` 的一行在执行结束时才写。执行进行中（审批等待、长工具循环）推理链页看不到它，挂在详情页里的
+  事件轨迹面板也不可达；流式执行被取消时那一行永远停在"执行中"；进程中途死亡时这一行永远不会写
+- **开始执行即落库**（`lumina-agent-core`）：`TraceCollector.traceRunning` 在 Agent / 会话 / 任务归属填好后落一行 RUNNING
+  （流式路径挂在 `doFirst`：没人订阅的流不留行），之后按步骤刷新进度（节流 `lumina.agent.trace.progress-flush-interval-ms`，
+  默认 2000ms；工具开始执行时不经节流立即刷新——等审批时推理步骤要已经在页面上）。同一次 Trace 的多次写串成一条链按序执行，
+  全部在线程池上（不在执行线程 / Reactor 线程上碰数据库）；`AgentTraceSink` 改成按 `trace_uuid` 更新、没命中再插入
+  （一次执行只有一行）。`lumina.agent.trace.live-progress=false` 回到只在结束时落库
+- **收尾必有终态**：流被取消 / 连接断开时 `finishTrace` 把还没有终态的 Trace 闭合为 `INTERRUPTED`（结果未知），
+  已有的成功 / 失败不覆盖；VO 对 RUNNING 行按"到现在"算耗时
+- **进程死亡对账**：`AgentTaskStartupReconciler` 扩展到推理链——按实例心跳把死亡实例的 RUNNING 行改成 INTERRUPTED，
+  优雅停机直接标记本实例的行，无实例标识的存量行由启动对账兜底；与任务行同一套对账、同一个心跳
+- **V74**：`lumina_agent_trace` 加 `instance_id` 列与索引 `idx_status_instance (status, instance_id)`，`status` 注释补 INTERRUPTED
+- **事件轨迹面板：进行中 ≠ 结果未知**：`SessionProjection.derive(events, codec, inFlight)`——查看执行中的 Trace 时，
+  "写了意图还没有结果"的调用给 `in_flight`（正在执行）而不是"结果未知"；续跑一律按中断处理。是否进行中以 Trace 行为准
+  （进程死亡的 Run 行会一直停在 RUNNING）。内部 LLM 调用的详情不再挂事件轨迹面板（它们的 Trace 行带着任务的 `task_uuid`，
+  会把主执行的事件挂在内部调用名下）
+- **前端推理链页**：状态筛选补"已中断"；执行中的行带转圈标记，列表里有执行中的行才每 5 秒静默刷新；详情执行中每 3 秒刷新
+  （事件轨迹面板的静默刷新不转圈、不收起已展开的长消息、保留选中的 Run），耗时每秒走一格；已中断用警示条讲清"结果未知"，
+  异步任务给出续跑入口（`agent:task-resume`）；统计卡片补图标；`formatDuration`（毫秒 → 秒 → 时分）；keep-alive 页面切走停表
+- 测试：新增 `TraceCollectorLiveProgressTest`（10）、`TraceContextStatusTest`（7）、`DefaultAgentExecutionEngineTraceTest`（5：
+  模型还在生成时那一行已经落库 / 没人订阅的流不留行 / 流被取消 → INTERRUPTED / 完成 → SUCCESS / 模型报错 → FAILED）、
+  `AgentTraceLiveProgressIntegrationTest`（3，真实 MySQL + V74，事务回滚）；`AgentTraceSinkTest` +6、
+  `AgentTaskStartupReconcilerTest` +5、`SessionProjectionTest` +2、`SessionJournalServiceImplTest` +2；前端 `trace.test.ts` +16、
+  `SessionJournalPanel.test.ts` +4、`session-journal.test.ts` +2、`format.test.ts` +3
+- 真实进程冒烟（`scripts/journal/trace_live_smoke.sh`，两阶段，中间把进程杀掉）：第 1 阶段 29 项通过——审批等待中的任务
+  推理链已经可查（行 RUNNING、带实例标识、推理步骤已落库、详情接口的耗时在长、列表筛选与事件日志接口可达）→ 审批后收尾成
+  SUCCESS；流式执行客户端中途断开 → INTERRUPTED；第 2 阶段 24 项通过——重启后旧实例心跳过期，周期对账把残留的 RUNNING 改成
+  INTERRUPTED（任务对账与推理链对账同一刻各记一行日志），已收尾的行不被碰，数据清回基线
+- 浏览器目检（亮 / 暗）：执行中详情（信息条、随执行增长的耗时、"进行中"的时间线节点、事件轨迹面板的"正在执行"提示）、
+  已中断详情（警示条 + 后端给出的中断原因）、列表的"执行中 / 已中断"标签与自动刷新说明；目检中修掉三处：
+  内部 LLM 调用的详情挂上了主执行的事件轨迹、流被取消的 Run 行状态没有文案、统计卡片是没有图标的空占位
+- 全量回归：后端 `mvn test` 2230 项运行（14 跳过，0 失败；上一基线 2190）；前端 vitest 50 文件 / 454 项通过（上一基线 429），
+  `vue-tsc --noEmit` 与 `vite build` 通过
+- 设计与验收明细见 `docs/zh/design/推理链执行中可见与中断闭合.md`
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

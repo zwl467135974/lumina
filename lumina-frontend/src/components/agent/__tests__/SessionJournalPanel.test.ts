@@ -339,4 +339,119 @@ describe('SessionJournalPanel', () => {
     expect(wrapper.findAll('.journal-panel__run')).toHaveLength(1)
     expect(listSessionEvents).not.toHaveBeenCalledWith('stale-run')
   })
+
+  describe('执行中的静默刷新（推理链详情页每 3 秒调一次）', () => {
+    interface PanelVm {
+      refresh: () => Promise<void>
+      loading: boolean
+    }
+    const vmOf = (wrapper: { vm: unknown }) => wrapper.vm as unknown as PanelVm
+
+    it('不转圈、不收起已展开的长消息、保留选中的 Run；新的事件接在后面', async () => {
+      vi.mocked(listSessionRuns).mockResolvedValue(ok([
+        run({ runId: 'run-1', status: 'RUNNING', finishTime: null, modelCalls: null, toolCalls: null,
+          unfinishedToolCalls: null })
+      ]))
+      vi.mocked(getSessionContext).mockResolvedValue(ok(context({
+        messageCount: 1,
+        messages: [{ role: 'USER', name: 'user', text: '长'.repeat(600), toolCalls: [], toolResult: null, synthetic: null }],
+        gaps: []
+      })))
+      vi.mocked(listSessionEvents).mockResolvedValue(ok([event(1, 'RUN_STARTED')]))
+      const wrapper = mountPanel()
+      await flushPromises()
+
+      // 用户点开了一条长消息
+      await wrapper.find('.journal-panel__toggle').trigger('click')
+      expect(wrapper.find('.journal-panel__text').classes()).not.toContain('is-clamped')
+
+      // 执行往前走了一步
+      vi.mocked(listSessionEvents).mockResolvedValue(ok([event(1, 'RUN_STARTED'), event(2, 'MODEL_INPUT', { call: 1 })]))
+      const refreshing = vmOf(wrapper).refresh()
+      // 刷新途中不转圈（转圈会把整块内容盖掉）
+      expect(vmOf(wrapper).loading).toBe(false)
+      await refreshing
+
+      expect(wrapper.find('.stub-table').attributes('data-count')).toBe('2')
+      expect(wrapper.find('.journal-panel__text').classes()).not.toContain('is-clamped')
+      expect(wrapper.find('.journal-panel__toggle').attributes('aria-expanded')).toBe('true')
+      expect(wrapper.findAll('.journal-panel__run')[0].attributes('aria-pressed')).toBe('true')
+      expect(listSessionRuns).toHaveBeenCalledTimes(2)
+    })
+
+    it('首次加载还在途时让开（抢它的序号会让那次加载的转圈永远不停）', async () => {
+      let resolveFirst: (value: R<Run[]>) => void = () => {}
+      // 泛型写在变量上：紧跟在上一行后面时，esbuild 会把 new Promise<R<Run[]>>(…) 读成 new Promise() < R(…)
+      const firstLoad: Promise<R<Run[]>> = new Promise((resolve) => { resolveFirst = resolve })
+      vi.mocked(listSessionRuns).mockImplementationOnce(() => firstLoad)
+      vi.mocked(getSessionContext).mockResolvedValue(ok(context()))
+      const wrapper = mountPanel()
+
+      await vmOf(wrapper).refresh()
+      expect(listSessionRuns).toHaveBeenCalledTimes(1)
+      expect(vmOf(wrapper).loading).toBe(true)
+
+      resolveFirst(ok([run()]))
+      await flushPromises()
+      expect(vmOf(wrapper).loading).toBe(false)
+      expect(wrapper.findAll('.journal-panel__run')).toHaveLength(1)
+    })
+
+    it('刷新失败保留当前内容，不切到错误态', async () => {
+      stubHappyPath()
+      const wrapper = mountPanel()
+      await flushPromises()
+
+      vi.mocked(listSessionRuns).mockRejectedValueOnce(new Error('500'))
+      await vmOf(wrapper).refresh()
+
+      expect(wrapper.find('.stub-alert[data-type="error"]').exists()).toBe(false)
+      expect(wrapper.findAll('.journal-panel__run')).toHaveLength(2)
+      expect(wrapper.find('.stub-table').attributes('data-count')).toBe('2')
+    })
+
+    it('执行还在进行中：写了意图没返回的调用按"正在执行"提示，不说成结果未知', async () => {
+      // 后端对执行中的 Trace（Trace 行是 RUNNING）给出 in_flight 缺口
+      vi.mocked(listSessionRuns).mockResolvedValue(ok([
+        run({ runId: 'run-1', status: 'RUNNING', finishTime: null, modelCalls: null, toolCalls: null,
+          unfinishedToolCalls: null })
+      ]))
+      vi.mocked(getSessionContext).mockResolvedValue(ok(context({
+        gaps: [{ toolCallId: 'call-1', toolName: 'echo', outcome: 'in_flight', detail: '工具调用已开始，结果还没有返回' }],
+        messages: [
+          { role: 'SYSTEM', name: 'system', text: '你是助手', toolCalls: [], toolResult: null, synthetic: null },
+          { role: 'USER', name: 'user', text: '查一下天气', toolCalls: [], toolResult: null, synthetic: null },
+          {
+            role: 'ASSISTANT',
+            name: '助手',
+            text: '',
+            toolCalls: [{ id: 'call-1', name: 'echo' }],
+            toolResult: null,
+            synthetic: null
+          },
+          {
+            role: 'TOOL',
+            name: 'echo',
+            text: '',
+            toolCalls: [],
+            toolResult: { id: 'call-1', name: 'echo', state: 'RUNNING', text: '结果还没有返回' },
+            synthetic: 'in_flight'
+          }
+        ]
+      })))
+      vi.mocked(listSessionEvents).mockResolvedValue(ok([]))
+      const wrapper = mountPanel()
+      await flushPromises()
+
+      // 置顶提示是信息级的"正在执行"，不是警示级的"结果未知"
+      const alert = wrapper.find('.stub-alert')
+      expect(alert.attributes('data-type')).toBe('info')
+      expect(alert.text()).toContain('journal.inFlightTitle:{"count":1}')
+      expect(alert.text()).toContain('journal.gap.in_flight')
+      expect(alert.text()).not.toContain('journal.gapsTitle')
+      const tool = wrapper.findAll('.journal-panel__message')[3]
+      expect(tool.text()).toContain('journal.syntheticInFlight')
+      expect(tool.text()).toContain('journal.state.RUNNING')
+    })
+  })
 })
