@@ -13,20 +13,25 @@ import io.agentscope.extensions.model.ollama.formatter.OllamaChatFormatter;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import io.agentscope.extensions.model.openai.formatter.OpenAIChatFormatter;
 import io.lumina.agent.config.LuminaAgentProperties;
+import io.lumina.agent.plugin.Disposable;
 import io.lumina.agent.model.AgentConfig.LLMConfig;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.exception.SystemException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.Locale;
+import java.util.TreeSet;
+
 /**
  * 聊天模型工厂
  *
- * <p>按 {@link LLMConfig#getModelType()} 创建对应的 AgentScope {@link Model}，
- * 支持 DashScope / OpenAI / Anthropic / Gemini / Ollama 五类模型，
+ * <p>按 {@link LLMConfig#getModelType()} 从 {@link ModelProviderRegistry} 取 {@link ModelProvider} 创建
+ * AgentScope {@link Model}：内置 DashScope / OpenAI / Anthropic / Gemini / Ollama 五类协议，
  * 以及 GLM/Kimi/豆包/DeepSeek 等 OpenAI 兼容预设。
  *
- * <p>新增模型只需在 {@link #create} 的 switch 中追加分支。
+ * <p>新增一种模型协议 = 实现一个 {@link ModelProvider} 并登记（见 {@link #registerProvider}），
+ * 本类不用改。
  *
  * @author Lumina Team
  * @since 1.0.0
@@ -37,8 +42,50 @@ public class ChatModelFactory {
 
     private final LuminaAgentProperties agentProperties;
 
+    /**
+     * 模型提供者注册表（内置协议在构造时登记；插件与模块代码可继续登记）
+     */
+    private final ModelProviderRegistry providers = new ModelProviderRegistry();
+
     public ChatModelFactory(LuminaAgentProperties agentProperties) {
         this.agentProperties = agentProperties;
+        registerBuiltinProviders();
+    }
+
+    /**
+     * 内置协议的登记：类型 → 创建方式
+     */
+    private void registerBuiltinProviders() {
+        String source = ModelProviderRegistry.BUILTIN_SOURCE;
+        providers.register("dashscope", ChatModelFactory::createDashScope, source);
+        providers.register("openai", ChatModelFactory::createOpenAI, source);
+        // 别名与正名共用同一个提供者实例
+        ModelProvider anthropic = ChatModelFactory::createAnthropic;
+        providers.register("anthropic", anthropic, source);
+        providers.register("claude", anthropic, source);
+        providers.register("ollama", (config, defaults, apiKey, modelName) -> createOllama(config, modelName), source);
+        ModelProvider gemini = ChatModelFactory::createGemini;
+        providers.register("gemini", gemini, source);
+        providers.register("google", gemini, source);
+    }
+
+    /**
+     * 模型提供者注册表
+     */
+    public ModelProviderRegistry providers() {
+        return providers;
+    }
+
+    /**
+     * 登记一个模型提供者（新增模型协议的入口）
+     *
+     * @param type     模型类型（不区分大小写）
+     * @param provider 创建方式
+     * @param source   来源（插件名 / 模块名）
+     * @return 撤销登记的句柄
+     */
+    public Disposable registerProvider(String type, ModelProvider provider, String source) {
+        return providers.register(type, provider, source);
     }
 
     /**
@@ -61,47 +108,60 @@ public class ChatModelFactory {
      * @return AgentScope Model 实例
      */
     public Model create(LLMConfig config, LuminaAgentProperties.LLMConfig defaults, String defaultApiKey) {
-        String type = (config.getModelType() != null ? config.getModelType() : defaults.getType()).toLowerCase();
+        String type = (config.getModelType() != null ? config.getModelType() : defaults.getType())
+                .toLowerCase(Locale.ROOT);
         String apiKey = config.getApiKey() != null ? config.getApiKey() : defaultApiKey;
         String modelName = config.getModelName() != null ? config.getModelName() : defaults.getModel();
 
-        Model model;
-        switch (type) {
-            case "dashscope":
-                model = createDashScope(config, defaults, apiKey, modelName);
-                break;
-            case "openai":
-                model = createOpenAI(config, defaults, apiKey, modelName);
-                break;
-            case "anthropic":
-            case "claude":
-                model = createAnthropic(config, defaults, apiKey, modelName);
-                break;
-            case "ollama":
-                model = createOllama(config, modelName);
-                break;
-            case "gemini":
-            case "google":
-                model = createGemini(config, defaults, apiKey, modelName);
-                break;
-            default:
-                if (ProviderPresets.isOpenAICompatible(type)) {
-                    model = createOpenAICompatiblePreset(type, config, defaults, apiKey, modelName);
-                    break;
-                }
-                throw new SystemException(ErrorCode.AGENT_CONFIG_ERROR, "不支持的模型类型: " + type
-                    + "。支持: dashscope/openai/anthropic(claude)/gemini(google)/ollama"
-                    + "/glm/kimi/doubao/minimax/deepseek/yi/qwen");
+        ModelProvider provider = providers.find(type);
+        if (provider == null) {
+            provider = adoptPresetProvider(type);
         }
+        if (provider == null) {
+            throw new SystemException(ErrorCode.AGENT_CONFIG_ERROR, "不支持的模型类型: " + type
+                    + "。可用的类型: " + supportedTypes());
+        }
+
+        Model model = provider.create(config, defaults, apiKey, modelName);
 
         log.info("创建聊天模型: type={}, model={}", type, modelName);
         return model;
     }
 
     /**
+     * 可用的模型类型：注册表里已登记的，加上预设表里还没被登记的别名（用到的时会按需补登记）
+     */
+    private String supportedTypes() {
+        TreeSet<String> types = new TreeSet<>(providers.types());
+        ProviderPresets.OPENAI_COMPATIBLE_PRESETS.keySet()
+                .forEach(preset -> types.add(preset.toLowerCase(Locale.ROOT)));
+        return String.join("/", types);
+    }
+
+    /**
+     * 预设表里有、注册表里还没有的别名按需补登记
+     *
+     * <p>应用内预设由插件 openai-preset-providers 在启动时登记；这里兜住两种情况——脱离插件宿主
+     * 单独使用工厂（测试 / 嵌入），以及启动之后又往 {@link ProviderPresets} 里新增了预设。
+     *
+     * @return 补登记后的提供者；不是预设返回 null
+     */
+    private ModelProvider adoptPresetProvider(String type) {
+        if (!ProviderPresets.isOpenAICompatible(type)) {
+            return null;
+        }
+        ModelProvider existing = providers.find(type);
+        if (existing != null) {
+            return existing;
+        }
+        providers.register(type, new OpenAiCompatiblePresetProvider(type), ModelProviderRegistry.PRESET_SOURCE);
+        return providers.find(type);
+    }
+
+    /**
      * DashScope（通义千问）
      */
-    private Model createDashScope(LLMConfig config, LuminaAgentProperties.LLMConfig defaults,
+    private static Model createDashScope(LLMConfig config, LuminaAgentProperties.LLMConfig defaults,
                                   String apiKey, String modelName) {
         DashScopeChatModel.Builder builder = DashScopeChatModel.builder()
                 .apiKey(apiKey)
@@ -123,7 +183,7 @@ public class ChatModelFactory {
      * 反思记忆/记忆整理等"空 LLMConfig 直连工厂"的调用方依赖该回退——
      * 缺失时 OpenAIChatModel 落到 api.openai.com，兼容平台 Key 必 401。
      */
-    private Model createOpenAI(LLMConfig config, LuminaAgentProperties.LLMConfig defaults,
+    private static Model createOpenAI(LLMConfig config, LuminaAgentProperties.LLMConfig defaults,
                                String apiKey, String modelName) {
         OpenAIChatModel.Builder builder = OpenAIChatModel.builder()
                 .apiKey(apiKey)
@@ -144,7 +204,7 @@ public class ChatModelFactory {
     /**
      * Anthropic（Claude）
      */
-    private Model createAnthropic(LLMConfig config, LuminaAgentProperties.LLMConfig defaults,
+    private static Model createAnthropic(LLMConfig config, LuminaAgentProperties.LLMConfig defaults,
                                   String apiKey, String modelName) {
         AnthropicChatModel.Builder builder = AnthropicChatModel.builder()
                 .apiKey(apiKey)
@@ -166,7 +226,7 @@ public class ChatModelFactory {
     /**
      * Ollama（本地模型，无需 API Key）
      */
-    private Model createOllama(LLMConfig config, String modelName) {
+    private static Model createOllama(LLMConfig config, String modelName) {
         OllamaChatModel.Builder builder = OllamaChatModel.builder()
                 .modelName(modelName)
                 .formatter(new OllamaChatFormatter());
@@ -186,7 +246,7 @@ public class ChatModelFactory {
      *
      * @since 3.3.0
      */
-    private Model createGemini(LLMConfig config, LuminaAgentProperties.LLMConfig defaults,
+    private static Model createGemini(LLMConfig config, LuminaAgentProperties.LLMConfig defaults,
                                 String apiKey, String modelName) {
         GeminiChatModel.Builder builder = GeminiChatModel.builder()
                 .modelName(modelName)
@@ -218,50 +278,23 @@ public class ChatModelFactory {
     }
 
     /**
-     * OpenAI 兼容预设 Provider（智谱 GLM / Kimi / 豆包 / Minimax / DeepSeek / Yi / 通义）
-     *
-     * <p>自动填充对应平台的 base-url，用户显式配置 baseUrl 时优先用户值。
-     */
-    private Model createOpenAICompatiblePreset(String presetType, LLMConfig config,
-                                                LuminaAgentProperties.LLMConfig defaults,
-                                                String apiKey, String modelName) {
-        String presetBaseUrl = ProviderPresets.getPresetBaseUrl(presetType);
-        String effectiveBaseUrl = config.getBaseUrl() != null ? config.getBaseUrl() : presetBaseUrl;
-
-        log.info("使用预设 Provider: {} → baseUrl={}", presetType, effectiveBaseUrl);
-
-        OpenAIChatModel.Builder builder = OpenAIChatModel.builder()
-                .apiKey(apiKey)
-                .modelName(modelName)
-                .stream(resolveStream(config, defaults))
-                .formatter(new OpenAIChatFormatter());
-
-        builder.baseUrl(effectiveBaseUrl);
-
-        if (config.getTemperature() != null) {
-            builder.generateOptions(buildGenerateOptions(config));
-        }
-        return builder.build();
-    }
-
-    /**
      * 解析流式开关：Agent 级配置优先，未设置时回退全局默认
      */
-    private boolean resolveStream(LLMConfig config, LuminaAgentProperties.LLMConfig defaults) {
+    static boolean resolveStream(LLMConfig config, LuminaAgentProperties.LLMConfig defaults) {
         return Boolean.TRUE.equals(config.getStream() != null ? config.getStream() : defaults.getStream());
     }
 
     /**
      * 解析思考模式开关：Agent 级配置优先，未设置时回退全局默认
      */
-    private boolean resolveEnableThinking(LLMConfig config, LuminaAgentProperties.LLMConfig defaults) {
+    private static boolean resolveEnableThinking(LLMConfig config, LuminaAgentProperties.LLMConfig defaults) {
         return Boolean.TRUE.equals(config.getEnableThinking() != null ? config.getEnableThinking() : defaults.getEnableThinking());
     }
 
     /**
      * 构建 GenerateOptions（temperature + maxTokens + topP + penalties + seed + topK）
      */
-    private GenerateOptions buildGenerateOptions(LLMConfig config) {
+    static GenerateOptions buildGenerateOptions(LLMConfig config) {
         GenerateOptions.Builder ob = GenerateOptions.builder();
         if (config.getTemperature() != null) {
             ob.temperature(config.getTemperature().doubleValue());

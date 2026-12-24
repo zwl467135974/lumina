@@ -773,6 +773,35 @@
   `vue-tsc --noEmit` 与 `vite build` 通过
 - 设计与验收明细见 `docs/zh/design/推理链执行中可见与中断闭合.md`
 
+#### C1 插件注册表起步
+
+- **内核**（`lumina-agent-core`，`io.lumina.agent.plugin`，不依赖 Spring）：`Plugin.apply(PluginContext)`，每一次登记都是可逆 effect，
+  卸载按登记的逆序撤销、装配失败同样回滚；`inject(服务, 回调)` 反应式激活（依赖到齐才激活，提供者撤回时依赖方先排空、恢复后重新
+  激活）；带来源的命名空间（同键可叠放，生效的是最后一次，撤销后露出前一次，生效值变化发事件）；五模式事件总线
+  （emit 隔离异常只供旁观；waterfall 围绕式中间件可短路；bail / serial 第一个结果短路；parallel 收集全部），语义对齐 Cordis
+- **模型工厂：switch → 注册表**：新增一种模型协议 = 实现一个 `ModelProvider` 并登记，`ChatModelFactory` 不用再改；别名与正名共用
+  同一个提供者实例。OpenAI 兼容预设由内置插件 `openai-preset-providers` 登记（依赖模型提供者注册表，服务发布后才激活）。
+  不支持的模型类型报出注册表里的清单
+- **工具注册表**：`ToolNamespace` 持有全部工具，每条带来源（注解扫描 / `api` / `mcp:<server>`），`EnhancedToolManager` 的公开
+  方法不变。**工具集变化时执行引擎清掉全部 Agent 的 Toolkit 缓存**——此前 `toolkitCache` 没有任何失效机制（技术债第 6 条）
+- **Agent 类型分发注册表**：同步与流式两条路径从同一张注册表取执行器（`react` / `planandexecute` / `multiagent`）。
+  自定义类型实现 `AgentTypeHandler`，经 `AgentRuntime` 拿带缓存的模型、过了安全管线的工具集、包着熔断与 Trace 的调用；
+  只实现 `execute` 的类型自动获得流式形态。**顺带修掉一个静默分叉**：MultiAgent 类型此前从聊天 / OpenAI 兼容 / AG-UI 入口
+  进来时按 ReAct 执行、专家配置被忽略，现在按 MultiAgent 执行（最终回复整段到达）
+- **宿主与可观测**：`PluginHost` 在应用就绪时接入三个命名空间、发布服务、加载插件（一个失败只回滚它自己的）；
+  `GET /api/v1/agents/extensions`（`agent:list`）查看已加载的插件、每个扩展点登记了什么、来自哪里
+- **落地中修掉的问题**：空回复在流式路径被静默吞掉（`Mono.fromCallable` 对 null 的语义是"没有值"，现在显式转成错误）；
+  经依赖注入登记的条目来源被记成 `inject` 而不是插件名；总览里插件的 effect 数不含注入回调里登记的
+- 测试：新增 `EffectScopeTest`（6）、`NamespaceTest`（12）、`PluginRegistryTest`（30）、`PluginHostTest`（5）、
+  `OpenAiPresetProvidersPluginTest`（2）、`DefaultAgentExecutionEngineAgentTypeTest`（8）、`DefaultAgentExecutionEngineToolCacheTest`（4）、
+  `EnhancedToolManagerRegistryTest`（6）；`ChatModelFactoryTest` +6；business-agent `ExtensionRegistryServiceImplTest`（2）；
+  `McpToolRegistrarTest` 随来源参数调整
+- 真实进程冒烟（`scripts/plugin/registry_smoke.sh`，真实模型）48 项通过：总览接口的鉴权与内容 → 模型经注册表创建并回答 →
+  PlanAndExecute 走同步路径 → **MultiAgent 走流式路径，日志里主管带着两个专家执行** → 没有登记的类型走默认 → 不支持的模型类型
+  报出注册表里的清单 → 执行前后插件状态一致 → 数据清回基线
+- 全量回归：后端 `mvn test` 2311 项运行（14 跳过，0 失败；上一基线 2230）；前端本项未改动
+- 设计与边界见 `docs/zh/design/C1-插件注册表起步设计方案.md`，接入方式见 `docs/zh/guides/插件注册表接入指南.md`
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

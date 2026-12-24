@@ -17,6 +17,9 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.config.RagProperties;
 import io.lumina.agent.engine.AgentExecutionEngine;
+import io.lumina.agent.engine.AgentRuntime;
+import io.lumina.agent.engine.AgentTypeHandler;
+import io.lumina.agent.engine.AgentTypeRegistry;
 import io.lumina.agent.engine.PlanExecuteAgent;
 import io.lumina.agent.engine.ProviderFailover;
 import io.lumina.agent.event.AgentEventTranslator;
@@ -43,6 +46,7 @@ import io.lumina.agent.monitor.ToolInvocationRecorder;
 import io.lumina.agent.resilience.LlmResilienceWrapper;
 import io.lumina.agent.tool.ToolDefinition;
 import io.lumina.agent.tool.ToolDefinitionToAgentToolAdapter;
+import io.lumina.agent.tool.ToolNamespace;
 import io.lumina.agent.util.ContextPruner;
 import io.lumina.agent.util.JsonUtils;
 import io.lumina.agent.util.TokenEstimator;
@@ -156,6 +160,36 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
+    /**
+     * Agent 类型分发注册表（同步 / 流式两条路径共用；内置类型在构造时登记）
+     */
+    private final AgentTypeRegistry agentTypes = new AgentTypeRegistry();
+
+    /**
+     * 交给 Agent 类型执行器的受治理运行时能力（见 {@link AgentRuntime}）
+     */
+    private final AgentRuntime agentRuntime = new AgentRuntime() {
+        @Override
+        public AgentConfig.LLMConfig llmConfig(AgentConfig config) {
+            return resolveLlmConfig(config);
+        }
+
+        @Override
+        public Model model(AgentConfig config) {
+            return buildModelFromConfig(resolveLlmConfig(config));
+        }
+
+        @Override
+        public Toolkit toolkit(AgentConfig config) {
+            return resolveToolkit(config);
+        }
+
+        @Override
+        public Msg invoke(Mono<Msg> call) {
+            return llmResilience.execute("agent-call", () -> injectTraceContext(call).block());
+        }
+    };
+
     public DefaultAgentExecutionEngine(
             ConfigLoader configLoader,
             PromptLoader promptLoader,
@@ -183,6 +217,52 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         this.meterRegistry = meterRegistry;
         this.knowledge = knowledge;
         this.ragProperties = ragProperties;
+        registerBuiltinAgentTypes();
+        watchToolRegistry();
+    }
+
+    /**
+     * Agent 类型分发注册表
+     */
+    public AgentTypeRegistry agentTypes() {
+        return agentTypes;
+    }
+
+    /**
+     * 内置 Agent 类型的登记：类型 → 执行器
+     */
+    private void registerBuiltinAgentTypes() {
+        String source = AgentTypeRegistry.BUILTIN_SOURCE;
+        agentTypes.register(AgentTypeRegistry.DEFAULT_TYPE, new ReactHandler(), source);
+        agentTypes.register("planandexecute", new PlanAndExecuteHandler(), source);
+        agentTypes.register("multiagent", new MultiAgentHandler(), source);
+    }
+
+    /**
+     * 工具集变化 → 清全部 Agent 的 Toolkit 缓存
+     *
+     * <p>Toolkit 按 agentId 缓存 30 分钟，工具在运行期增删（插件装卸、MCP 工具变化）时，
+     * 已缓存的 Toolkit 里还是旧的工具集。此前没有任何失效机制（技术债：toolkitCache 无全局失效），
+     * 现在由工具注册表的变化事件统一清掉——重建 Toolkit 很便宜，按影响面精确失效不值得。
+     */
+    private void watchToolRegistry() {
+        if (enhancedToolManager == null) {
+            return;
+        }
+        ToolNamespace namespace = enhancedToolManager.registry();
+        if (namespace == null) {
+            return;
+        }
+        namespace.addListener(change -> {
+            long stale = toolkitCache.estimatedSize();
+            toolkitCache.invalidateAll();
+            if (stale > 0) {
+                log.info("工具集变化（{} {}，来源 {}），已清除 {} 个 Agent 的 Toolkit 缓存",
+                        change.type(), change.key(), change.source(), stale);
+            } else {
+                log.debug("工具集变化（{} {}，来源 {}）", change.type(), change.key(), change.source());
+            }
+        });
     }
 
     @Override
@@ -1083,29 +1163,8 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         log.info("Agent 上下文消息数: {}", messages.size());
 
         try {
-            String agentType = config.getAgentType();
-            Msg response;
-
-            if ("PlanAndExecute".equalsIgnoreCase(agentType)) {
-                // Plan-Execute 模式：Planner → Executor → Summarizer
-                response = executePlanAndExecute(config, messages);
-            } else if ("MultiAgent".equalsIgnoreCase(agentType)) {
-                // MultiAgent 模式：Supervisor 路由 → 专家执行 → 汇总
-                response = executeMultiAgent(config, messages);
-            } else {
-                // 默认 ReAct 模式 — 检查是否有 failover 链
-                List<AgentConfig.FallbackProvider> fallbacks = config.getLlmConfig() != null
-                        ? config.getLlmConfig().getFallbackProviders() : null;
-
-                if (fallbacks != null && !fallbacks.isEmpty()) {
-                    response = executeWithFailoverChain(config, messages, fallbacks);
-                } else {
-                    ModelInput input = ModelInput.of(config, messages);
-                    ReActAgent agent = createReActAgent(config, input.systemPrompt());
-                    response = llmResilience.execute("agent-call",
-                            () -> injectTraceContext(agent.call(input.conversation())).block());
-                }
-            }
+            // 按 agentType 从注册表取执行器（与流式路径同一张表）；没有登记的类型走默认的 ReAct
+            Msg response = agentTypes.resolve(config.getAgentType()).execute(config, messages, agentRuntime);
 
             if (response != null) {
                 return response;
@@ -1419,33 +1478,12 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         String imageNote = MultimodalImage.buildReferenceNote(contents);
 
         String agentType = agentConfig.getAgentType();
-        // 段构造器：消息列表 → 单段流（ReAct 含溢出重试 / PlanAndExecute 组合流），
+        // 按 agentType 从注册表取执行器（与同步路径同一张表）；没有登记的类型走默认的 ReAct
+        AgentTypeHandler handler = agentTypes.resolve(agentType);
+        // 段构造器：消息列表 → 单段流（ReAct 含溢出重试 / PlanAndExecute 组合流 / 其余类型整段回复），
         // 为 Stop 钩子继续执行提供可重入的段工厂
-        java.util.function.Function<List<Msg>, Flux<StreamChunk>> segmentBuilder;
-        if ("PlanAndExecute".equalsIgnoreCase(agentType)) {
-            // Plan-Execute 流式
-            segmentBuilder = msgs -> buildPlanExecuteStreamFlux(agentConfig, userPrompt, msgs);
-        } else {
-            // ReAct 流式（上下文溢出时紧急压缩后重试一次）
-            boolean overflowRetryEnabled = agentProperties.getMemory().getCompression()
-                    .getMaxOverflowRetries() > 0;
-            segmentBuilder = msgs -> {
-                // 订阅 AgentScope 细粒度事件流（streamEvents）：正文/思考/工具调用/工具结果各自独立成事件
-                ModelInput input = ModelInput.of(agentConfig, msgs);
-                ReActAgent agent = createReActAgent(agentConfig, input.systemPrompt());
-                return projectChunks(agent.streamEvents(input.conversation()))
-                        .onErrorResume(e -> {
-                            if (overflowRetryEnabled && isContextOverflow(e) && msgs.size() > 3) {
-                                log.warn("流式上下文溢出（{}），紧急压缩后重试", e.getMessage());
-                                // 压缩产生的 SYSTEM 摘要段同样折进系统提示
-                                ModelInput retryInput = ModelInput.of(agentConfig, emergencyCompact(msgs));
-                                ReActAgent retryAgent = createReActAgent(agentConfig, retryInput.systemPrompt());
-                                return projectChunks(retryAgent.streamEvents(retryInput.conversation()));
-                            }
-                            return Flux.error(e);
-                        });
-            };
-        }
+        java.util.function.Function<List<Msg>, Flux<StreamChunk>> segmentBuilder =
+                msgs -> handler.stream(agentConfig, msgs, userPrompt, agentRuntime);
 
         // 续跑段循环（v3.14 批次 3.1 Stop continue + 3.2 转向消息共享预算）：
         // 段完成后优先消费转向、其次咨询 Stop 钩子，CONTINUE 则并入产出与指令再跑一段；
@@ -1589,7 +1627,98 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
     private String responseTextOf(Msg agentResponse) {
         return agentResponse.getTextContent() != null
                 ? agentResponse.getTextContent()
-                : "Agent 执行完成，但未返回有效响应";
+                : AgentTypeHandler.EMPTY_RESPONSE_TEXT;
+    }
+
+    // ==================== 内置 Agent 类型 ====================
+
+    /**
+     * ReAct（默认类型）：有 failover 链时逐个 Provider 尝试，否则单模型循环
+     */
+    private final class ReactHandler implements AgentTypeHandler {
+
+        @Override
+        public String type() {
+            return AgentTypeRegistry.DEFAULT_TYPE;
+        }
+
+        @Override
+        public Msg execute(AgentConfig config, List<Msg> messages, AgentRuntime runtime) {
+            // 检查是否有 failover 链
+            List<AgentConfig.FallbackProvider> fallbacks = config.getLlmConfig() != null
+                    ? config.getLlmConfig().getFallbackProviders() : null;
+
+            if (fallbacks != null && !fallbacks.isEmpty()) {
+                return executeWithFailoverChain(config, messages, fallbacks);
+            }
+            ModelInput input = ModelInput.of(config, messages);
+            ReActAgent agent = createReActAgent(config, input.systemPrompt());
+            return llmResilience.execute("agent-call",
+                    () -> injectTraceContext(agent.call(input.conversation())).block());
+        }
+
+        @Override
+        public Flux<StreamChunk> stream(AgentConfig config, List<Msg> messages, String userPrompt,
+                                         AgentRuntime runtime) {
+            // ReAct 流式（上下文溢出时紧急压缩后重试一次）
+            boolean overflowRetryEnabled = agentProperties.getMemory().getCompression()
+                    .getMaxOverflowRetries() > 0;
+            // 订阅 AgentScope 细粒度事件流（streamEvents）：正文/思考/工具调用/工具结果各自独立成事件
+            ModelInput input = ModelInput.of(config, messages);
+            ReActAgent agent = createReActAgent(config, input.systemPrompt());
+            return projectChunks(agent.streamEvents(input.conversation()))
+                    .onErrorResume(e -> {
+                        if (overflowRetryEnabled && isContextOverflow(e) && messages.size() > 3) {
+                            log.warn("流式上下文溢出（{}），紧急压缩后重试", e.getMessage());
+                            // 压缩产生的 SYSTEM 摘要段同样折进系统提示
+                            ModelInput retryInput = ModelInput.of(config, emergencyCompact(messages));
+                            ReActAgent retryAgent = createReActAgent(config, retryInput.systemPrompt());
+                            return projectChunks(retryAgent.streamEvents(retryInput.conversation()));
+                        }
+                        return Flux.error(e);
+                    });
+        }
+    }
+
+    /**
+     * Plan-Execute：Planner → Executor → Summarizer；流式走 PlanExecuteAgent 的组合流
+     */
+    private final class PlanAndExecuteHandler implements AgentTypeHandler {
+
+        @Override
+        public String type() {
+            return "planandexecute";
+        }
+
+        @Override
+        public Msg execute(AgentConfig config, List<Msg> messages, AgentRuntime runtime) {
+            return executePlanAndExecute(config, messages);
+        }
+
+        @Override
+        public Flux<StreamChunk> stream(AgentConfig config, List<Msg> messages, String userPrompt,
+                                         AgentRuntime runtime) {
+            return buildPlanExecuteStreamFlux(config, userPrompt, messages);
+        }
+    }
+
+    /**
+     * MultiAgent：Supervisor 路由 → 专家执行 → 汇总
+     *
+     * <p>流式沿用默认实现（工作线程上同步执行、最终回复整段到达）。此前流式路径没有这一支，
+     * MultiAgent 类型的 Agent 从聊天 / OpenAI 兼容 / AG-UI 入口进来时静默按 ReAct 执行、专家配置被忽略。
+     */
+    private final class MultiAgentHandler implements AgentTypeHandler {
+
+        @Override
+        public String type() {
+            return "multiagent";
+        }
+
+        @Override
+        public Msg execute(AgentConfig config, List<Msg> messages, AgentRuntime runtime) {
+            return executeMultiAgent(config, messages);
+        }
     }
 
     /**
@@ -1774,21 +1903,12 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
      * 从 AgentScope 响应中提取 Token 使用量
      */
     private ExecuteResult.TokenUsage extractTokenUsage(Msg response) {
-        try {
-            io.agentscope.core.model.ChatUsage usage = response.getChatUsage();
-            if (usage != null) {
-                ExecuteResult.TokenUsage tokenUsage = new ExecuteResult.TokenUsage();
-                tokenUsage.setPromptTokens(usage.getInputTokens());
-                tokenUsage.setCompletionTokens(usage.getOutputTokens());
-                tokenUsage.setTotalTokens(usage.getTotalTokens());
-                log.debug("Token 使用量: input={}, output={}, total={}",
-                        usage.getInputTokens(), usage.getOutputTokens(), usage.getTotalTokens());
-                return tokenUsage;
-            }
-        } catch (Exception e) {
-            log.debug("提取 Token 使用量失败: {}", e.getMessage());
+        ExecuteResult.TokenUsage tokenUsage = ExecuteResult.TokenUsage.of(response);
+        if (tokenUsage != null) {
+            log.debug("Token 使用量: input={}, output={}, total={}",
+                    tokenUsage.getPromptTokens(), tokenUsage.getCompletionTokens(), tokenUsage.getTotalTokens());
         }
-        return null;
+        return tokenUsage;
     }
 
     /**

@@ -27,7 +27,6 @@ import io.agentscope.core.event.UserConfirmResultEvent;
 import io.agentscope.core.message.Msg;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolUseBlock;
-import io.agentscope.core.model.ChatUsage;
 import io.lumina.agent.model.ExecuteResult;
 
 import java.util.ArrayList;
@@ -363,19 +362,7 @@ public final class AgentEventTranslator {
      * 从 AgentScope 响应中提取 Token 用量
      */
     static ExecuteResult.TokenUsage extractTokenUsage(Msg message) {
-        try {
-            ChatUsage usage = message != null ? message.getChatUsage() : null;
-            if (usage != null) {
-                ExecuteResult.TokenUsage tokenUsage = new ExecuteResult.TokenUsage();
-                tokenUsage.setPromptTokens(usage.getInputTokens());
-                tokenUsage.setCompletionTokens(usage.getOutputTokens());
-                tokenUsage.setTotalTokens(usage.getTotalTokens());
-                return tokenUsage;
-            }
-        } catch (Exception e) {
-            // 提取失败不影响主流程
-        }
-        return null;
+        return ExecuteResult.TokenUsage.of(message);
     }
 
     private static boolean hasText(String value) {

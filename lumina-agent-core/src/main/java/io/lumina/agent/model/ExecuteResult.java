@@ -1,5 +1,7 @@
 package io.lumina.agent.model;
 
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.model.ChatUsage;
 import lombok.Data;
 
 import java.io.Serializable;
@@ -74,6 +76,27 @@ public class ExecuteResult implements Serializable {
          * 总 Token 数
          */
         private Integer totalTokens;
+
+        /**
+         * 从 AgentScope 响应中提取 Token 用量
+         *
+         * @return 响应没有用量（或提取失败）返回 null，不影响主流程
+         */
+        public static TokenUsage of(Msg message) {
+            try {
+                ChatUsage usage = message != null ? message.getChatUsage() : null;
+                if (usage == null) {
+                    return null;
+                }
+                TokenUsage tokenUsage = new TokenUsage();
+                tokenUsage.setPromptTokens(usage.getInputTokens());
+                tokenUsage.setCompletionTokens(usage.getOutputTokens());
+                tokenUsage.setTotalTokens(usage.getTotalTokens());
+                return tokenUsage;
+            } catch (Exception e) {
+                return null;
+            }
+        }
     }
 
     /**

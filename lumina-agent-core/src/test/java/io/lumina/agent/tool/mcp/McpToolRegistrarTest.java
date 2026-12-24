@@ -72,9 +72,11 @@ class McpToolRegistrarTest {
         // when: 触发注册
         registrar.onApplicationReady();
 
-        // then: registerToolDefinition 被调用 2 次
+        // then: registerToolDefinition 被调用 2 次，来源标为 mcp:<server>
         ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
-        verify(enhancedToolManager, times(2)).registerToolDefinition(captor.capture());
+        ArgumentCaptor<String> sourceCaptor = ArgumentCaptor.forClass(String.class);
+        verify(enhancedToolManager, times(2)).registerToolDefinition(captor.capture(), sourceCaptor.capture());
+        assertThat(sourceCaptor.getAllValues()).containsOnly("mcp:test-server");
 
         List<ToolDefinition> registered = captor.getAllValues();
         assertThat(registered).hasSize(2);
@@ -96,7 +98,7 @@ class McpToolRegistrarTest {
         registrar.onApplicationReady();
 
         // then: 不注册任何工具，不抛异常
-        verify(enhancedToolManager, never()).registerToolDefinition(any());
+        verify(enhancedToolManager, never()).registerToolDefinition(any(), any());
     }
 
     @Test
@@ -113,7 +115,7 @@ class McpToolRegistrarTest {
         registrar.onApplicationReady();
 
         // then
-        verify(enhancedToolManager, never()).registerToolDefinition(any());
+        verify(enhancedToolManager, never()).registerToolDefinition(any(), any());
     }
 
     @Test
@@ -137,7 +139,7 @@ class McpToolRegistrarTest {
 
         // then: 只注册有名称的工具
         ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
-        verify(enhancedToolManager, times(1)).registerToolDefinition(captor.capture());
+        verify(enhancedToolManager, times(1)).registerToolDefinition(captor.capture(), eq("mcp:server"));
         assertThat(captor.getValue().getName()).isEqualTo("mcp__server__valid");
     }
 
@@ -150,7 +152,7 @@ class McpToolRegistrarTest {
         registrar.onApplicationReady();
 
         // then
-        verify(enhancedToolManager, never()).registerToolDefinition(any());
+        verify(enhancedToolManager, never()).registerToolDefinition(any(), any());
     }
 
     // ==================== 工具调用链路 ====================
@@ -314,7 +316,7 @@ class McpToolRegistrarTest {
 
         // then: 注册的 ToolDefinition 的 parameters 是合法 JSON Schema
         ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
-        verify(enhancedToolManager).registerToolDefinition(captor.capture());
+        verify(enhancedToolManager).registerToolDefinition(captor.capture(), anyString());
         String params = captor.getValue().getParameters();
         assertThat(params).contains("\"type\":\"object\"");
         assertThat(params).contains("\"query\"");
@@ -340,7 +342,7 @@ class McpToolRegistrarTest {
         registrar.onApplicationReady();
 
         ArgumentCaptor<ToolDefinition> captor = ArgumentCaptor.forClass(ToolDefinition.class);
-        verify(enhancedToolManager).registerToolDefinition(captor.capture());
+        verify(enhancedToolManager).registerToolDefinition(captor.capture(), anyString());
         return captor.getValue();
     }
 

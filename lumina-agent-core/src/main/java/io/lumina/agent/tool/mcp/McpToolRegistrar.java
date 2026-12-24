@@ -138,7 +138,8 @@ public class McpToolRegistrar {
         definition.setReadOnlyHint(extractReadOnlyHint(mcpTool));
 
         try {
-            enhancedToolManager.registerToolDefinition(definition);
+            // 来源记为 mcp:<server>：注册表里看得出每个工具来自哪个 MCP Server
+            enhancedToolManager.registerToolDefinition(definition, "mcp:" + serverName);
             return true;
         } catch (Throwable e) {
             log.warn("注册 MCP 工具 [{}] 失败: {}", registeredName, e.getMessage(), e);

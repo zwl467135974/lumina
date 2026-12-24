@@ -1,13 +1,19 @@
 package io.lumina.agent.model;
 
+import io.agentscope.core.model.Model;
 import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.model.AgentConfig.LLMConfig;
+import io.lumina.agent.plugin.Disposable;
+import io.lumina.agent.plugin.Namespace;
 import io.lumina.common.exception.SystemException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 
 /**
  * ChatModelFactory 单元测试
@@ -205,5 +211,107 @@ class ChatModelFactoryTest {
 
         var model = factory.create(config, defaults, "fallback-key");
         assertThat(model).isNotNull();
+    }
+
+    // ==================== 模型提供者注册表 ====================
+
+    @Test
+    void builtinProtocolsAreRegisteredAtConstruction() {
+        assertThat(factory.providers().types()).containsExactlyInAnyOrder(
+                "anthropic", "claude", "dashscope", "gemini", "google", "ollama", "openai");
+        assertThat(factory.providers().entries())
+                .allMatch(entry -> ModelProviderRegistry.BUILTIN_SOURCE.equals(entry.source()));
+        // 别名与正名共用同一个提供者
+        assertThat(factory.providers().find("CLAUDE")).isSameAs(factory.providers().find("anthropic"));
+        assertThat(factory.providers().find("google")).isSameAs(factory.providers().find("GEMINI"));
+    }
+
+    @Test
+    void registeredProviderRoutesItsTypeCaseInsensitively() {
+        Model custom = mock(Model.class);
+        factory.registerProvider("acme", (config, defaults, apiKey, modelName) -> {
+            assertThat(apiKey).isEqualTo("k1");
+            assertThat(modelName).isEqualTo("acme-1");
+            return custom;
+        }, "test-plugin");
+        LLMConfig config = new LLMConfig();
+        config.setModelType("Acme");
+        config.setModelName("acme-1");
+
+        assertThat(factory.create(config, defaults, "k1")).isSameAs(custom);
+        assertThat(factory.providers().entries()).filteredOn(entry -> entry.key().equals("acme"))
+                .extracting(Namespace.Entry::source).containsExactly("test-plugin");
+    }
+
+    @Test
+    void disposingAProviderRemovesItsType() {
+        Disposable handle = factory.registerProvider("acme", (config, defaults, apiKey, modelName) -> mock(Model.class),
+                "test-plugin");
+        LLMConfig config = new LLMConfig();
+        config.setModelType("acme");
+        assertThat(factory.create(config, defaults, "k")).isNotNull();
+
+        handle.dispose();
+
+        assertThatThrownBy(() -> factory.create(config, defaults, "k"))
+                .isInstanceOf(SystemException.class)
+                .hasMessageContaining("不支持的模型类型: acme");
+        handle.dispose();
+    }
+
+    @Test
+    void providerCanOverrideABuiltinAndTheBuiltinResurfaces() {
+        Model replacement = mock(Model.class);
+        Disposable handle = factory.registerProvider("ollama",
+                (config, defaults, apiKey, modelName) -> replacement, "test-plugin");
+        LLMConfig config = new LLMConfig();
+        config.setModelType("Ollama");
+        config.setModelName("llama3");
+        config.setBaseUrl("http://localhost:11434");
+
+        assertThat(factory.create(config, defaults, "k")).isSameAs(replacement);
+
+        handle.dispose();
+
+        Model builtin = factory.create(config, defaults, "k");
+        assertThat(builtin).isNotSameAs(replacement);
+        assertThat(builtin.getModelName()).isEqualTo("llama3");
+    }
+
+    @Test
+    void presetAliasIsAdoptedOnFirstUse() {
+        LLMConfig config = new LLMConfig();
+        config.setModelType("GLM");
+        config.setModelName("glm-4-flash");
+        config.setApiKey("k");
+        assertThat(factory.providers().find("glm")).isNull();
+
+        Model model = factory.create(config, defaults, "fallback");
+
+        assertThat(model).isNotNull();
+        assertThat(factory.providers().find("glm")).isInstanceOf(OpenAiCompatiblePresetProvider.class);
+        assertThat(factory.providers().entries()).filteredOn(entry -> entry.key().equals("glm"))
+                .extracting(Namespace.Entry::source).containsExactly(ModelProviderRegistry.PRESET_SOURCE);
+        // 已登记的预设不再重复登记
+        assertThat(factory.create(config, defaults, "fallback")).isNotNull();
+        assertThat(factory.providers().entries()).filteredOn(entry -> entry.key().equals("glm")).hasSize(1);
+    }
+
+    @Test
+    void unknownTypeListsRegisteredAndPresetTypesInOrder() {
+        LLMConfig config = new LLMConfig();
+        config.setModelType("bad-type");
+
+        assertThatThrownBy(() -> factory.create(config, defaults, "key"))
+                .satisfies(error -> {
+                    String message = error.getMessage();
+                    assertThat(message).contains("可用的类型: ");
+                    String listed = message.substring(message.indexOf("可用的类型: ") + "可用的类型: ".length());
+                    List<String> types = List.of(listed.split("/"));
+                    // 排序去重后的清单：内置协议与预设别名都在
+                    assertThat(types).isSorted().doesNotHaveDuplicates();
+                    assertThat(types).contains("anthropic", "claude", "dashscope", "ollama", "openai",
+                            "glm", "kimi", "deepseek");
+                });
     }
 }

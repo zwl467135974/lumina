@@ -1,6 +1,9 @@
 package io.lumina.agent.manager;
 
+import io.lumina.agent.plugin.Disposable;
+import io.lumina.agent.plugin.Namespace;
 import io.lumina.agent.tool.ToolDefinition;
+import io.lumina.agent.tool.ToolNamespace;
 import io.lumina.agent.util.JsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,14 +16,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.lang.reflect.Method;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 增强的工具管理器
  *
- * <p>支持工具自动发现、注册、调用和描述。
+ * <p>支持工具自动发现、注册、调用和描述。工具表是 {@link ToolNamespace}：每条登记带来源、可撤销，
+ * 生效条目变化时发出事件（执行引擎监听它清 Toolkit 缓存）。
  * <p>这是推荐使用的工具管理器，提供完整的工具管理功能。
- *
+
  * @author Lumina Team
  * @since 1.0.0
  */
@@ -30,18 +33,20 @@ import java.util.concurrent.ConcurrentHashMap;
 public class EnhancedToolManager implements IToolManager {
 
     /**
-     * 工具定义注册表
+     * 工具注册表（带来源的可逆登记）
      */
-    private final Map<String, ToolDefinition> toolDefinitions = new ConcurrentHashMap<>();
-
-    /**
-     * 工具分类索引
-     */
-    private final Map<String, Set<String>> categoryIndex = new ConcurrentHashMap<>();
+    private final ToolNamespace registry = new ToolNamespace();
 
     private static final com.fasterxml.jackson.databind.ObjectMapper objectMapper = JsonUtils.OBJECT_MAPPER;
 
     private final ApplicationContext applicationContext;
+
+    /**
+     * 工具注册表
+     */
+    public ToolNamespace registry() {
+        return registry;
+    }
 
     /**
      * 应用就绪后自动扫描工具
@@ -103,7 +108,7 @@ public class EnhancedToolManager implements IToolManager {
                         definition.setReadOnlyHint(Boolean.TRUE);
                     }
 
-                    registerToolDefinition(definition);
+                    registerToolDefinition(definition, ToolNamespace.ANNOTATION_SCAN_SOURCE);
                     toolCount++;
                 }
             }
@@ -113,18 +118,24 @@ public class EnhancedToolManager implements IToolManager {
     }
 
     /**
-     * 注册工具定义
+     * 注册工具定义（来源记为 {@link ToolNamespace#API_SOURCE}）
      */
     public void registerToolDefinition(ToolDefinition definition) {
-        toolDefinitions.put(definition.getName(), definition);
+        registerToolDefinition(definition, ToolNamespace.API_SOURCE);
+    }
 
-        // 更新分类索引
-        String category = definition.getCategory();
-        if (category != null && !category.isEmpty()) {
-            categoryIndex.computeIfAbsent(category, k -> new HashSet<>()).add(definition.getName());
-        }
-
-        log.info("注册工具定义: {} (分类: {})", definition.getName(), definition.getCategory());
+    /**
+     * 注册工具定义
+     *
+     * <p>同名工具可以先后登记多次，生效的是最后一次；返回的句柄撤销这次登记后露出前一次。
+     *
+     * @param source 来源（模块名 / "mcp:<server>" 等），只用于查看与排障
+     * @return 撤销这次登记的句柄
+     */
+    public Disposable registerToolDefinition(ToolDefinition definition, String source) {
+        Disposable handle = registry.register(definition.getName(), definition, source);
+        log.info("注册工具定义: {} (分类: {}, 来源: {})", definition.getName(), definition.getCategory(), source);
+        return handle;
     }
 
     @Override
@@ -167,36 +178,53 @@ public class EnhancedToolManager implements IToolManager {
      * 获取工具定义
      */
     public ToolDefinition getToolDefinition(String toolName) {
-        return toolDefinitions.get(toolName);
+        return registry.get(toolName);
     }
 
     @Override
     public boolean hasTool(String toolName) {
-        return toolDefinitions.containsKey(toolName);
+        return registry.get(toolName) != null;
     }
 
     @Override
     public Set<String> getAllToolNames() {
-        return toolDefinitions.keySet();
+        return new LinkedHashSet<>(registry.keys());
     }
 
     @Override
     public List<ToolDefinition> getAllTools() {
-        return new ArrayList<>(toolDefinitions.values());
+        List<ToolDefinition> tools = new ArrayList<>();
+        for (Namespace.Entry<ToolDefinition> entry : registry.entries()) {
+            tools.add(entry.value());
+        }
+        return tools;
     }
 
     /**
      * 根据分类获取工具
      */
     public Set<String> getToolsByCategory(String category) {
-        return categoryIndex.getOrDefault(category, Collections.emptySet());
+        Set<String> tools = new LinkedHashSet<>();
+        for (Namespace.Entry<ToolDefinition> entry : registry.entries()) {
+            if (category != null && category.equals(entry.value().getCategory())) {
+                tools.add(entry.key());
+            }
+        }
+        return tools;
     }
 
     /**
      * 获取所有分类
      */
     public Set<String> getAllCategories() {
-        return categoryIndex.keySet();
+        Set<String> categories = new LinkedHashSet<>();
+        for (Namespace.Entry<ToolDefinition> entry : registry.entries()) {
+            String category = entry.value().getCategory();
+            if (category != null && !category.isEmpty()) {
+                categories.add(category);
+            }
+        }
+        return categories;
     }
 
     /**
@@ -215,19 +243,13 @@ public class EnhancedToolManager implements IToolManager {
         return result;
     }
 
+    /**
+     * 移除工具（连同同名工具的全部登记）
+     */
     @Override
     public void removeTool(String toolName) {
-        ToolDefinition definition = toolDefinitions.remove(toolName);
-        if (definition != null && definition.getCategory() != null) {
-            Set<String> tools = categoryIndex.get(definition.getCategory());
-            if (tools != null) {
-                tools.remove(toolName);
-                if (tools.isEmpty()) {
-                    categoryIndex.remove(definition.getCategory());
-                }
-            }
-        }
-        log.info("移除工具: {}", toolName);
+        boolean removed = registry.remove(toolName);
+        log.info("移除工具: {} ({})", toolName, removed ? "已移除" : "未登记");
     }
 
     /**

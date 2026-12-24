@@ -133,7 +133,7 @@
 | MCP server 接入 | 0 处（纯配置） | 优秀 |
 | 生命周期 Hook | 1 处（实现接口 + Bean） | 优秀（但全仓库零生产实现，`hooks.enabled` 默认 false——超前设计未验证） |
 | OpenAI 兼容 LLM provider | 0-1 处（运行期预设注册） | 良好 |
-| 新协议 LLM provider | 2-3 处（switch 硬编码） | 中等 |
+| 新协议 LLM provider | 1 处（实现 `ModelProvider` 并登记；v3.15.0 之前是 switch 硬编码 2-3 处） | 优秀 |
 | 新流事件类型 | 3-4 处（词汇表主权在外部 SDK） | 差 |
 | 工作流节点类型 | 4-5 处（跨两引擎：NodeExecutor + FlowableBpmnConverter 分支 + Delegate） | 差 |
 | 入站消息通道（如飞书对话） | 2+ 处（**无 channel 抽象**） | 差 |
@@ -149,6 +149,7 @@
    `docs/zh/design/提示词语义与会话历史单一来源.md`。
 5. `Msg` 类型渗透最深：上下文构建、溢出压缩、续跑、Plan/MultiAgent 全以 `List<Msg>` 为通货——换 SDK 的改动面约 28 文件。
 6. `toolkitCache`（按 agentId、30 分钟）无"工具集全局变更 → 全部 agent 失效"机制，与运行期可增删工具的 `EnhancedToolManager` 矛盾。
+   **v3.15.0 已处理**：工具表改为带来源的注册表（`ToolNamespace`），工具集变化时执行引擎清全部 Toolkit 缓存——见 C1 落地记录。
 7. ThreadLocal/Reactor 边界：`BaseContext`（租户/会话）跨 `boundedElastic`/守护线程池不传播，靠巧合而非显式上下文传递。
 
 **12-18 增量（补一条此前未入榜、重要性上升的技术债）**：
@@ -201,6 +202,7 @@
 1. **Cordis-like 插件注册表**（自研几百行，不引 OSGi/PF4J）：
    - `Plugin.apply(PluginContext)` + 每个注册返回 disposer（**可逆 effect**，卸载按逆序回滚——Cordis 的灵魂）+ `inject(依赖服务, 回调)` 反应式激活 + 五模式事件总线（emit/waterfall/parallel/serial/bail，**waterfall 是审批/策略的天然形态**）+ scope 分层（`Map<ScopeKey, Layer>` 合并读，per-agent/per-tenant）。
    - 落点顺序：事件总线 → 工具注册表（顺带解决 toolkitCache 全局失效）→ agentType 分发注册表 → ChatModelFactory switch→registry。每一步消掉第三节"差"级接缝一处。社区已有 cordis4j 验证语义可移植。
+   - **v3.15.0 起步已落地（Q4）**：内核（可逆 effect / `inject` 反应式激活 / 带来源的命名空间 / 五模式事件总线）+ 四个落点全部接上；**分层作用域未落地**（没有真实消费者，等第一个"同一扩展点在不同租户下换实现"的需求）。设计与边界见 `docs/zh/design/C1-插件注册表起步设计方案.md`。
 2. **轨迹优先（SessionEvent 事件溯源）**：append-only 事件表（MySQL + Jackson，与 dsh JSONL 同构），铁律"模型可见即落日志"；Trace/审计/记忆/bad case 回流全部变投影。**一次解决评测、重放、合规审计四件事的地基**。不引 Axon 重框架，自建 "append + deriveMessages() 投影" 即可。
 3. **收编 5 处影子直连**：全部改走引擎或抽 `InternalLlmClient`（带预算/熔断/Trace 的薄通道）。工作量小、消灭治理盲区，优先做。
    - 12-18 增量：接口形状对齐 Spring AI 2.1（2026-11-20 GA）的决策模型 API——类型化的 yes/no、choice、score 三类调用。路由器、摘要、反思记忆、记忆整理、LLM 评委五处本质都是决策调用，按这个形状收编，将来换实现或对齐生态都不必重写。
@@ -344,6 +346,14 @@ Q3 设计文档：`docs/zh/design/D1-审计导出与AI事件视图设计方案.m
 已中断讲清"结果未知"并给出续跑入口；查看执行中的 Trace 时，事件轨迹里"写了意图还没有结果"的调用按"正在执行"展示而不是"结果未知"
 （续跑仍按中断处理）。**真实进程两阶段冒烟 53 项通过**（审批等待中的执行可查 → 审批后收尾；流式客户端中途断开 → 已中断；
 杀进程 → 重启 → 心跳过期后对账），浏览器目检亮 / 暗。设计文档：`docs/zh/design/推理链执行中可见与中断闭合.md`。
+C1 插件注册表起步已完成——内核（`io.lumina.agent.plugin`：`Plugin.apply(PluginContext)`，每次登记都是可逆 effect、卸载逆序撤销；
+`inject` 反应式激活；带来源的命名空间；五模式事件总线，语义对齐 Cordis）落到四个扩展点上：模型工厂的 switch 换成
+`ModelProvider` 注册表（别名共用同一提供者，预设由内置插件登记）；工具表换成 `ToolNamespace`，**工具集变化时清全部 Toolkit
+缓存**（补掉技术债第 6 条）；Agent 类型同步 / 流式两条路径共用一张分发注册表——**顺带修掉一个静默分叉：MultiAgent 类型
+此前从流式入口进来按 ReAct 执行、专家配置被忽略**；`GET /api/v1/agents/extensions` 查看插件与每个扩展点的登记与来源。
+**真实进程冒烟 48 项通过**（真实模型：ReAct / PlanAndExecute / MultiAgent 流式 / 未登记类型走默认 / 不支持的模型类型报出
+注册表清单）。落地中修掉三处只有测试与真实进程才看得出的问题（空回复在流式路径被静默吞掉、别名各登记一次、注入回调里
+登记的条目来源记错）。设计文档：`docs/zh/design/C1-插件注册表起步设计方案.md`。
 
 **版本原则**：每个版本必须有最终用户可感知的交付物；引擎类重构（线 C）搭车进版本，不单列版本主题。
 
