@@ -926,6 +926,42 @@ public class AgentServiceImpl implements AgentService {
      */
     private final ThreadLocal<io.lumina.agent.service.AbTestService.VariantContext> abVariantHolder = new ThreadLocal<>();
 
+    /**
+     * D5 权限范围收窄工具白名单：实际工具集 = 配置工具 ∩ 权限范围
+     *
+     * <p>空白名单在引擎里的含义是"全部已发现工具"，所以收窄的结果不能是空列表，三条规则都围着它：
+     * <ul>
+     *   <li>配置的就是"一个工具都不要"（只写 {@link AgentConfig.ToolConfig#NO_TOOLS}）：原样保留，不参与收窄</li>
+     *   <li>没配白名单（= 全部工具）：交集就是权限范围本身，按权限范围收窄</li>
+     *   <li>配了白名单但与权限范围没有交集：一个工具都不该有，写成显式的"不要工具"</li>
+     * </ul>
+     *
+     * @param configured 配置的工具白名单
+     * @param allowed    权限范围里的工具（非空）
+     * @return 收窄后的白名单
+     */
+    static java.util.List<String> narrowToolsByScope(java.util.List<String> configured, java.util.Set<String> allowed) {
+        if (AgentConfig.ToolConfig.isNoTools(configured)) {
+            return configured;
+        }
+        if (configured.isEmpty()) {
+            return allowed.stream().sorted().toList();
+        }
+        java.util.List<String> effective = configured.stream()
+                .map(String::trim).filter(allowed::contains).distinct().toList();
+        return effective.isEmpty() ? java.util.List.of(AgentConfig.ToolConfig.NO_TOOLS) : effective;
+    }
+
+    /** 权限范围文本 → 工具名集合（去空白）；一个有效工具名都没有时返回空集 */
+    static java.util.Set<String> parsePermissionScope(String permissionScope) {
+        if (!StringUtils.hasText(permissionScope)) {
+            return java.util.Set.of();
+        }
+        return java.util.Arrays.stream(permissionScope.split(","))
+                .map(String::trim).filter(s -> !s.isEmpty())
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
     private AgentConfig buildExecutionConfig(Agent agent) {
         return buildExecutionConfig(agent, null);
     }
@@ -983,17 +1019,14 @@ public class AgentServiceImpl implements AgentService {
         }
 
         // D5 权限范围：permissionScope 非空时，实际工具集 = 配置工具 ∩ 白名单（不额外限制则保持原样）
-        if (StringUtils.hasText(agent.getPermissionScope())) {
-            java.util.Set<String> allowed = java.util.Arrays.stream(agent.getPermissionScope().split(","))
-                    .map(String::trim).filter(s -> !s.isEmpty())
-                    .collect(java.util.stream.Collectors.toSet());
+        java.util.Set<String> allowed = parsePermissionScope(agent.getPermissionScope());
+        if (!allowed.isEmpty()) {
             java.util.List<String> configured = config.getToolConfig() != null && config.getToolConfig().getTools() != null
                     ? config.getToolConfig().getTools() : java.util.List.of();
-            java.util.List<String> effective = configured.stream()
-                    .map(String::trim).filter(allowed::contains).distinct().toList();
-            if (effective.size() < configured.size()) {
+            java.util.List<String> effective = narrowToolsByScope(configured, allowed);
+            if (!effective.equals(configured)) {
                 log.info("Agent 权限范围收窄工具集: agentId={}, configured={}, effective={}",
-                        agent.getAgentId(), configured.size(), effective.size());
+                        agent.getAgentId(), configured.isEmpty() ? "全部工具" : configured, effective);
             }
             AgentConfig.ToolConfig scoped = new AgentConfig.ToolConfig();
             scoped.setTools(new java.util.ArrayList<>(effective));
@@ -1001,6 +1034,8 @@ public class AgentServiceImpl implements AgentService {
                 scoped.setEnableAll(config.getToolConfig().getEnableAll());
             }
             config.setToolConfig(scoped);
+        } else if (StringUtils.hasText(agent.getPermissionScope())) {
+            log.warn("Agent 权限范围里没有有效的工具名，按不额外限制处理: agentId={}", agent.getAgentId());
         }
 
         // 解析子 Agent 配置（MultiAgent 模式）

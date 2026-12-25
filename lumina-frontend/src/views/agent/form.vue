@@ -75,6 +75,10 @@
         </el-form-item>
 
         <el-divider content-position="left">{{ t('agent.form.llmConfig') }}</el-divider>
+        <!-- 没有专属配置的 Agent 运行时用全局默认：这一节显示的是表单默认值，不改就不会提交 -->
+        <div v-if="isEdit && !hasOwnLlmConfig" class="form-tip form-tip--section" data-testid="llm-inherit-tip">
+          {{ t('agent.form.llmInheritGlobal') }}
+        </div>
 
         <el-form-item :label="t('agent.form.provider')" prop="llmConfig.provider">
           <el-select
@@ -101,7 +105,7 @@
           <el-input
             v-model="formData.llmConfig.apiKey"
             type="password"
-            :placeholder="t('agent.form.apiKeyPlaceholder')"
+            :placeholder="isEdit ? t('agent.form.apiKeyKeep') : t('agent.form.apiKeyPlaceholder')"
             show-password
           />
         </el-form-item>
@@ -186,11 +190,19 @@
 
         <el-form-item :label="t('agent.form.availableTools')">
           <el-checkbox-group v-model="selectedTools">
+            <!-- 与具体的工具互斥：勾上它 = 一个工具都不注册（空白名单在后端的含义是"全部工具"，表达不了"不要"） -->
+            <el-checkbox :value="NO_TOOLS" data-testid="no-tools-option">
+              <div style="margin-left: 8px">
+                <div>{{ t('agent.form.noTools') }}</div>
+                <div style="color: var(--lumina-text-muted); font-size: 12px">{{ t('agent.form.noToolsHint') }}</div>
+              </div>
+            </el-checkbox>
             <el-checkbox
               v-for="tool in availableTools"
               :key="tool.name"
               :label="tool.name"
               :value="tool.name"
+              :disabled="noToolsSelected"
             >
               <div style="margin-left: 8px">
                 <div>{{ tool.label }}</div>
@@ -267,6 +279,7 @@ import { getActivePrompt, type PromptVO } from '@/api/modules/prompt'
 import { getTools, type ToolDefinitionVO } from '@/api/modules/tools'
 import { listKnowledgeBases } from '@/api/modules/knowledge-base'
 import type { CreateAgentDTO, UpdateAgentDTO } from '@/types/api'
+import { toToolList, toLlmFormValues, toLlmPayload, llmSnapshot, type PersistedLlmValues } from './formModel'
 import PageHeader from '@/components/common/PageHeader.vue'
 
 const route = useRoute()
@@ -285,7 +298,23 @@ const currentPrompt = ref<PromptVO | null>(null)
 
 const availableTools = ref<ToolDefinitionVO[]>([])
 
+/**
+ * 工具白名单里的特殊值：只有这一项时表示"一个工具都不注册"——只做知识问答、不碰任何工具的 Agent
+ * （一个都不勾选的含义是"全部可用工具"）。与后端 `AgentConfig.ToolConfig.NO_TOOLS` 一致
+ */
+const NO_TOOLS = 'none'
+
 const selectedTools = ref<string[]>([])
+
+const noToolsSelected = computed(() => selectedTools.value.includes(NO_TOOLS))
+
+// "不使用任何工具"与具体工具互斥：之前勾着"不要工具"、现在又勾了具体工具 → 去掉"不要工具"；
+// 之前勾着具体工具、现在又勾了"不要工具" → 只留"不要工具"
+watch(selectedTools, (tools, previous) => {
+  const realTools = tools.filter(name => name !== NO_TOOLS)
+  if (!tools.includes(NO_TOOLS) || realTools.length === 0) return
+  selectedTools.value = (previous ?? []).includes(NO_TOOLS) ? realTools : [NO_TOOLS]
+})
 
 // 表单数据
 const formData = reactive({
@@ -304,10 +333,18 @@ const formData = reactive({
     presencePenalty: 0,
     fallbackProviders: [] as Array<{ modelType: string; modelName: string; apiKey: string; baseUrl: string }>
   },
-  tools: [] as string[],
   rateLimit: 0,
   maxConcurrent: 0
 })
+
+// 编辑时回填后记下模型配置这一节（只比请求 DTO 带得走的字段）：没改过就不提交——
+// 接口回显的 Key 是脱敏值，原样带回等于用空 Key 覆盖；没有专属配置的 Agent 也会因此被写成表单默认值
+const hasOwnLlmConfig = ref(false)
+const loadedLlmSnapshot = ref('')
+const persistedLlmValues = (): PersistedLlmValues => {
+  const { fallbackProviders, ...values } = formData.llmConfig
+  return values
+}
 
 const availableKbs = ref<Array<{ id: number; name: string }>>([])
 const selectedKbIds = ref<number[]>([])
@@ -340,7 +377,8 @@ const loadTools = async () => {
   }
 }
 
-const formRules: FormRules = {
+// API Key 只在创建时必填：编辑时接口回显的是脱敏值，留空表示沿用已保存的 Key（没有专属配置的沿用全局 Key）
+const formRules = computed<FormRules>(() => ({
   agentName: [
     { required: true, message: () => t('agent.form.nameRequired'), trigger: 'blur' }
   ],
@@ -353,10 +391,10 @@ const formRules: FormRules = {
   'llmConfig.modelName': [
     { required: true, message: () => t('agent.form.modelNameRequired'), trigger: 'blur' }
   ],
-  'llmConfig.apiKey': [
-    { required: true, message: () => t('agent.form.apiKeyRequired'), trigger: 'blur' }
-  ]
-}
+  'llmConfig.apiKey': isEdit.value
+    ? []
+    : [{ required: true, message: () => t('agent.form.apiKeyRequired'), trigger: 'blur' }]
+}))
 
 // 加载 Agent 详情
 const loadAgentDetail = async () => {
@@ -371,16 +409,17 @@ const loadAgentDetail = async () => {
     formData.agentType = agent.agentType
     formData.description = agent.description || ''
 
-    // 加载 LLM 配置
-    if (agent.llmConfig) {
-      Object.assign(formData.llmConfig, agent.llmConfig)
-    }
+    // 回包的 tools 是逗号分隔的文本
+    selectedTools.value = toToolList(agent.tools)
 
-    // 加载工具列表
-    if (agent.tools) {
-      selectedTools.value = agent.tools
-      formData.tools = agent.tools
+    // 回包的 llmConfig 是 JSON 文本；解析不出来（没有专属配置）时保持表单默认值
+    const llmValues = toLlmFormValues(agent.llmConfig)
+    hasOwnLlmConfig.value = llmValues !== null
+    if (llmValues) {
+      Object.assign(formData.llmConfig, llmValues)
     }
+    formData.llmConfig.apiKey = ''
+    loadedLlmSnapshot.value = llmSnapshot(persistedLlmValues())
 
     // 回填知识库挂载 / 限流 / 并发
     selectedKbIds.value = agent.knowledgeBaseIds || []
@@ -404,21 +443,25 @@ const handleSubmit = async () => {
       submitting.value = true
       try {
         // 准备提交数据
-        const submitData: any = {
+        const submitData: CreateAgentDTO | UpdateAgentDTO = {
           agentName: formData.agentName,
           agentType: formData.agentType,
           description: formData.description,
-          llmConfig: formData.llmConfig,
           tools: selectedTools.value,
           knowledgeBaseIds: selectedKbIds.value,
           rateLimit: formData.rateLimit,
           maxConcurrent: formData.maxConcurrent
         }
+        // 编辑时模型配置这一节没改过就不带
+        if (!isEdit.value || llmSnapshot(persistedLlmValues()) !== loadedLlmSnapshot.value) {
+          submitData.llmConfig = toLlmPayload(persistedLlmValues())
+        }
 
         if (isEdit.value) {
-          await updateAgent(agentId.value, submitData as UpdateAgentDTO)
+          await updateAgent(agentId.value, submitData)
           ElMessage.success(t('common.updateSuccess'))
         } else {
+          // 走到这里 agentName / agentType 已通过必填校验
           await createAgent(submitData as CreateAgentDTO)
           ElMessage.success(t('common.createSuccess'))
         }
@@ -473,6 +516,11 @@ watch(() => formData.agentType, () => {
     font-size: 12px;
     color: var(--lumina-text-muted);
     margin-top: 4px;
+  }
+  // 整节的说明（不挂在某个字段下面）
+  .form-tip--section {
+    margin: 0 0 16px;
+    line-height: 1.6;
   }
   .fallback-row {
     display: flex;

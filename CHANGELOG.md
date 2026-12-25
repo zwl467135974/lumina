@@ -899,6 +899,45 @@
   `vue-tsc --noEmit` 与 `vite build` 通过
 - 排查明细、改造清单与验证步骤见 `docs/zh/deployment/信创环境适配指南.md`
 
+#### 行业包样例 ×2（数字员工：政务服务 / 银行信贷）+ "一个工具都不用"
+
+- **范围**：路线图里的"数字员工行业包 1-2 个"。本次交付包格式、安装 / 卸载脚本与两个**随机抽取**的样例——
+  `packs/gov-service-guide`（政务小助：办事指南问答，不使用任何工具）与 `packs/bank-credit-precheck`（信贷预审助手：对公信贷
+  资料预审，只用计算工具）。包里的机构、城市、材料、清单、指标口径**全部是虚构的样例数据**，不代表任何真实政策或制度
+- **包 = 若干数字员工**：每个角色带职责（系统提示，名称 = Agent 类型，经 Prompt 管理发布）、工具白名单（角色包 → 分享中心 →
+  Agent）、身份（用途 + 权限范围，D5）、评测集与发布门禁（D3）、预算规则、技能。`scripts/packs/pack.sh install|check|uninstall|list`
+  一步到位，每创建一样资源就记进状态文件，中途失败也能卸干净
+- **白名单支持"一个工具都不用"**（`lumina-agent-core`）：空白名单在引擎里的含义是"全部已发现工具"，只做问答的 Agent 此前
+  没法声明"不要工具"（没人值守的执行里模型会去调要审批的工具，卡到超时）。白名单只写 `none` 即不注册任何工具
+  （`AgentConfig.ToolConfig.NO_TOOLS`），编辑表单「可用工具」第一项就是它（与具体工具互斥）
+- **D5 权限范围的两处失效**（`lumina-business-agent`）：收窄 = 配置工具 ∩ 权限范围，而"没配白名单"与"交集为空"在引擎里都是
+  空列表 = 全部工具——没配工具白名单的 Agent（大多数 Agent 的默认状态）权限范围完全不生效；白名单与权限范围没有交集时反而
+  放大成全部工具。现在：没配白名单按权限范围收窄，交集为空写成显式的 `none`；权限范围里没有有效工具名按"不额外限制"处理并告警。
+  **行为变化**：此前给没配白名单的 Agent 设过权限范围的，升级后开始真正生效
+- **删除 Prompt 后无法重建同名 Prompt**（`lumina-business-agent`）：唯一键 `uk_name_version(name, version)` 不看逻辑删除，创建时
+  版本号固定写 1、新建版本只看未删除的行——删除后重建 / 新建版本都撞在已删除的行上，接口一直报"数据库操作失败"。版本号改为
+  同名 Prompt（含已删除、跨租户）的最大版本 + 1（`PromptMapper.selectMaxVersionIncludingDeleted`），顺带去掉了这里的 `.last("LIMIT 1")`
+- **Agent 编辑页回显与保存**（`lumina-frontend` + `lumina-business-agent`）：接口回包的 `tools` 是逗号分隔文本、`llmConfig` 是 JSON
+  文本，表单直接当数组 / 对象用——已保存的工具与模型配置都不回显，保存时把整份表单默认值（gpt-4 + 脱敏后的空 Key）写回去。
+  现在 `views/agent/formModel.ts` 在回包与表单之间换算；模型配置一节没改过就不提交（继承全局模型配置的 Agent 不会被写成表单
+  默认值，并在表单里明确提示"运行时使用全局默认"）；编辑时 API Key 不再必填，改了配置但没重新输入 Key 时后端沿用已保存的 Key
+  （`AgentController.keepSavedApiKey`）；更新接口 `tools` 传空数组 = 恢复为全部可用工具，不传 = 不改
+- **评测门禁的失败原因**：取整到整数百分点后会与门槛显示成同一个数的值保留两位小数（"通过率 66.67% 低于门禁要求 67%"，
+  此前是"67% 低于 67%"）
+- 文档：`docs/zh/guides/行业包与数字员工样例.md`（包格式、写新包、权限范围语义、验证记录、已知边界）、`packs/README.md`；
+  D5 设计文档补权限范围的三条规则；技术债清单新增 A29–A35
+- 测试：新增 `AgentControllerUpdateTest`（8）、`views/agent/__tests__/formModel.test.ts`（12）、`AgentServiceImplToolScopeTest`（7）、
+  `PromptServiceIntegrationTest` +3（真实 MySQL：删除后重建、跳过已删除版本、跨租户版本序列）、`PromptServiceImplTest` +2、
+  `EvalGateServiceImplTest` +1、`DefaultAgentExecutionEngineToolkitTest` +2、`views/agent/__tests__/form.test.ts` +6（按接口真实形态 mock）
+- 验证：真实进程——两个包安装（落库逐项核对）→ 评测门禁（真实模型，两轮各 5/5 通过）→ 在线执行（政务小助零工具、按提示词结构
+  作答；信贷助手「模型 → `util.calculate` → 模型」得出 60.00%）→ 卸载 → 重装；引擎日志「成功注册 0 个 / 1 个」；权限范围
+  A/B（没配白名单 + 范围 → 只注册范围内的 1 个；白名单与范围无交集 → 0 个）；浏览器——编辑表单亮 / 暗目检（「不使用任何工具」
+  回显为勾选、具体工具禁用），真实保存两次（改描述：不带没改过的模型配置；只改模型名称：已保存的 Key 保留）。数据还原到开工前基线
+- 全量回归：后端 `mvn test` 2404 项运行（14 跳过，0 失败；上一基线 2381）；前端 vitest 55 文件 / 520 项通过（上一基线 54 文件 / 500 项），`vue-tsc --noEmit` 与
+  `vite build` 通过
+- 边界：包内容是虚构样例；技能不按 Agent 绑定且目录注入默认关闭；知识库路径没有验证（模型 Key 下没有向量模型）；安装脚本只在
+  单体模式下实测
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

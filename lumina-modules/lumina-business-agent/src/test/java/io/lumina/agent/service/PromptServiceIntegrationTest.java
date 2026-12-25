@@ -28,6 +28,9 @@ class PromptServiceIntegrationTest extends BaseIntegrationTest {
     @Autowired
     private PromptService promptService;
 
+    @Autowired
+    private io.lumina.agent.infrastructure.mapper.PromptMapper promptMapper;
+
     private static final Long TEST_TENANT_ID = 9001L;
     private static final Long TEST_USER_ID = 9001L;
 
@@ -124,6 +127,53 @@ class PromptServiceIntegrationTest extends BaseIntegrationTest {
         // 同租户同名应拒绝
         assertThatThrownBy(() -> promptService.create(buildDto("test-prompt-dup", "另一个内容")))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void aDeletedPromptNameCanBeCreatedAgain() {
+        // 唯一键 uk_name_version(name, version) 不看逻辑删除：删除后重建同名 Prompt，版本号要接着已删除的往下走
+        PromptDO v1 = promptService.create(buildDto("test-prompt-recreate", "v1"));
+        promptService.delete(v1.getId());
+
+        PromptDO recreated = promptService.create(buildDto("test-prompt-recreate", "重建"));
+
+        assertThat(recreated.getVersion()).isEqualTo(2);
+        assertThat(recreated.getIsDeleted()).isEqualTo(0);
+        assertThat(promptService.getActive("test-prompt-recreate")).isNull();
+    }
+
+    @Test
+    void aNewVersionSkipsTheDeletedLatestVersion() {
+        PromptDO v1 = promptService.create(buildDto("test-prompt-skip-deleted", "v1"));
+        PromptDO v2 = promptService.newVersion(v1.getId(), buildDto("test-prompt-skip-deleted", "v2"));
+        promptService.delete(v2.getId());
+
+        // 只看未删除的版本会算出 v2，撞在已删除的 v2 上
+        PromptDO v3 = promptService.newVersion(v1.getId(), buildDto("test-prompt-skip-deleted", "v3"));
+
+        assertThat(v3.getVersion()).isEqualTo(3);
+    }
+
+    @Test
+    void aNameUsedByAnotherTenantGetsItsOwnVersionInTheSequence() {
+        // 唯一键不分租户：别的租户已有同名 v1 时，本租户的提示词落在版本序列的下一个号上
+        PromptDO other = new PromptDO();
+        other.setName("test-prompt-cross-tenant");
+        other.setVersion(1);
+        other.setContent("别的租户的 v1");
+        other.setStatus(1);
+        other.setIsActive(1);
+        other.setTenantId(TEST_TENANT_ID + 1);
+        other.setIsDeleted(0);
+        other.setCreateBy(TEST_USER_ID);
+        other.setCreateTime(java.time.LocalDateTime.now());
+        other.setUpdateTime(java.time.LocalDateTime.now());
+        promptMapper.insert(other);
+
+        PromptDO mine = promptService.create(buildDto("test-prompt-cross-tenant", "本租户"));
+
+        assertThat(mine.getVersion()).isEqualTo(2);
+        assertThat(mine.getTenantId()).isEqualTo(TEST_TENANT_ID);
     }
 
     private PromptDTO buildDto(String name, String content) {

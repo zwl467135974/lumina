@@ -1,0 +1,7 @@
+{
+  "name": "政务小助",
+  "agentType": "gov-service-guide",
+  "description": "政务服务中心办事指南引导员（行业包样例：只做知识问答，不使用任何工具）",
+  "tools": ["none"],
+  "skills": ["gov-guide-handbook"]
+}

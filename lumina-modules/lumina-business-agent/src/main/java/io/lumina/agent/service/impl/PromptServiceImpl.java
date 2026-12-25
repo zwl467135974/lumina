@@ -46,7 +46,9 @@ public class PromptServiceImpl implements PromptService {
 
         PromptDO entity = new PromptDO();
         entity.setName(dto.getName());
-        entity.setVersion(1);
+        // 版本号接着同名 Prompt 的最大版本往下走（含已删除的）：唯一键 (name, version) 不看删除标记，固定写 1 会在"删除后重建"时撞键
+        int version = promptMapper.selectMaxVersionIncludingDeleted(dto.getName()) + 1;
+        entity.setVersion(version);
         entity.setContent(dto.getContent() != null ? dto.getContent() : "");
         entity.setDescription(dto.getDescription());
         entity.setAgentType(dto.getAgentType());
@@ -60,7 +62,7 @@ public class PromptServiceImpl implements PromptService {
         entity.setIsDeleted(0);
         promptMapper.insert(entity);
 
-        log.info("Prompt 创建: name={}, version=1", dto.getName());
+        log.info("Prompt 创建: name={}, version={}", dto.getName(), version);
         return entity;
     }
 
@@ -114,13 +116,8 @@ public class PromptServiceImpl implements PromptService {
     public PromptDO newVersion(Long sourceId, PromptDTO dto) {
         PromptDO source = getById(sourceId);
 
-        LambdaQueryWrapper<PromptDO> maxVersion = new LambdaQueryWrapper<>();
-        maxVersion.eq(PromptDO::getName, source.getName());
-        maxVersion.eq(PromptDO::getTenantId, source.getTenantId());
-        maxVersion.orderByDesc(PromptDO::getVersion);
-        maxVersion.last("LIMIT 1");
-        PromptDO latest = promptMapper.selectOne(maxVersion);
-        int nextVersion = (latest != null ? latest.getVersion() : 0) + 1;
+        // 与 create 同一个口径：含已删除的版本、跨租户取最大值（最新版本被删掉后新建的版本不能撞回那个号）
+        int nextVersion = promptMapper.selectMaxVersionIncludingDeleted(source.getName()) + 1;
 
         PromptDO entity = new PromptDO();
         entity.setName(source.getName());

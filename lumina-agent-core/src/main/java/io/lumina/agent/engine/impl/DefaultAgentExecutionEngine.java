@@ -2331,8 +2331,15 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         // 如果 Agent 配置了指定工具列表，只注册这些工具
         java.util.Set<String> allowedTools = null;
         if (toolConfig != null && toolConfig.getTools() != null && !toolConfig.getTools().isEmpty()) {
-            allowedTools = new java.util.HashSet<>(toolConfig.getTools());
-            log.info("Agent 限定工具: {}", allowedTools);
+            // 显式的"一个工具都不要"（只做知识问答、不碰任何工具的 Agent）：空白名单的含义是"全部工具"，写不出来，
+            // 所以白名单里只写 none 表示不要。必须是空集而不是 null——null 就是"不过滤"
+            if (AgentConfig.ToolConfig.isNoTools(toolConfig.getTools())) {
+                allowedTools = java.util.Collections.emptySet();
+                log.info("Agent 显式不使用任何工具（白名单为 {}）", AgentConfig.ToolConfig.NO_TOOLS);
+            } else {
+                allowedTools = new java.util.HashSet<>(toolConfig.getTools());
+                log.info("Agent 限定工具: {}", allowedTools);
+            }
         } else {
             log.warn("Agent 未配置工具白名单（toolConfig.tools 为空），将注册全部已发现工具。建议显式配置白名单以限制工具暴露面");
         }

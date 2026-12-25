@@ -88,16 +88,20 @@ class DefaultAgentExecutionEngineToolkitTest {
         field.set(engine, value);
     }
 
-    private Toolkit buildToolkit(String agentType) throws Exception {
+    private Toolkit buildToolkit(String agentType, List<String> tools) throws Exception {
         AgentConfig config = new AgentConfig();
         config.setAgentId(null);
         config.setAgentType(agentType);
         AgentConfig.ToolConfig toolConfig = new AgentConfig.ToolConfig();
-        toolConfig.setTools(List.of("util.search", "util.write"));
+        toolConfig.setTools(tools);
         config.setToolConfig(toolConfig);
         Method method = DefaultAgentExecutionEngine.class.getDeclaredMethod("buildToolkit", AgentConfig.class);
         method.setAccessible(true);
         return (Toolkit) method.invoke(engine, config);
+    }
+
+    private Toolkit buildToolkit(String agentType) throws Exception {
+        return buildToolkit(agentType, List.of("util.search", "util.write"));
     }
 
     @Test
@@ -121,5 +125,19 @@ class DefaultAgentExecutionEngineToolkitTest {
         Toolkit toolkit = buildToolkit("Explore");
 
         assertThat(toolkit.getToolNames()).containsExactlyInAnyOrder("util.search", "util.write");
+    }
+
+    @Test
+    void noneAloneRegistersNoToolAtAll() throws Exception {
+        // 空白名单 = 全部工具，所以"一个工具都不要"只能靠这个特殊值；写法上大小写与空白不敏感
+        assertThat(buildToolkit("ReAct", List.of(" none ")).getToolNames()).isEmpty();
+        assertThat(buildToolkit("ReAct", List.of("NONE")).getToolNames()).isEmpty();
+    }
+
+    @Test
+    void noneNextToARealToolIsJustAnUnknownName() throws Exception {
+        // 只有单独一项才是"不要工具"：与真实工具并列时它只是一个匹配不到任何工具的名字
+        assertThat(buildToolkit("ReAct", List.of("none", "util.search")).getToolNames())
+                .containsExactly("util.search");
     }
 }

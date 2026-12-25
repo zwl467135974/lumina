@@ -49,6 +49,14 @@ DRAFT ──→ ACTIVE（写 registered_at）
 `permission_scope` 非空时，`buildExecutionConfig` 把 `AgentConfig.toolConfig.tools` 与白名单取交集
 （去重、trim；收窄时记录日志）。空/NULL 表示不额外限制（受 Agent 自身 tools 配置约束）。
 
+> **v3.15 修正（行业包落地时发现）**：引擎里"空白名单"的含义是"全部已发现工具"，所以收窄的结果不能是空列表——
+> 此前没配工具白名单的 Agent 与任何范围取交集都是空，权限范围对它完全不生效；白名单与权限范围没有交集时落成空列表，
+> 反而变成全部工具。现在的三条规则（`AgentServiceImpl.narrowToolsByScope`）：
+> ① 配置的就是"一个工具都不要"（白名单只写 `none`）：原样保留；
+> ② 没配白名单（= 全部工具）：交集就是权限范围本身；
+> ③ 配了白名单但与权限范围没有交集：写成显式的 `none`，一个工具都不注册。
+> 权限范围里一个有效工具名都没有（如只有逗号）按"不额外限制"处理并记告警。
+
 ## 3. 短期可撤销凭据
 
 ### 3.1 签发 / 列表 / 撤销（`AgentIdentityController`）

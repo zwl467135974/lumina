@@ -147,9 +147,13 @@
 - [ ] **租户表探测跑在 Flyway 之前**: 升级后首次启动时，这次迁移刚建的租户表不在启动检测结果里——`TenantLineHandlerImpl` 对检测结果里没有的表名按表名现查 `information_schema`（查不了库按含租户列处理，fail-closed）；不要改回"探测不到就放过"。新表自带 `tenant_id` 列即被租户插件接管
 - [ ] **测试上下文的租户过滤**: 集成测试用的 `AgentServiceOnlyApplication` 的 `@ComponentScan` 排除过滤器必须带 `AutoConfigurationExcludeFilter`——少了它，框架的自动配置类被当成普通配置提前注册、`@ConditionalOnBean(DataSource)` 被跳过，所有基于 `LuminaAgentApplication` 的集成测试都跑在"没有租户 SQL 过滤"的状态下
 - [ ] **冒烟脚本读库**: `mysql -B` 批量模式会把值里的反斜杠再转义一层（JSON 列解析不了，`--raw` 才行）、`CONCAT_WS` 会跳过 NULL（列数变少，可空列要 `COALESCE` 成空串）；核对脚本里"比较永远是假"的写法（NaN、拆不开的列）要把那种情况算成对不上，否则是一个空转的 PASS
-- [ ] **没人值守的执行要配工具白名单**: 异步任务 / 流式入口里模型会去调要审批的非只读工具（`util.httpRequest`、`a2a.callAgent`），卡在审批等待里直到超时；冒烟脚本建的 Agent 显式配只读白名单（`tools: ["util.calculate"]`），业务上无人值守的 Agent 同理
+- [ ] **没人值守的执行要配工具白名单**: 异步任务 / 流式入口里模型会去调要审批的非只读工具（`util.httpRequest`、`a2a.callAgent`），卡在审批等待里直到超时；冒烟脚本建的 Agent 显式配只读白名单（`tools: ["util.calculate"]`），业务上无人值守的 Agent 同理；完全不需要工具的配 `["none"]`
 - [ ] **事件流不被反向代理缓冲（信创 / 内网部署）**: 响应 Content-Type 是 `text/event-stream` 的接口由 `EventStreamBufferingFilter` 自动带 `X-Accel-Buffering: no`——新增流式接口只要 `produces = TEXT_EVENT_STREAM_VALUE`，不要各自手写响应头，也不要给普通接口加这个头；代理那一层（nginx / 东方通 / 宝兰德）还要关响应缓冲、调大空闲读超时（见 `docs/zh/deployment/信创环境适配指南.md` 3.2）
 - [ ] **SQL 不写方言（信创迁移的成本都在这里）**: 不要用 MySQL 专有函数（`NOW()` / `DATE_SUB` / `DATE_FORMAT` / `IFNULL` / `FIND_IN_SET` / `MATCH … AGAINST`）、`.last("LIMIT …")`、`DELETE … LIMIT`、多表 `UPDATE … JOIN`——日期范围在 Java 侧算好当参数传、分页走插件、批删走可改写的 `id IN (SELECT …)`；迁移脚本里的 `ON DUPLICATE KEY UPDATE` / `INSERT IGNORE` / `ON UPDATE CURRENT_TIMESTAMP` / `ADD COLUMN … AFTER` 同理能不用就不用。现有存量见 `docs/zh/deployment/信创环境适配指南.md` 第 4 节
+- [ ] **工具白名单的"空"与"全部"**: 空白名单在引擎里 = 全部已发现工具；只做问答的 Agent 配 `["none"]`（一个工具都不注册）。权限范围收窄（`narrowToolsByScope`）的结果里不能出现空列表——没配白名单按范围收窄、交集为空写成 `none`（空列表会把"收窄"变成"全部工具"）。改这两处后跑 `AgentServiceImplToolScopeTest`、`DefaultAgentExecutionEngineToolkitTest`，并在真实进程里看引擎日志「工具注册完成: 成功注册 N 个」
+- [ ] **逻辑删除 + 唯一键**: 唯一键不看 `is_deleted`——"删除后重建同名"的版本号 / 编号要接着已删除的最大值往下走（Prompt 的 `selectMaxVersionIncludingDeleted`；固定写 1 会撞在已删除的行上，接口表现为"数据库操作失败"）。给带业务唯一键的表设计逻辑删除时先想清楚这一点
+- [ ] **回包与请求体不对称的字段**: `AgentVO.tools`（逗号文本）/ `llmConfig`（JSON 文本，Key 已脱敏）与请求 DTO（数组 / 对象）不对称——前端在 `views/agent/formModel.ts` 换算，不要把回包直接塞给表单（表现为"编辑页一个工具都没勾上"）；更新时没重新输入 Key 要沿用已保存的 Key（`AgentController.keepSavedApiKey`）。单测的 mock 按接口真实形态写——mock 成数组时表单"看起来"是对的
+- [ ] **行业包**: `scripts/packs/pack.sh install|check|uninstall|list`，包格式见 `packs/README.md`。系统提示的名称 = Agent 类型（小写）；评测关键词是区分大小写的字面包含（数值只断言数字，`60%` 匹配不上 `60.00%`）；`minPassRate` 要能用整数条用例达到（3 条用例配 0.67 永远过不了）；装 / 卸载后的数据自己清——评测 Run 与门禁结论没有删除接口，要按开工前的基线直接删表
 
 ## 前端收尾检查清单
 
@@ -172,6 +176,9 @@
 - [ ] **复制到剪贴板**: 用 `copyText`（`@/utils/clipboard`），不要直接 `navigator.clipboard`——它只在 HTTPS / localhost 下存在，企业内网的纯 HTTP 部署下是 undefined（8 处复制按钮曾经全部失效，只提示"复制失败"）
 - [ ] **站内绝对地址**: 拼"完整的站内地址"（分享链接、嵌入地址、回调 / Webhook 地址、`location.href` 跳转）用 `appUrl` / `appOrigin`，不要 `window.location.origin + 路径`——应用部署在子路径下（`VITE_BASE_PATH`）时少了前缀；路由跳转用 `router.push`（自动带 base）
 - [ ] **经 Git Bash 传构建变量**: `VITE_BASE_PATH=/lumina/` 这类以 `/` 开头的值会被 MSYS 改写成 Windows 路径（`C:/Program Files/Git/lumina/`），构建出来 404——前面加 `MSYS_NO_PATHCONV=1`，或到 Linux / CI 上构建
+- [ ] **按接口真实形态写测试数据**: 回包是字符串的字段（Agent 的 `tools` 逗号文本、`llmConfig` JSON 文本）在单测里也 mock 成字符串——mock 成数组 / 对象时表单"看起来"是对的，真实页面上一个工具都没勾上、模型配置全是默认值
+- [ ] **编辑表单"没改过就不提交"**: 接口回显的是脱敏值 / 表单默认值的字段（API Key、没有专属配置的模型配置一节），提交时只带用户改过的；必填规则按创建 / 编辑分开（编辑时 Key 留空 = 沿用已保存的）。否则一次普通的编辑就把已保存的模型换成表单默认值、把 Key 清空
+- [ ] **与多选组互斥的"都不选"选项**: 放在组的第一项，选中后禁用其余项，并在选项下写清两种"空"的语义（"不使用任何工具" vs "一项都不勾选 = 全部"）；回填后要保持原值，不能被归一化成空数组
 
 ## Git 推送规则
 

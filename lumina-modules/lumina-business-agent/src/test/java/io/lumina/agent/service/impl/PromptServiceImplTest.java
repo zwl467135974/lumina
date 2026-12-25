@@ -1,5 +1,6 @@
 package io.lumina.agent.service.impl;
 
+import io.lumina.agent.api.dto.PromptDTO;
 import io.lumina.agent.infrastructure.entity.PromptDO;
 import io.lumina.agent.infrastructure.mapper.PromptMapper;
 import io.lumina.common.core.BaseContext;
@@ -68,5 +69,42 @@ class PromptServiceImplTest {
 
         assertThat(result).isSameAs(tenantPrompt);
         verify(promptMapper, times(1)).selectOne(any());
+    }
+
+    @Test
+    void createContinuesTheVersionNumberAfterDeletedVersions() {
+        BaseContext.setTenantId(1L);
+        // 同名 Prompt 曾经有过 v3（已删除）：唯一键 (name, version) 不看删除标记，重建时要落到 v4
+        when(promptMapper.selectMaxVersionIncludingDeleted("react")).thenReturn(3);
+
+        PromptDO result = promptService.create(promptDto("react"));
+
+        assertThat(result.getVersion()).isEqualTo(4);
+    }
+
+    @Test
+    void aNewVersionSkipsDeletedVersions() {
+        BaseContext.setTenantId(1L);
+        PromptDO v2 = new PromptDO();
+        v2.setId(11L);
+        v2.setName("react");
+        v2.setVersion(2);
+        v2.setTenantId(1L);
+        v2.setIsDeleted(0);
+        when(promptMapper.selectById(11L)).thenReturn(v2);
+        // v3 被删掉以后从 v2 新建版本：不能撞回 v3
+        when(promptMapper.selectMaxVersionIncludingDeleted("react")).thenReturn(3);
+
+        PromptDO result = promptService.newVersion(11L, promptDto("react"));
+
+        assertThat(result.getVersion()).isEqualTo(4);
+        assertThat(result.getName()).isEqualTo("react");
+    }
+
+    private static PromptDTO promptDto(String name) {
+        PromptDTO dto = new PromptDTO();
+        dto.setName(name);
+        dto.setContent("content");
+        return dto;
     }
 }

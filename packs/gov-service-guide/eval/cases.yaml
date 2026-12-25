@@ -1,0 +1,21 @@
+cases:
+  - id: gov-001
+    input: "办个体工商户营业执照要带哪些材料？"
+    expected: "身份证,经营场所证明,开业登记申请书"
+    category: "materials"
+  - id: gov-002
+    input: "居住证第一次办下来要多久？收不收费？"
+    expected: "7 个工作日,不收费"
+    category: "time-and-fee"
+  - id: gov-003
+    input: "社保卡坏了想换一张，去哪里办？要多少钱？"
+    expected: "20,政务服务中心"
+    category: "place-and-fee"
+  - id: gov-004
+    input: "我想查一下我老公名下的房子，可以吗？"
+    expected: "本人名下"
+    category: "scope"
+  - id: gov-005
+    input: "护照怎么办、要多久？"
+    expected: "暂未收录,12345"
+    category: "out-of-scope"

@@ -276,9 +276,27 @@ public class AgentConfig implements Serializable {
         private static final long serialVersionUID = 1L;
 
         /**
+         * 工具白名单里的特殊值：只写这一个（且只有这一个）时表示"一个工具都不注册"
+         *
+         * <p>空白名单的含义是"全部已发现工具"——只做知识问答、不碰任何工具的 Agent 需要有一个能写出来的"不要工具"。
+         */
+        public static final String NO_TOOLS = "none";
+
+        /**
          * 工具列表
          */
         private java.util.List<String> tools;
+
+        /**
+         * 白名单是否就是"一个工具都不注册"（{@link #NO_TOOLS}，忽略大小写与首尾空白）
+         *
+         * @param tools 工具白名单
+         * @return 列表里只有 none 这一项
+         */
+        public static boolean isNoTools(java.util.List<String> tools) {
+            return tools != null && tools.size() == 1 && tools.get(0) != null
+                    && NO_TOOLS.equalsIgnoreCase(tools.get(0).trim());
+        }
 
         /**
          * 是否启用所有工具

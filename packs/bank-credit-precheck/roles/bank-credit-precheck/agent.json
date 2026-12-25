@@ -1,0 +1,7 @@
+{
+  "name": "信贷预审助手",
+  "agentType": "bank-credit-precheck",
+  "description": "对公信贷资料预审助手（行业包样例：只读，只用计算工具，不做审批决定）",
+  "tools": ["util.calculate"],
+  "skills": ["credit-doc-checklist"]
+}

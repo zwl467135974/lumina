@@ -180,3 +180,11 @@
 - Observation: 页面上用了不存在的 i18n key（`common.close`）时，界面直接显示原始 key（检查结果对话框的关闭按钮），而语言包单测只校验中英文键一致、发现不了"模板里引用的 key 在语言包里不存在"；`el-dialog` 表单在 1440x900 视口下（默认 top 15vh）footer 会被挤出首屏，加 `top="5vh"` 才完整可见；真实轨迹里的内部 LLM 调用（`internal_llm:complexity-router`）会混进轨迹评分列表——筛选要在后端按 `agent_type=INTERNAL_LLM` 排除（前端拿不到足够信息判断）
 - Action: 新页面/对话框用到的每个 key 先在 zh-CN 里 grep 确认；表单类对话框统一加 `top="5vh"`；抽样 / 列表类功能在真实进程里看一遍实际数据形态（内部调用、空输出、重复项）再定型
 - Confidence: high
+
+
+## 2026-12-25 — Agent 编辑表单回显 / 保存与「不使用任何工具」选项（Q4 行业包）
+- Observation: 新增的「不使用任何工具」复选框单测全过，真实页面上却不显示为勾选——接口回包的 `tools` 是逗号分隔文本、`llmConfig` 是 JSON 文本（Key 脱敏后是 null），前端类型却按数组 / 对象声明，单测的 mock 也给的是数组。同一个根因还让编辑页：已保存的工具一个都不勾、模型配置显示成表单默认的 gpt-4、API Key 必填导致不填 Key 就改不了任何东西
+- Action: 回包 → 表单的换算收口在 `formModel.ts`（`toToolList` / `toLlmFormValues` / `toLlmPayload` / `llmSnapshot`），类型按回包的真实形态声明；编辑态模型配置一节没改过就不提交、Key 不再必填（后端没收到 Key 就沿用已保存的）；没有专属配置的 Agent 在分隔线下用弱化文字说明"运行时使用全局默认"。**单测的 mock 必须按接口真实形态写**，新增表单功能后在真实页面上打开一条已有数据看回显
+- Observation: 与一组多选框互斥的"都不选"选项（`none`）要与具体工具互斥——勾选组一次交上来的是整个新数组，勾上"都不选"后数组里同时有它和原来的具体工具，要用 watcher 按上一次的状态决定留哪边；回填时只有它一项不能被归一化成空数组（空数组在后端是"全部工具"）
+- Action: `watch(selectedTools, (now, previous))` 里按 `previous` 是否含 `none` 决定结果；选项下写清两种"空"的语义。暗色主题下分隔线标题（`el-divider` 的文字）带一块深色底，属既有样式
+- Confidence: high

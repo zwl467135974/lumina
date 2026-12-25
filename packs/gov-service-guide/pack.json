@@ -1,0 +1,35 @@
+{
+  "format": "lumina-industry-pack",
+  "version": 1,
+  "id": "gov-service-guide",
+  "industry": "政务服务",
+  "name": "政务办事指南数字员工",
+  "summary": "面向政务服务中心的办事指南引导员：回答办一件事要带什么材料、走哪些流程、要多久、收不收费、去哪里办；收录范围之外的事项如实说明并引导到 12345 或办事大厅。",
+  "disclaimer": "包里的办事指南全部是虚构的样例数据（城市「云江市」与各项材料、时限、费用均为示例），不代表任何真实地区的政策；接入真实业务前替换提示词与技能里的内容。",
+  "roles": [
+    {
+      "id": "gov-service-guide",
+      "dir": "roles/gov-service-guide",
+      "name": "政务小助",
+      "agentType": "gov-service-guide",
+      "purpose": "政务服务中心办事指南引导员：讲解办事材料、流程、时限、费用与办理地点；只读，不办理业务、不做审批承诺",
+      "permissionScope": "none",
+      "prompt": "prompts/gov-service-guide.md",
+      "promptDescription": "政务办事指南引导员系统提示（行业包样例）",
+      "eval": {
+        "name": "政务办事指南-样例评测集",
+        "description": "政务小助的办事指南问答样例：材料、时限费用、办理地点、查询范围",
+        "cases": "eval/cases.yaml",
+        "scoringMethod": "CONTAINS",
+        "threshold": 0.67,
+        "minPassRate": 0.75
+      },
+      "budget": { "periodType": "DAILY", "limitAmount": 5 }
+    }
+  ],
+  "knowledge": {
+    "name": "政务办事指南（样例）",
+    "description": "云江市四项高频事项的办事指南，虚构样例；配好向量模型后在知识库页面手动上传",
+    "documents": ["knowledge/gov-guides.md"]
+  }
+}

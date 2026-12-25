@@ -251,3 +251,5 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - ❌ Hardcode `rgba(15,23,42,*)` / `rgba(51,65,85,*)`（slate 暗色）—— 暗色残留，用 `--lumina-bg-mask` / `--lumina-border-light`
 - ❌ 直接调 `navigator.clipboard`（只在 HTTPS / localhost 下存在，内网纯 HTTP 下是 undefined）—— 复制按钮一律用 `copyText`（`@/utils/clipboard`），成功 / 失败按返回值提示
 - ❌ `window.location.origin + 路径` 拼站内地址（分享链接 / 嵌入地址 / 回调地址 / `location.href` 跳转）—— 用 `appUrl` / `appOrigin`（带部署路径 `VITE_BASE_PATH`）；路由跳转用 `router.push`
+-  把接口回包直接 `v-model` 给表单——回包与请求体不对称的字段（Agent 的 `tools` 是逗号文本、`llmConfig` 是 JSON 文本且 Key 已脱敏）要在换算层收口（`views/agent/formModel.ts`）；编辑态对回显为脱敏值 / 默认值的字段"没改过就不提交"
+-  整节的说明文字挂在某个字段下面——用 `.form-tip--section`（分隔线下一行弱化文字），字段级的提示才用 `.form-tip`

@@ -44,8 +44,10 @@ export interface AgentVO {
   agentName: string
   agentType: string
   description?: string
-  llmConfig?: LlmConfig
-  tools?: string[]
+  /** 回包是 JSON 文本（字段名 modelType，apiKey 已脱敏为 null），与请求 DTO 的对象不对称；解析见 views/agent/formModel.ts */
+  llmConfig?: string
+  /** 回包是逗号分隔的文本；请求 DTO 传的是数组 */
+  tools?: string
   knowledgeBaseIds?: number[]
   rateLimit?: number
   maxConcurrent?: number
@@ -59,6 +61,7 @@ export interface CreateAgentDTO {
   agentType: string
   description?: string
   llmConfig?: LlmConfig
+  /** 空数组在后端是"全部可用工具"；一个工具都不用传 ['none'] */
   tools?: string[]
   knowledgeBaseIds?: number[]
   rateLimit?: number
@@ -70,7 +73,11 @@ export interface UpdateAgentDTO {
   agentType?: string
   description?: string
   llmConfig?: LlmConfig
+  /** 不传 = 不改；传空数组 = 恢复为全部可用工具 */
   tools?: string[]
+  knowledgeBaseIds?: number[]
+  rateLimit?: number
+  maxConcurrent?: number
   status?: number
 }
 

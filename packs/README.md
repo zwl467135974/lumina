@@ -1,0 +1,74 @@
+# 行业包（数字员工样例）
+
+一个行业包 = 某个行业里的一到几个「数字员工」：每个员工有自己的职责（系统提示）、权限范围（工具白名单）、技能（角色包里的
+SKILL.md）、评测集与门禁、预算规则。装上就是一个可以直接对话、可以评测、受预算约束的 Agent。
+
+| 包 | 行业 | 数字员工 | 做什么 |
+|---|---|---|---|
+| `gov-service-guide` | 政务服务 | 政务小助 | 办事指南问答：材料、流程、时限、费用、办理地点；范围外如实说明 |
+| `bank-credit-precheck` | 银行 | 信贷预审助手 | 对公信贷资料预审：按清单核对缺件、提示待补充要素、测算基础指标；不做审批决定 |
+
+两个包都是**随机抽取**的行业，包里的机构、城市、清单、标准全部是**虚构的样例数据**，不代表任何真实政策或制度。
+
+## 用法
+
+```bash
+bash scripts/packs/pack.sh list                                        # 有哪些包、装没装
+bash scripts/packs/pack.sh install packs/gov-service-guide             # 安装
+bash scripts/packs/pack.sh install packs/bank-credit-precheck --check  # 安装并跑一次评测门禁（用真实模型，产生费用）
+bash scripts/packs/pack.sh check packs/gov-service-guide               # 只跑门禁
+bash scripts/packs/pack.sh uninstall packs/gov-service-guide           # 卸载
+```
+
+环境变量：`BASE`（默认 `http://127.0.0.1:8080`）、`ADMIN_USER` / `ADMIN_PASSWORD`（默认 admin / admin123）、
+`PACK_STATE_DIR`（安装记录，默认 `~/.lumina/packs`）。需要 node、curl；打角色包需要 `zip`、`jar` 或 `python3` 之一。
+
+## 包格式
+
+```
+packs/<pack-id>/
+  pack.json                  清单：行业、名称、说明、角色列表
+  roles/<role-id>/
+    agent.json               角色包的 agent.json：name / agentType / description / tools / skills
+    skills/<skill>/SKILL.md  技能（Anthropic Agent Skills 格式：YAML frontmatter + Markdown 正文）
+  prompts/<role-id>.md       系统提示全文
+  eval/cases.yaml            评测用例：id / input / expected / category
+  knowledge/*.md             给知识库用的行业知识（手动上传，见下）
+```
+
+`pack.json` 里每个角色（数字员工）的字段：
+
+| 字段 | 说明 |
+|---|---|
+| `name` | Agent 名称（实例化时用） |
+| `agentType` | Agent 类型，同时是系统提示的名称：引擎按「Agent 类型（小写）」取当前生效的提示词，所以类型的命名要全局唯一 |
+| `purpose` | 身份的用途说明（D5） |
+| `permissionScope` | 权限范围（逗号分隔的工具名）；`none` 表示不使用任何工具 |
+| `prompt` / `promptDescription` | 系统提示文件与说明 |
+| `eval` | 评测集名称、用例文件、打分方式（`CONTAINS`：`expected` 按逗号拆成关键词，回复里命中的比例 ≥ `threshold` 算这条通过）、最低通过率 |
+| `budget` | 预算规则：周期与限额（元） |
+
+`tools` 写 `["none"]` 表示这个员工一个工具都不注册（只做知识问答）。一项都不写 / 空数组的含义是「全部可用工具」。
+`permissionScope` 是身份的权限范围：实际工具集 = 配置工具 ∩ 权限范围；没配工具白名单的 Agent 按权限范围收窄，两者没有交集时
+一个工具都不注册。
+
+## 安装做了什么
+
+对每个角色按顺序：在 Prompt 管理里创建并发布系统提示 → 把 `agent.json` 与技能打成角色包（lumina-bundle zip），经分享中心导入成
+Agent 模板 → 实例化成 Agent → 写入身份（用途 / 权限范围）→ 创建评测集与评测门禁 → 创建预算规则。每创建一样就把 id 追加到状态文件，
+中途失败也可以 `uninstall` 清干净；卸载按逆序删除。评测门禁产生的评测 Run 与门禁结论没有删除接口，卸载后作为历史记录保留。
+
+## 已知边界
+
+- **技能不按 Agent 绑定，目录注入默认关闭**：角色包里的 SKILL.md 会导入到技能管理（租户级）。引擎的技能目录注入
+  （`lumina.agent.skill.enabled`，默认 `false`）开启后是租户内全部启用技能对所有 Agent 可见；`agent.json` 的 `skills` 只决定导入哪些。
+  数字员工的业务知识要写在 `prompts/*.md` 里（样例包就是这么做的，SKILL.md 是同一份内容的手册版）。
+- **知识库需要向量模型**：`knowledge/*.md` 没有自动安装。配好 `RAG_EMBEDDING_*` 与向量库后，在知识库页面新建知识库、上传这些文档，
+  再把知识库挂到对应的 Agent 上。
+- **不覆盖已有的提示词**：安装前会检查是否已有同名的生效提示词，有则中止——提示词按 Agent 类型生效，覆盖会改变同类型全部 Agent 的行为。
+  卸载后可以重装（重建的提示词版本号接着已删除的版本往下走）。
+- **评测关键词是区分大小写的字面包含**：数值只断言数字本身（回复是 `60.00%` 时关键词写 `60`，不要写 `60%`）；`minPassRate` 要能用
+  整数条用例达到。
+- **评测 Run 与门禁结论不能删除**：卸载后保留为历史记录。
+
+写新包的步骤、权限范围语义与验证记录见 `docs/zh/guides/行业包与数字员工样例.md`。

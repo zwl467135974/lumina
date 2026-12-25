@@ -125,6 +125,23 @@ class EvalGateServiceImplTest {
     }
 
     @Test
+    void reasonKeepsTwoDecimalsWhenBothRatesWouldRoundToTheSameWholePercent() {
+        // 2/3 = 66.67% 对门槛 67%：取整后都显示 67%，原因里通过率要带上小数，否则读起来是「67% 低于 67%」
+        var below = EvalGateServiceImpl.evaluate(2.0 / 3, 3, 2, 0.67, 0, null, 0);
+        assertThat(below.verdict()).isEqualTo("FAIL");
+        assertThat(below.reasons().get(0)).contains("通过率 66.67%").contains("低于门禁要求 67%").contains("2/3");
+
+        // 刚好达标（2/3 ≥ 66.5%）走通过文案，两个数同样带小数
+        var met = EvalGateServiceImpl.evaluate(2.0 / 3, 3, 2, 0.665, 0, null, 0);
+        assertThat(met.verdict()).isEqualTo("PASS");
+        assertThat(met.reasons().get(0)).contains("通过率 66.67%").contains("≥ 门禁要求 66.50%");
+
+        // 取整后本来就不相同的两个数保持整数百分点
+        assertThat(EvalGateServiceImpl.formatRate(0.60, 0.80)).isEqualTo("60%");
+        assertThat(EvalGateServiceImpl.formatRate(0.80, 0.80)).isEqualTo("80%");
+    }
+
+    @Test
     void verdictIsFailWhenRegressedCasesExceedTheAllowance() {
         var over = EvalGateServiceImpl.evaluate(0.90, 10, 9, 0.80, 0, 100L, 2);
         assertThat(over.verdict()).isEqualTo("FAIL");

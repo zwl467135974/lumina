@@ -138,7 +138,13 @@ public class AgentController {
             @Valid @RequestBody CreateAgentDTO dto) {
         log.info("更新 Agent: id={}", id);
 
+        // 先于 toDomain：它会把 llmConfig 序列化成 JSON 文本
+        keepSavedApiKey(id, dto.getLlmConfig());
         Agent agent = toDomain(dto);
+        // 空数组 = 恢复为全部可用工具（空白名单在后端的含义）：不带这个字段（null）才是不改
+        if (dto.getTools() != null && dto.getTools().isEmpty()) {
+            agent.setTools("");
+        }
 
         Agent updatedAgent = agentService.updateAgent(id, agent);
 
@@ -151,6 +157,31 @@ public class AgentController {
         vo.setKnowledgeBaseIds(knowledgeBaseService.getAgentKnowledgeBaseIds(id));
 
         return R.success(vo);
+    }
+
+    /**
+     * 更新时没有重新输入 API Key：沿用已保存的 Key
+     *
+     * <p>接口回显的 llmConfig 里 Key 是脱敏后的 null，前端不重新输入就原样带回；
+     * 这里是整段替换，不补回去的话已保存的 Key 会被清空。
+     */
+    private void keepSavedApiKey(Long agentId, CreateAgentDTO.LlmConfigDTO incoming) {
+        if (incoming == null || StringUtils.hasText(incoming.getApiKey())) {
+            return;
+        }
+        String saved = agentService.getAgentById(agentId).getLlmConfig();
+        if (!StringUtils.hasText(saved)) {
+            return;
+        }
+        try {
+            String savedApiKey = objectMapper.readTree(saved).path("apiKey").asText(null);
+            if (StringUtils.hasText(savedApiKey)) {
+                incoming.setApiKey(savedApiKey);
+            }
+        } catch (Exception e) {
+            // 已保存的配置不是合法 JSON：按没有 Key 处理（运行时对空 Key 回退到全局 Key）
+            log.debug("读取已保存的 API Key 失败，按未保存处理: agentId={}, {}", agentId, e.getMessage());
+        }
     }
 
     /**
@@ -234,7 +265,7 @@ public class AgentController {
     /**
      * 脱敏 VO 中的 llmConfig JSON(移除 apiKey 明文)
      *
-     * <p>前端编辑时如需修改 apiKey 会重新输入;不输入则保留原值(由 updateAgent 的 null 跳过逻辑保证)。
+     * <p>前端编辑时如需修改 apiKey 会重新输入; 不输入则保留原值（由 {@link #keepSavedApiKey} 在更新时补回）。
      */
     private void maskApiKeyInLlmConfig(AgentVO vo) {
         String llmConfig = vo.getLlmConfig();

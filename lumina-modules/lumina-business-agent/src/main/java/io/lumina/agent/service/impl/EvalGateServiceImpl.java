@@ -212,19 +212,32 @@ public class EvalGateServiceImpl implements EvalGateService {
         }
         if (passRate + EPSILON < minPassRate) {
             pass = false;
-            reasons.add(String.format("通过率 %.0f%% 低于门禁要求 %.0f%%（%d/%d 通过）",
-                    passRate * 100, minPassRate * 100, passedCases, totalCases));
+            reasons.add(String.format("通过率 %s 低于门禁要求 %s（%d/%d 通过）",
+                    formatRate(passRate, minPassRate), formatRate(minPassRate, passRate), passedCases, totalCases));
         }
         if (hasBaseline && regressed > maxRegressed) {
             pass = false;
             reasons.add(String.format("回归用例 %d 个，超过允许的 %d 个（基线 run #%d）", regressed, maxRegressed, baselineRunId));
         }
         if (pass) {
-            reasons.add(String.format("通过率 %.0f%% ≥ 门禁要求 %.0f%%（%d/%d 通过）%s",
-                    passRate * 100, minPassRate * 100, passedCases, totalCases,
+            reasons.add(String.format("通过率 %s ≥ 门禁要求 %s（%d/%d 通过）%s",
+                    formatRate(passRate, minPassRate), formatRate(minPassRate, passRate), passedCases, totalCases,
                     hasBaseline ? "，回归用例 " + regressed + " ≤ " + maxRegressed : "；无基线，不做回归对比"));
         }
         return new Outcome(pass ? VERDICT_PASS : VERDICT_FAIL, reasons, regressed);
+    }
+
+    /**
+     * 百分比文案：默认取整到整数百分点；只有本身不是整数百分点、取整后又与对照的数显示成同一个数的值才保留两位小数
+     * （2/3 对门槛 0.67 →「通过率 66.67% 低于门禁要求 67%」），否则读起来是「67% 低于 67%」。
+     */
+    static String formatRate(double value, double other) {
+        double percent = value * 100;
+        long whole = Math.round(percent);
+        if (Math.abs(percent - whole) < EPSILON || whole != Math.round(other * 100)) {
+            return String.format("%.0f%%", percent);
+        }
+        return String.format("%.2f%%", percent);
     }
 
     // ==================== 内部 ====================

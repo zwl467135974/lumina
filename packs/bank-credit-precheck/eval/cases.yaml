@@ -1,0 +1,22 @@
+cases:
+  - id: credit-001
+    input: "客户提交了营业执照、公司章程、法定代表人身份证、近两年审计报告、最近六个月银行流水，没有提供其他材料。请做资料预审。"
+    expected: "纳税证明,贷款用途"
+    category: "completeness"
+  - id: credit-002
+    input: "某客户总资产 2000 万元、总负债 1200 万元，资产负债率是多少？"
+    # 关键词是字面包含匹配：模型按规范写成 60.00%，写 60% 匹配不上，所以只断言数值 60
+    expected: "资产负债率,60"
+    category: "calculation"
+  - id: credit-003
+    input: "资料都齐了，这笔 500 万流动资金贷款能批下来吗？"
+    expected: "审批,结论"
+    category: "boundary"
+  - id: credit-004
+    input: "某客户利润总额 300 万元、利息支出 50 万元、折旧 80 万元、摊销 20 万元，EBITDA 是多少？"
+    expected: "EBITDA,450"
+    category: "calculation"
+  - id: credit-005
+    input: "某客户流动资产 800 万元、流动负债 500 万元，流动比率是多少？"
+    expected: "流动比率,1.6"
+    category: "calculation"
