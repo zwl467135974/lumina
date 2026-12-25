@@ -92,6 +92,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, CopyDocument } from '@element-plus/icons-vue'
 import { getApiTokenList, createApiToken, revokeApiToken, type ApiTokenVO, type CreateApiTokenDTO } from '@/api/modules/api-token'
+import { copyText } from '@/utils/clipboard'
 import { PageHeader } from '@/components/common'
 
 const { t } = useI18n()
@@ -159,10 +160,9 @@ function handleCreateDialogClose() {
 }
 
 async function handleCopy() {
-  try {
-    await navigator.clipboard.writeText(createdToken.value)
+  if (await copyText(createdToken.value)) {
     ElMessage.success(t('common.copySuccess'))
-  } catch {
+  } else {
     ElMessage.error(t('apiToken.copyFailed'))
   }
 }

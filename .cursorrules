@@ -148,6 +148,8 @@
 - [ ] **测试上下文的租户过滤**: 集成测试用的 `AgentServiceOnlyApplication` 的 `@ComponentScan` 排除过滤器必须带 `AutoConfigurationExcludeFilter`——少了它，框架的自动配置类被当成普通配置提前注册、`@ConditionalOnBean(DataSource)` 被跳过，所有基于 `LuminaAgentApplication` 的集成测试都跑在"没有租户 SQL 过滤"的状态下
 - [ ] **冒烟脚本读库**: `mysql -B` 批量模式会把值里的反斜杠再转义一层（JSON 列解析不了，`--raw` 才行）、`CONCAT_WS` 会跳过 NULL（列数变少，可空列要 `COALESCE` 成空串）；核对脚本里"比较永远是假"的写法（NaN、拆不开的列）要把那种情况算成对不上，否则是一个空转的 PASS
 - [ ] **没人值守的执行要配工具白名单**: 异步任务 / 流式入口里模型会去调要审批的非只读工具（`util.httpRequest`、`a2a.callAgent`），卡在审批等待里直到超时；冒烟脚本建的 Agent 显式配只读白名单（`tools: ["util.calculate"]`），业务上无人值守的 Agent 同理
+- [ ] **事件流不被反向代理缓冲（信创 / 内网部署）**: 响应 Content-Type 是 `text/event-stream` 的接口由 `EventStreamBufferingFilter` 自动带 `X-Accel-Buffering: no`——新增流式接口只要 `produces = TEXT_EVENT_STREAM_VALUE`，不要各自手写响应头，也不要给普通接口加这个头；代理那一层（nginx / 东方通 / 宝兰德）还要关响应缓冲、调大空闲读超时（见 `docs/zh/deployment/信创环境适配指南.md` 3.2）
+- [ ] **SQL 不写方言（信创迁移的成本都在这里）**: 不要用 MySQL 专有函数（`NOW()` / `DATE_SUB` / `DATE_FORMAT` / `IFNULL` / `FIND_IN_SET` / `MATCH … AGAINST`）、`.last("LIMIT …")`、`DELETE … LIMIT`、多表 `UPDATE … JOIN`——日期范围在 Java 侧算好当参数传、分页走插件、批删走可改写的 `id IN (SELECT …)`；迁移脚本里的 `ON DUPLICATE KEY UPDATE` / `INSERT IGNORE` / `ON UPDATE CURRENT_TIMESTAMP` / `ADD COLUMN … AFTER` 同理能不用就不用。现有存量见 `docs/zh/deployment/信创环境适配指南.md` 第 4 节
 
 ## 前端收尾检查清单
 
@@ -167,6 +169,9 @@
 - [ ] **数字不折行**: 统计卡片里的金额 `white-space: nowrap` + `tabular-nums`，金额与币种符号之间不留空格；1440 视口下目检（`¥ 0.0123` 折成两行，单测断言文本看不出折行）
 - [ ] **没有内容的副行不渲染**: 名称 / 详情两行的列表项，详情为空（或 `default` / `default` 这种占位值）时不输出那一行，给一个有意义的名称（「未知模型」）
 - [ ] **分组 / 归因的身份用后端 key**: 展示层不要假设名字唯一（`Summarizer` / `Planner` 各个 Agent 下都有）——身份用后端给的稳定 `key`，`name` 只是显示名
+- [ ] **复制到剪贴板**: 用 `copyText`（`@/utils/clipboard`），不要直接 `navigator.clipboard`——它只在 HTTPS / localhost 下存在，企业内网的纯 HTTP 部署下是 undefined（8 处复制按钮曾经全部失效，只提示"复制失败"）
+- [ ] **站内绝对地址**: 拼"完整的站内地址"（分享链接、嵌入地址、回调 / Webhook 地址、`location.href` 跳转）用 `appUrl` / `appOrigin`，不要 `window.location.origin + 路径`——应用部署在子路径下（`VITE_BASE_PATH`）时少了前缀；路由跳转用 `router.push`（自动带 base）
+- [ ] **经 Git Bash 传构建变量**: `VITE_BASE_PATH=/lumina/` 这类以 `/` 开头的值会被 MSYS 改写成 Windows 路径（`C:/Program Files/Git/lumina/`），构建出来 404——前面加 `MSYS_NO_PATHCONV=1`，或到 Linux / CI 上构建
 
 ## Git 推送规则
 

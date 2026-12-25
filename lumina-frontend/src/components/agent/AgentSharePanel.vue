@@ -111,6 +111,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
+import { copyText } from '@/utils/clipboard'
+import { appOrigin } from '@/utils/base'
 import { usePermissionStore } from '@/stores'
 import {
   listAgentShares,
@@ -144,7 +146,8 @@ const form = reactive({
 const embedVisible = ref(false)
 const embedTarget = ref<AgentShareVO | null>(null)
 
-const origin = () => window.location.origin
+// 分享链接 / 嵌入地址要带部署路径（子路径部署时 window.location.origin 不够）
+const origin = () => appOrigin()
 const fullLink = (share: AgentShareVO) => `${origin()}${share.sharePath}`
 
 const embedSnippet = computed(() => {
@@ -253,10 +256,9 @@ const onCommand = async (command: string, row: AgentShareVO) => {
 }
 
 const copy = async (text: string) => {
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyText(text)) {
     ElMessage.success(t('agent.share.copied'))
-  } catch {
+  } else {
     ElMessage.error(t('agent.share.copyFailed'))
   }
 }

@@ -3,6 +3,12 @@
 > This file is read before every UI task and updated after.
 > Keep entries specific and actionable. Prune at ~80 lines.
 
+## 2026-12-25 — 信创 / 内网部署的前端兼容（D4，可做的一半）
+
+- Observation: ① `navigator.clipboard` 只在安全上下文（HTTPS / localhost）里有：企业内网常用纯 HTTP 部署，那里它是 undefined——8 处"复制"按钮（分享链接、API Token、Webhook 密钥、绑定码、回调地址…）全部只提示"复制失败"，本机开发（localhost）永远发现不了 ② 拼站内绝对地址用 `window.location.origin + 路径`：应用部署在子路径下（企业门户 `/lumina/`）时少了前缀，分享链接 404；路由 `createWebHistory()` 不带 base、`index.html` 的图标写死 `/vite.svg`、`location.href = '/login'` 同理 ③ 验证兜底时浏览器自动化的 `locator.click()` / `el.click()` 是合成点击，不算用户手势——`execCommand('copy')` 需要用户激活，会返回 false；用 `tab.cua.click({x, y})`（真实输入事件）才验得出"能复制" ④ 在 Git Bash 里给 Vite 传 `VITE_BASE_PATH=/lumina/`，MSYS 会把这个值当 POSIX 路径改写成 `C:/Program Files/Git/lumina/`，构建出来的资源全在错的路径下——加 `MSYS_NO_PATHCONV=1` ⑤ `vite preview` 可以直接拿来验子路径构建（`--outDir` 指向构建目录，带上同一个 `VITE_BASE_PATH`），不必搭 nginx
+- Action: ① 复制一律走 `copyText`（Clipboard API → textarea + `execCommand` 兜底，返回是否成功），别直接调 `navigator.clipboard` ② 站内绝对地址用 `appUrl` / `appOrigin`，路由用 `createWebHistory(import.meta.env.BASE_URL)`，HTML 里用 `%BASE_URL%` ③④⑤ 见上；构建目标可用 `VITE_BUILD_TARGET` 降低（只降语法不补 API）
+- Confidence: high（①③ 在真实浏览器里验过：非安全来源 + 真实点击 → 复制成功）
+
 ## 2026-12-25 — 成本归因（成本仪表盘 D7）与推理链详情的费用卡片
 
 - Observation: ① `index.scss` 里 `el-tag--warning` 与 `el-alert--warning` 的文字颜色都写成了 `--lumina-accent-light`（品牌浅色）：警示标签 / 提示条一直显示成靛蓝，与旁边 success / danger 不是一个系列——单测不管样式，只有带着"这是什么颜色"的问题去看真实页面才发现 ② 亮色下语义色的文字用 `-light`（success 标签 #34d399 印在浅绿底上约 2:1）读不出来；暗色下反过来 ③ 推理链详情的五张统计卡在 1440 视口下费用 `¥ 0.0123` 折成两行（"¥"与数字分家）；单测断言的是文本，看不出折行 ④ 成本归因"按模型"里有一行名称 `default`、副行 `default`（模型没记下来的调用），看起来像个叫 default 的模型 ⑤ "按子 Agent"把两个 Agent 下的 `Summarizer` 并成一项、只挂第一个 Agent 的名字——展示层没错，是后端分组键只用调用者名字 ⑥ 全页截图（`fullPage`）在内嵌浏览器里会被拼成四块重复的图，页面滚动容器是 `.page-content`，要设它的 `scrollTop` 再截视口

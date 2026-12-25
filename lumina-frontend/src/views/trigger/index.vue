@@ -202,6 +202,8 @@ import {
 } from '@/api/modules/trigger'
 import { listAgents } from '@/api/modules/agent'
 import type { AgentVO } from '@/types/api'
+import { copyText } from '@/utils/clipboard'
+import { appOrigin } from '@/utils/base'
 import { formatDate } from '@/utils/format'
 import { PageHeader } from '@/components/common'
 import {
@@ -222,7 +224,8 @@ const list = ref<AgentTriggerVO[]>([])
 const agents = ref<AgentVO[]>([])
 const pagination = reactive({ pageNum: 1, pageSize: 20, total: 0 })
 const firingId = ref<number | null>(null)
-const origin = window.location.origin
+// Webhook 地址要带部署路径（子路径部署时 window.location.origin 不够）
+const origin = appOrigin()
 
 // 创建对话框
 const createDialogVisible = ref(false)
@@ -326,10 +329,9 @@ function clearCredential() {
 }
 
 async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyText(text)) {
     ElMessage.success(t('common.copySuccess'))
-  } catch {
+  } else {
     ElMessage.error(t('trigger.copyFailed'))
   }
 }

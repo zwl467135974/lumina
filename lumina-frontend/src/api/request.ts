@@ -3,7 +3,7 @@
  */
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse, type AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
-import { getToken, removeToken } from '@/utils'
+import { appUrl, getToken, removeToken } from '@/utils'
 import type { R } from '@/types/api'
 
 // 创建 Axios 实例
@@ -56,7 +56,7 @@ service.interceptors.response.use(
       // 401 未授权，跳转登录
       if (res.code === 401) {
         removeToken()
-        window.location.href = '/login'
+        window.location.href = appUrl('/login')
       }
 
       return Promise.reject(new Error(res.msg || '请求失败'))
@@ -71,7 +71,7 @@ service.interceptors.response.use(
       ElMessage.error(outcome.message)
       if (outcome.logout) {
         removeToken()
-        window.location.href = '/login'
+        window.location.href = appUrl('/login')
       }
     } else {
       ElMessage.error('网络连接失败')

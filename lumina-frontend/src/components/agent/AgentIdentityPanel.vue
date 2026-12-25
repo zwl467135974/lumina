@@ -125,6 +125,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { copyText } from '@/utils/clipboard'
 import { usePermissionStore } from '@/stores'
 import {
   getAgentIdentity,
@@ -306,10 +307,9 @@ const revoke = async (row: AgentCredentialVO) => {
 }
 
 const copy = async (text: string) => {
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyText(text)) {
     ElMessage.success(t('agent.identity.copied'))
-  } catch {
+  } else {
     ElMessage.error(t('agent.identity.copyFailed'))
   }
 }

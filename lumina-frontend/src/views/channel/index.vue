@@ -262,6 +262,8 @@ import {
 } from '@/api/modules/channel'
 import { listAgents } from '@/api/modules/agent'
 import type { AgentVO } from '@/types/api'
+import { copyText } from '@/utils/clipboard'
+import { appOrigin } from '@/utils/base'
 import { formatDate } from '@/utils/format'
 import { PageHeader } from '@/components/common'
 import {
@@ -280,7 +282,8 @@ const loading = ref(false)
 const list = ref<InboundChannelVO[]>([])
 const agents = ref<AgentVO[]>([])
 const pagination = reactive({ pageNum: 1, pageSize: 20, total: 0 })
-const origin = window.location.origin
+// 回调地址要带部署路径（子路径部署时 window.location.origin 不够）
+const origin = appOrigin()
 
 // 新建 / 编辑对话框
 const formDialogVisible = ref(false)
@@ -440,10 +443,9 @@ function clearCallback() {
 }
 
 async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyText(text)) {
     ElMessage.success(t('common.copySuccess'))
-  } catch {
+  } else {
     ElMessage.error(t('channel.copyFailed'))
   }
 }

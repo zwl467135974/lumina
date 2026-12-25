@@ -128,6 +128,7 @@ defineOptions({ name: 'Prompt' })
 import { ref, reactive, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { copyText } from '@/utils/clipboard'
 import { PageHeader, LumTablePanel, type SearchField } from '@/components/common'
 import {
   listPrompts, createPrompt, updatePrompt, publishPrompt,
@@ -275,12 +276,12 @@ const loadVersions = async (name: string) => {
 }
 
 // 工具函数
-const copyContent = (row: PromptVO) => {
-  navigator.clipboard.writeText(row.content).then(() => {
+const copyContent = async (row: PromptVO) => {
+  if (await copyText(row.content)) {
     ElMessage.success('已复制到剪贴板')
-  }).catch(() => {
+  } else {
     ElMessage.warning('复制失败')
-  })
+  }
 }
 
 function handleRowCommand(cmd: string, row: PromptVO) {

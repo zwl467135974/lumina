@@ -65,6 +65,7 @@ import { reactive, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument } from '@element-plus/icons-vue'
+import { copyText } from '@/utils/clipboard'
 import {
   listBindingOptions, listMyBindings, issueBindCode, unbindMine,
   type ChannelIdentityVO, type ChannelOptionVO, type ChannelType
@@ -141,10 +142,9 @@ function clearCode() {
 }
 
 async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
+  if (await copyText(text)) {
     ElMessage.success(t('common.copySuccess'))
-  } catch {
+  } else {
     ElMessage.error(t('binding.copyFailed'))
   }
 }

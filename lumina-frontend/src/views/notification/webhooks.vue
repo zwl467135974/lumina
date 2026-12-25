@@ -132,6 +132,7 @@ import { reactive, ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, CopyDocument } from '@element-plus/icons-vue'
+import { copyText } from '@/utils/clipboard'
 import {
   listWebhooks, createWebhook, deleteWebhook, testWebhook,
   type WebhookVO, type WebhookChannel
@@ -303,10 +304,9 @@ function handleCreateDialogClose() {
 }
 
 async function handleCopy() {
-  try {
-    await navigator.clipboard.writeText(createdSecret.value)
+  if (await copyText(createdSecret.value)) {
     ElMessage.success(t('common.copySuccess'))
-  } catch {
+  } else {
     ElMessage.error(t('webhook.copyFailed'))
   }
 }

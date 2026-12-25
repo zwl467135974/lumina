@@ -249,3 +249,5 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - ❌ Use `var(--lumina-text-inverse)` for text on saturated brand/semantic backgrounds — use `--lumina-text-on-brand`（inverse 在暗色下变深色，丢对比度）
 - ❌ Use `var(--lumina-bg-secondary, #f5f7fa)` —— **该 token 不存在**，永远回退浅色。用 `--lumina-bg-elevated`
 - ❌ Hardcode `rgba(15,23,42,*)` / `rgba(51,65,85,*)`（slate 暗色）—— 暗色残留，用 `--lumina-bg-mask` / `--lumina-border-light`
+- ❌ 直接调 `navigator.clipboard`（只在 HTTPS / localhost 下存在，内网纯 HTTP 下是 undefined）—— 复制按钮一律用 `copyText`（`@/utils/clipboard`），成功 / 失败按返回值提示
+- ❌ `window.location.origin + 路径` 拼站内地址（分享链接 / 嵌入地址 / 回调地址 / `location.href` 跳转）—— 用 `appUrl` / `appOrigin`（带部署路径 `VITE_BASE_PATH`）；路由跳转用 `router.push`

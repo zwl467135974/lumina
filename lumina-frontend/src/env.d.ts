@@ -5,6 +5,8 @@
 interface ImportMetaEnv {
   readonly VITE_API_BASE_URL: string
   readonly VITE_APP_TITLE: string
+  /** Vite `base`：应用部署的路径（根路径是 `/`，子路径以 `/` 结尾） */
+  readonly BASE_URL: string
 }
 
 interface ImportMeta {

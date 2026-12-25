@@ -20,7 +20,8 @@ const routes = [
 ] as RouteRecordRaw[]
 
 const router = createRouter({
-  history: createWebHistory(),
+  // 带 Vite 的 base：应用部署在子路径下（如 /lumina/）时路由与静态资源在同一个前缀里
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
   scrollBehavior() {
     const el = document.querySelector('.page-content')

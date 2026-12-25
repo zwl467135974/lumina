@@ -37,6 +37,16 @@ fi
 
 cmd="${1:-status}"
 
+# 找 lumina-standalone 进程的 pid（没有则输出为空）。jps 是 JDK 里的工具：目标机器只装了 JRE（信创环境的常见情况）时没有它，
+# 退回到按命令行找
+find_pid() {
+    if command -v jps >/dev/null 2>&1; then
+        jps 2>/dev/null | grep "lumina-standalone" | awk '{print $1}' | head -1
+    else
+        pgrep -f "lumina-standalone[^ ]*\.jar" 2>/dev/null | head -1
+    fi
+}
+
 is_running() {
     if [ -f "$PID_FILE" ]; then
         local pid
@@ -45,18 +55,15 @@ is_running() {
             return 0
         fi
     fi
-    # fallback：用 jps 找
-    if jps 2>/dev/null | grep -q "lumina-standalone"; then
-        return 0
-    fi
-    return 1
+    # fallback：pid 文件没有或已失效，按进程找
+    [ -n "$(find_pid)" ]
 }
 
 get_pid() {
     if [ -f "$PID_FILE" ]; then
         cat "$PID_FILE"
     else
-        jps 2>/dev/null | grep "lumina-standalone" | awk '{print $1}' | head -1
+        find_pid
     fi
 }
 

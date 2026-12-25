@@ -864,6 +864,41 @@
   `vue-tsc --noEmit` 与 `vite build` 通过
 - 设计与边界见 `docs/zh/design/D7-span级成本归因设计方案.md`
 
+#### D4 信创环境适配（可做的一半：排查结论成文 + 不依赖真实环境的代码侧修正）
+
+- **范围**：路线图里的"信创交付包"= 毕昇 JDK + 麒麟 / 统信 + 达梦 JDBC + 东方通中间件的认证矩阵与适配文档（外加备案支持材料）。
+  认证矩阵的每一格都要在真实环境里跑过才能填，手边没有这些环境。本次做另一半：对代码库做**完整的兼容性排查**
+  （数据库 / 中间件 / JDK 与本地库 / 前端 / 部署脚本与镜像），逐项给出结论、改造方式与工作量，以及进真实环境后的验证步骤与
+  认证矩阵模板——`docs/zh/deployment/信创环境适配指南.md`。**文中"预期可用"都是静态排查的结论，没有在信创环境里实测**
+- **排查结论**：JDK / 操作系统层面预期平迁（x86_64 无障碍；aarch64 的本地库都有官方构建，需实测；龙芯因 GraalJS / Truffle 没有
+  LoongArch 端口是阻断项——编排脚本引擎跑不起来）；默认不需要东方通 / 宝兰德（可执行 jar + 内嵌 Tomcat），war 改造的前置是
+  中间件支持 Servlet 6.0；**数据库是主要工作量**——75 个迁移脚本全是 MySQL 方言（`ON DUPLICATE KEY UPDATE` 57 处、
+  `INSERT IGNORE` 47 处、`ON UPDATE CURRENT_TIMESTAMP` 38 处、`ADD COLUMN … AFTER` 41 处…），运行时 SQL 里十几个 Mapper 用了
+  方言函数、`.last("LIMIT …")` 26 处、`DELETE … LIMIT` 4 处，`DbType.MYSQL` 与 `information_schema` 租户表探测写死；
+  **达梦没有 Flowable 的官方支持**，选型前先定工作流表的归属
+- **事件流不被反向代理缓冲**（`lumina-framework`）：新增 `EventStreamBufferingFilter`（经 `EventStreamWebAutoConfiguration`
+  注册到所有 MVC 服务）——响应的 Content-Type 是 `text/event-stream` 时带 `X-Accel-Buffering: no`，按响应的实际类型判断
+  （三种设 Content-Type 的写法都拦到），不按路径或请求头猜。此前只有 OpenAI 兼容入口自己写了这个头，其余流式接口
+  （Agent 执行 / AG-UI / 任务进度 / 公开分享对话）经 nginx 会被缓冲——页面上的流式输出"卡一会儿、一大段"，空闲超过 60 秒被掐断。
+  前端镜像的 `nginx.conf` 样例在 `/api/` 里加 `proxy_buffering off; proxy_cache off; proxy_read_timeout 3600s;`
+- **剪贴板在纯 HTTP 下的兜底**（`lumina-frontend`）：`copyText`（`@/utils/clipboard`）——有 Clipboard API 用它，没有或被拒绝时
+  退回隐藏 textarea + `execCommand('copy')`。`navigator.clipboard` 只在安全上下文（HTTPS / localhost）里有，企业内网常用纯 HTTP
+  部署——8 处复制按钮（分享链接、API Token、Webhook 密钥、绑定码、回调地址…）此前在那里全部只提示"复制失败"
+- **前端构建可配**：`VITE_BASE_PATH`（子路径部署：静态资源、路由 `createWebHistory(import.meta.env.BASE_URL)`、分享 / 嵌入 / 回调
+  地址 `appOrigin`、登录跳转 `appUrl`、图标 `%BASE_URL%` 都落到前缀下）；`VITE_BUILD_TARGET`（老内核的信创浏览器降构建目标，
+  只降语法不补 API）。默认值不变（`/`、`modules`）
+- **启动脚本**：`scripts/standalone.sh` 找进程原先只用 `jps`（JDK 自带），只装了 JRE 的机器上 `status` / `stop` / `restart`
+  会误判成"未运行"——现在没有 `jps` 时按命令行找
+- 部署指南补四条常见问题（经代理流式卡顿、HTTP 下复制失败、子路径部署、信创适配入口）
+- 测试：新增 `EventStreamBufferingFilterTest`（4）、`utils/__tests__/clipboard.test.ts`（5）、`utils/__tests__/base.test.ts`（1）
+- 验证：真实进程——流式接口的响应带 `X-Accel-Buffering: no`、普通 JSON 接口不带；浏览器——子路径构建（`VITE_BASE_PATH=/lumina/`）
+  经 `vite preview` 打开 `/lumina/login` 应用正常挂载、资源从 `/lumina/assets/` 加载；非安全来源（`http://<内网 IP>:8765/…`，
+  `navigator.clipboard` 为 undefined）下真实点击复制成功；默认构建与 `chrome86` 目标构建都通过。
+  `nginx.conf` 的改动没有在本机执行过（本机没有 nginx / Docker），用的是 nginx 文档里的标准指令
+- 全量回归：后端 `mvn test` 2381 项运行（14 跳过，0 失败；上一基线 2377）；前端 vitest 54 文件 / 500 项通过（上一基线 494），
+  `vue-tsc --noEmit` 与 `vite build` 通过
+- 排查明细、改造清单与验证步骤见 `docs/zh/deployment/信创环境适配指南.md`
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库
