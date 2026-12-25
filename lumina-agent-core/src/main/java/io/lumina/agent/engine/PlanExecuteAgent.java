@@ -139,52 +139,58 @@ public class PlanExecuteAgent {
      * @since 3.3.1
      */
     public Flux<StreamChunk> executeStream() {
-        return Mono.fromCallable(this::plan)
-                .flatMapMany(subTasks -> {
-                    if (subTasks.isEmpty()) {
-                        // 规划失败，降级为直接流式执行
-                        log.warn("Plan-Execute 流式: 规划失败，降级为直接执行");
-                        return executeDirectStream();
-                    }
+        // 规划是 agent.call().block() 另起的 Reactor 链，Trace 只能从线程上读到：流式路径上由这里带过去
+        //（执行与汇总在组合流里，Reactor Context 自带）。不带的话规划这一次模型调用记不到——推理链没有步骤、账本没有行
+        return Flux.deferContextual(ctxView -> {
+            io.lumina.agent.tracing.TraceContext trace =
+                    ctxView.getOrDefault(io.lumina.agent.tracing.TraceContext.KEY, null);
+            return Mono.fromCallable(() -> io.lumina.agent.tracing.TraceCollector.withCurrentContext(trace, this::plan))
+                    .flatMapMany(subTasks -> {
+                        if (subTasks.isEmpty()) {
+                            // 规划失败，降级为直接流式执行
+                            log.warn("Plan-Execute 流式: 规划失败，降级为直接执行");
+                            return executeDirectStream();
+                        }
 
-                    log.info("Plan-Execute 流式: 分解出 {} 个子任务", subTasks.size());
+                        log.info("Plan-Execute 流式: 分解出 {} 个子任务", subTasks.size());
 
-                    // 1. 先推送规划结果
-                    Flux<StreamChunk> planFlux = Flux.fromStream(subTasks.stream()
-                            .map(t -> new StreamChunk(StreamEventType.REASONING_CHUNK,
-                                    "📋 " + t, false)));
+                        // 1. 先推送规划结果
+                        Flux<StreamChunk> planFlux = Flux.fromStream(subTasks.stream()
+                                .map(t -> new StreamChunk(StreamEventType.REASONING_CHUNK,
+                                        "📋 " + t, false)));
 
-                    // 2. 逐个子任务执行（串行，保持依赖顺序）
-                    Flux<StreamChunk> execFlux = Flux.fromIterable(subTasks)
-                            .index()
-                            .concatMap(tuple -> {
-                                int idx = tuple.getT1().intValue();
-                                String task = tuple.getT2();
-                                List<String> prev = new ArrayList<>(streamResults);
-                                return executeSubTaskStream(task, idx, subTasks.size(), prev)
-                                        .doOnNext(chunk -> {
-                                            if (StreamEventType.AGENT_RESULT.equals(chunk.type())
-                                                    || StreamEventType.FINAL.equals(chunk.type())) {
-                                                if (chunk.content() != null) {
-                                                    streamResults.add(chunk.content());
+                        // 2. 逐个子任务执行（串行，保持依赖顺序）
+                        Flux<StreamChunk> execFlux = Flux.fromIterable(subTasks)
+                                .index()
+                                .concatMap(tuple -> {
+                                    int idx = tuple.getT1().intValue();
+                                    String task = tuple.getT2();
+                                    List<String> prev = new ArrayList<>(streamResults);
+                                    return executeSubTaskStream(task, idx, subTasks.size(), prev)
+                                            .doOnNext(chunk -> {
+                                                if (StreamEventType.AGENT_RESULT.equals(chunk.type())
+                                                        || StreamEventType.FINAL.equals(chunk.type())) {
+                                                    if (chunk.content() != null) {
+                                                        streamResults.add(chunk.content());
+                                                    }
                                                 }
-                                            }
-                                        });
-                            });
+                                            });
+                                });
 
-                    // 3. 汇总阶段
-                    Flux<StreamChunk> summaryFlux = Flux.defer(() -> {
-                        List<String> results = new ArrayList<>(streamResults);
-                        return summarizeStream(subTasks, results);
+                        // 3. 汇总阶段
+                        Flux<StreamChunk> summaryFlux = Flux.defer(() -> {
+                            List<String> results = new ArrayList<>(streamResults);
+                            return summarizeStream(subTasks, results);
+                        });
+
+                        return Flux.concat(planFlux, execFlux, summaryFlux);
+                    })
+                    .onErrorResume(e -> {
+                        log.error("Plan-Execute 流式执行失败", e);
+                        return Flux.just(new StreamChunk(StreamEventType.ERROR,
+                                e.getMessage() != null ? e.getMessage() : "Plan-Execute 流式失败", true));
                     });
-
-                    return Flux.concat(planFlux, execFlux, summaryFlux);
-                })
-                .onErrorResume(e -> {
-                    log.error("Plan-Execute 流式执行失败", e);
-                    return Flux.just(new StreamChunk(StreamEventType.ERROR,
-                            e.getMessage() != null ? e.getMessage() : "Plan-Execute 流式失败", true));
-                });
+        });
     }
 
     /**
@@ -217,7 +223,7 @@ public class PlanExecuteAgent {
 
         return Flux.concat(
                 Flux.just(progress),
-                projectEvents(executor.streamEvents(List.of(userMsg)))
+                projectEvents(asSubAgent(executor.streamEvents(List.of(userMsg))))
                         .doOnNext(c -> {
                             if (c.content() != null && !c.content().isBlank()) {
                                 log.debug("Plan-Execute 流式: 子任务 {}/{} chunk type={}",
@@ -252,7 +258,7 @@ public class PlanExecuteAgent {
         Msg userMsg = Msg.builder().role(MsgRole.USER).textContent(prompt.toString()).build();
         log.info("Plan-Execute 流式: Summarize 阶段开始");
 
-        return projectEvents(summarizer.streamEvents(List.of(userMsg)))
+        return projectEvents(asSubAgent(summarizer.streamEvents(List.of(userMsg))))
                 .map(c -> {
                     // Summarizer 的最后一个 chunk 标记为 FINAL + last
                     if (StreamEventType.FINAL.equals(c.type()) && !c.last()) {
@@ -260,6 +266,15 @@ public class PlanExecuteAgent {
                     }
                     return c;
                 });
+    }
+
+    /**
+     * 组合流里的执行器 / 汇总是自己起的子 Agent：给它们的事件流打上子 Agent 的记号，成本归因才知道这些模型调用
+     * 不是主 Agent 发起的（同步路径上它们经线程上的 Trace 进入、天然是子 Agent；流式路径上经 Reactor Context
+     * 进入，按"第一个进入的即主 Agent"会被认成主 Agent）
+     */
+    private Flux<io.agentscope.core.event.AgentEvent> asSubAgent(Flux<io.agentscope.core.event.AgentEvent> events) {
+        return events.contextWrite(ctx -> ctx.put(io.lumina.agent.tracing.LuminaTraceTracer.ORCHESTRATED_SUB_AGENT, true));
     }
 
     /**

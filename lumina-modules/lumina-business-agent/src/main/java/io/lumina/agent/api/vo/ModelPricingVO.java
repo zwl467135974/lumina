@@ -24,6 +24,8 @@ public class ModelPricingVO implements Serializable {
     private String modelName;
     private BigDecimal inputPrice;
     private BigDecimal outputPrice;
+    /** 缓存命中 token 的单价；为空 = 按输入价计 */
+    private BigDecimal cachedPrice;
     private String currency;
     private Integer isActive;
     private LocalDateTime createTime;

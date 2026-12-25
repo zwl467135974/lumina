@@ -47,6 +47,10 @@ public class ChatModelFactory {
      */
     private final ModelProviderRegistry providers = new ModelProviderRegistry();
 
+    /** 模型实例 → 协议类型：Trace 步骤按实例归因计价（{@link #providerOf}）；弱引用键，按实例身份比较 */
+    private final com.github.benmanes.caffeine.cache.Cache<Model, String> modelTypes =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder().weakKeys().maximumSize(10_000).build();
+
     public ChatModelFactory(LuminaAgentProperties agentProperties) {
         this.agentProperties = agentProperties;
         registerBuiltinProviders();
@@ -123,9 +127,26 @@ public class ChatModelFactory {
         }
 
         Model model = provider.create(config, defaults, apiKey, modelName);
+        modelTypes.put(model, type);
 
         log.info("创建聊天模型: type={}, model={}", type, modelName);
         return model;
+    }
+
+    /**
+     * 这个模型实例是按哪种协议类型创建的（计价按"协议 + 模型名"查价）
+     *
+     * <p>工厂创建过的实例都记得；不是工厂创建的（测试替身、被别的包装器包了一层的）返回空。
+     * 弱引用键：实例被回收，记录随之消失。
+     *
+     * @param model 模型实例
+     * @return 协议类型（小写，如 {@code openai}）；不是本工厂创建的返回空
+     */
+    public java.util.Optional<String> providerOf(Model model) {
+        if (model == null) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.ofNullable(modelTypes.getIfPresent(model));
     }
 
     /**

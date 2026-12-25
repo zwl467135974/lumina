@@ -27,6 +27,9 @@ public class TraceContext {
     /** 执行没有走到正常结束（连接断开 / 被取消 / 进程死亡）：结果未知 */
     public static final String STATUS_INTERRUPTED = "INTERRUPTED";
 
+    /** agent_type 标记：这一条 Trace 是内部 LLM 调用（上下文摘要 / 复杂度路由 / LLM 评分…），不是 Agent 执行 */
+    public static final String AGENT_TYPE_INTERNAL_LLM = "INTERNAL_LLM";
+
     private final String traceUuid;
     private String agentName;
     private String agentType;

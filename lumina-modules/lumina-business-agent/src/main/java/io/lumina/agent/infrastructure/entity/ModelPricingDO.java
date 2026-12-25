@@ -25,6 +25,10 @@ public class ModelPricingDO {
     private String modelName;
     private BigDecimal inputPrice;
     private BigDecimal outputPrice;
+    /** 缓存命中 token 的单价；为空 = 按输入价计。更新以提交的为准：不传即改回按输入价计 */
+    @com.baomidou.mybatisplus.annotation.TableField(value = "cached_price",
+            updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.ALWAYS)
+    private BigDecimal cachedPrice;
     private String currency;
     private Integer isActive;
     private LocalDateTime createTime;

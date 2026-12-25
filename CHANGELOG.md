@@ -802,6 +802,68 @@
 - 全量回归：后端 `mvn test` 2311 项运行（14 跳过，0 失败；上一基线 2230）；前端本项未改动
 - 设计与边界见 `docs/zh/design/C1-插件注册表起步设计方案.md`，接入方式见 `docs/zh/guides/插件注册表接入指南.md`
 
+#### D7 span 级成本归因
+
+- **问题**：成本从来没有落过库——只有异步任务表（且只算 `COMPLETED`）在查询时现算。会话里的执行（流式入口）、内部 LLM 调用、
+  子 Agent 的模型调用都没进过成本与预算；任务行记的是最后一次模型调用的用量，多轮执行只算一轮；Trace 行上没有模型名，步骤里
+  没有"是谁发起的"；技术债 A21（计价拿不到协议与模型名时按 `default` 兜底，成本失真）
+- **迁移 V75**（含持久化变更说明书）：新建 `lumina_cost_span`（成本账本：一次模型调用 / 工具调用一行，带执行者归因与计价快照，
+  唯一键 `(trace_uuid, seq)`）；`lumina_model_pricing` 加 `cached_price`（缓存命中 token 的单价；为空按输入价计）；回填——升级前
+  已有用量的异步任务每个一行（`caller_type = TASK_BACKFILL`、`seq = 0`、`trace_uuid = task_uuid`，带 Agent 名与完整单价快照），
+  升级当月的成本与预算不归零。回填的用量低于真实消耗（任务行上只有最后一次模型调用）；升级前的会话消耗不回填
+- **写入与推理链同源同链**（`lumina-agent-core` + `lumina-business-agent`）：`TraceStep` 带归因字段（`actorType` / `actor` / `model` /
+  `provider` / `cachedTokens` / `toolName` / `inputChars` / `outputChars` / `success`），协议类型由模型工厂提供
+  （`ChatModelFactory.providerOf`）。`CostSpanSink` 出口挂在 `TraceCollector` 的持久化链上（先 `TraceSink.save` 再
+  `CostSpanSink.sync`，各自容错），开始执行 / 按步骤刷新 / 收尾三个时机与 Trace 落库完全一致。`DbCostSpanSink` 逐个步骤插入、
+  唯一键兜底幂等（不用"同步到第几步"的水位：并行调用可能乱序完成），每个执行一份同步状态（已处理的步骤 + 是否已收尾；
+  还没有用量的推理步骤等下一次同步）
+- **发起者认定**：`callAgent` 把"这棵子树的执行者"写进 Reactor Context，`callModel` / `callTool` 读出来记在步骤上。主 Agent 的
+  认定不依赖事件日志（开日志看 `RunJournal.agentEntered`，关日志看名字是否等于这次执行的归属 Agent）；编排器在组合流里自己起的
+  子 Agent 打 `ORCHESTRATED_SUB_AGENT`（成本按子 Agent 记，事件日志的"主"不变）。结果：ReAct → 主 Agent；MultiAgent /
+  PlanAndExecute → `Supervisor` / 专家 / `Planner` / `Executor-N` / `Summarizer` 都是子 Agent
+- **流式路径上的同步桥**：编排器用 `agent.call().block()` 另起 Reactor 链，Trace 经 Context 传不过去、工作线程上也没有——流式路径上
+  MultiAgent 的全部模型调用、PlanAndExecute 的规划调用一条都记不到。`TraceCollector.withCurrentContext` 在同步段落执行期间把
+  Trace 绑到工作线程（`AgentTypeHandler.stream` 的默认实现与 `PlanExecuteAgent.executeStream`）
+- **计价**：定价顺序（协议 + 模型）精确匹配 → `default/default` 兜底行 → 内置价，记 `MATCHED` / `DEFAULT` / `FALLBACK`；
+  缓存命中价未配置时按输入价；三段各自 HALF_UP 到 6 位再相加；单价快照随行保存（改价不改历史），查价缓存 1 分钟。
+  工具没有直接费用（`NOT_APPLICABLE`），`est_tokens` 只是估算、不进成本
+- **读取一个口径**：`/api/v1/cost/summary|trend|attribution` 改读账本，新增 `/api/v1/cost/spans?traceUuid=`（`cost:view` 或
+  `agent:trace`），返回类型从 `Map` 换成 VO；SQL 只做分组求和、不用方言函数，跨天跨计价来源的合并 / 占比 / 排序在 Service；
+  归因桶的 `key` 是稳定标识（子 Agent `agentId/callerName`、模型 `provider/model`），`ledgerSince` 不含回填行；
+  **预算读账本**（此前只对"已完成 + 进行中"的异步任务按任务行现算）；入参 `days` 1..365、`limit` 1..100
+- **执行结果上的用量**：以推理链逐步记的总和为准（同步结果与流式终态分片）——响应上带的是最后一次模型调用的用量
+- **内部 LLM 调用**：自带 Trace 并经 Reactor Context 交给 Tracer；此前在同步执行线程里触发（上下文摘要）时会经 ThreadLocal 兜底
+  记到那个执行上，同一笔用量落两条 Trace
+- **保留与清理**：`lumina.agent.cost.retention-days`（默认 180，盖住最长的预算周期与趋势区间）、每天 3:40 分批删除
+- **前端**：成本仪表盘——四张统计卡 + Token 用量、"没有按模型定价"的提示、账本说明行、费用构成（按执行者类型分段）、成本归因
+  （Agent / 会话 / 子 Agent / 模型 / 工具）、消费趋势；`default/default` 的模型显示「未知模型」。推理链详情——五张统计卡新增费用
+  （`¥0.0124`，不折行），步骤头部带执行者标签 / 模型 / 缓存命中 / 步骤费用 / 失败标签
+- **顺带修掉的既有问题**：升级后首次启动时这次迁移新建的租户表不带租户条件（租户表探测跑在 Flyway 之前，`TenantLineHandlerImpl`
+  对探测不到的表名按表名现查 `information_schema`，查不了库时按含租户列处理）；集成测试用的 `AgentServiceOnlyApplication`
+  少了 `AutoConfigurationExcludeFilter`，所有基于 `LuminaAgentApplication` 的集成测试一直跑在"没有租户 SQL 过滤"的状态下；
+  `ModelPricingDTO` 的价格标了 `@NotBlank`（校验即抛 `UnexpectedTypeException`，创建 / 修改定价走不通）；步骤的开始时间戳
+  写进了 `steps` JSON；工具结果字符数带着方括号与包装；`el-tag--warning` / `el-alert--warning` 的文字颜色写成了品牌浅色
+  （警示一直显示成靛蓝），语义色当文字改为亮色用基础色、暗色用 `-light`
+- 测试：新增 `TraceCollectorCostLedgerTest`（5）、`TraceCollectorContextBindingTest`（4）、`LuminaTraceTracerAttributionTest`（10）、
+  `AgentTypeHandlerStreamContextTest`（3）、`DefaultAgentExecutionEngineUsageTest`（4）、`DbCostSpanSinkTest`（14）、
+  `CostLedgerServiceImplTest`（5）、`CostLedgerIntegrationTest`（4，真实 MySQL + V75，事务回滚）、`ModelPricingDtoValidationTest`（4）；
+  `TenantLineHandlerImplTest` 补"启动检测之后才建出来的租户表"（共 8），`PlanExecuteAgentTest` +2（流式路径把 Trace 绑到规划调用）、
+  `ChatModelFactoryTest` +2（按模型实例查协议）；`BudgetServiceImplTest`、`CostServiceImplTest`、`BudgetServiceUnitTest`、
+  `CostServiceIntegrationTest`、`AgentExecutionChainIntegrationTest` 随账本口径调整；前端新增 `views/cost/__tests__/index.test.ts`（24）、
+  `locales/__tests__/cost.test.ts`，`agent/__tests__/trace.test.ts` 19 → 31（费用卡片 / 步骤归因 / 明细接口）
+- 真实进程冒烟（`scripts/cost/cost_ledger_smoke.sh`，真实模型）152 项通过：接口鉴权与入参校验 → 执行前基线（接口与账本 SQL
+  对得上，回填行带 Agent 名与完整单价快照、单独成一类）→ ReAct 工具循环（账本按步骤落 MODEL / TOOL 行，与推理链步骤同 seq 同类型、
+  步骤上带模型 / 协议 / 发起者）→ PlanAndExecute 异步任务 + 流式入口（Planner / Executor-N / Summarizer 都记得到）→
+  MultiAgent 流式（Supervisor / 专家 / Summarizer 都是子 Agent，没有主 Agent 的行）→ 定价链（兜底价 → 配上定价后按模型定价，
+  22 行每一行的费用都等于单价快照 × 用量）→ 汇总 / 趋势 / 归因 / 明细 / 预算与 SQL 一致 → 数据清回基线。
+  落地中冒烟脚本自己修掉四处空转的断言：`mysql -B` 批量模式把 JSON 里的反斜杠再转义一层（改 `--raw`）、`CONCAT_WS` 跳过 NULL
+  让工具行少三列、一条核对表达式少了右括号、明细与步骤的拼接多了一个空行
+- 浏览器目检（亮 / 暗）：成本页的提示条（警示色）、归因表五个维度、费用构成、推理链详情的费用卡片与步骤标签；目检中修掉三处：
+  费用卡片在 1440 视口下折成两行、归因里出现名称为 `default` 的模型行、警示标签 / 提示条显示成靛蓝
+- 全量回归：后端 `mvn test` 2377 项运行（14 跳过，0 失败；上一基线 2311）；前端 vitest 52 文件 / 494 项通过（上一基线 454），
+  `vue-tsc --noEmit` 与 `vite build` 通过
+- 设计与边界见 `docs/zh/design/D7-span级成本归因设计方案.md`
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

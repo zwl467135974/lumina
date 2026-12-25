@@ -2,9 +2,7 @@ package io.lumina.agent.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.lumina.agent.api.dto.BudgetRuleDTO;
-import io.lumina.agent.infrastructure.entity.AgentTaskDO;
 import io.lumina.agent.infrastructure.entity.BudgetRuleDO;
-import io.lumina.agent.infrastructure.mapper.AgentTaskMapper;
 import io.lumina.agent.infrastructure.mapper.BudgetRuleMapper;
 import io.lumina.agent.service.BudgetService;
 import io.lumina.agent.service.CostService;
@@ -42,7 +40,6 @@ import java.util.Map;
 public class BudgetServiceImpl implements BudgetService {
 
     private final BudgetRuleMapper budgetRuleMapper;
-    private final AgentTaskMapper agentTaskMapper;
     private final CostService costService;
     private final NotificationEventPublisher notificationEventPublisher;
     private final RedisCacheManager redisCacheManager;
@@ -53,8 +50,6 @@ public class BudgetServiceImpl implements BudgetService {
     private static final String SCOPE_CONVERSATION = "CONVERSATION";
     private static final String PERIOD_DAILY = "DAILY";
     private static final String PERIOD_MONTHLY = "MONTHLY";
-    private static final String TASK_COMPLETED = "COMPLETED";
-    private static final String TASK_RUNNING = "RUNNING";
 
     @Override
     public void checkBudget(Long agentId) {
@@ -196,38 +191,18 @@ public class BudgetServiceImpl implements BudgetService {
 
     private BigDecimal calculateUsage(BudgetRuleDO rule, Long tenantId, Long agentId,
                                       Long userId, String conversationUuid) {
-        LocalDateTime periodStart = getPeriodStart(rule.getPeriodType());
+        // v3.15 起预算口径 = 成本账本口径：会话里的执行、异步任务、内部 LLM 调用、子 Agent 的模型调用都计入，
+        // 不分成败（账本在每一步发生时落账，进行中的执行已花掉的部分同样占预算）。此前只对"已完成 + 进行中"
+        // 的异步任务按任务行上的用量现算——会话与内部调用的消耗不占预算，多轮执行只算最后一次模型调用。
+        Long scopeAgentId = SCOPE_AGENT.equals(rule.getScopeType()) && rule.getScopeId() != null
+                ? rule.getScopeId() : null;
+        Long scopeUserId = SCOPE_USER.equals(rule.getScopeType()) && rule.getScopeId() != null
+                ? rule.getScopeId() : null;
+        String scopeConversation = SCOPE_CONVERSATION.equals(rule.getScopeType()) && rule.getScopeIdStr() != null
+                ? rule.getScopeIdStr() : null;
 
-        LambdaQueryWrapper<AgentTaskDO> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(AgentTaskDO::getTenantId, tenantId);
-        // 计入 COMPLETED 和 RUNNING，防止并发请求集体突破预算限额
-        wrapper.in(AgentTaskDO::getStatus, TASK_COMPLETED, TASK_RUNNING);
-        wrapper.eq(AgentTaskDO::getIsDeleted, 0);
-        wrapper.ge(AgentTaskDO::getCreateTime, periodStart);
-
-        if (SCOPE_AGENT.equals(rule.getScopeType()) && rule.getScopeId() != null) {
-            wrapper.eq(AgentTaskDO::getAgentId, rule.getScopeId());
-        }
-        if (SCOPE_USER.equals(rule.getScopeType()) && rule.getScopeId() != null) {
-            wrapper.eq(AgentTaskDO::getCreateBy, rule.getScopeId());
-        }
-        if (SCOPE_CONVERSATION.equals(rule.getScopeType()) && rule.getScopeIdStr() != null) {
-            wrapper.eq(AgentTaskDO::getConversationUuid, rule.getScopeIdStr());
-        }
-
-        List<AgentTaskDO> tasks = agentTaskMapper.selectList(wrapper);
-
-        BigDecimal totalCost = BigDecimal.ZERO;
-        for (AgentTaskDO task : tasks) {
-            int promptTokens = task.getPromptTokens() != null ? task.getPromptTokens() : 0;
-            int completionTokens = task.getCompletionTokens() != null ? task.getCompletionTokens() : 0;
-            String provider = task.getProvider() != null ? task.getProvider() : "default";
-            String modelName = task.getModelName() != null ? task.getModelName() : "default";
-            BigDecimal cost = costService.calculateCost(provider, modelName, promptTokens, completionTokens);
-            totalCost = totalCost.add(cost);
-        }
-
-        return totalCost.setScale(4, RoundingMode.HALF_UP);
+        return costService.sumLedgerCost(tenantId, getPeriodStart(rule.getPeriodType()).toLocalDate(),
+                scopeAgentId, scopeUserId, scopeConversation);
     }
 
     private LocalDateTime getPeriodStart(String periodType) {

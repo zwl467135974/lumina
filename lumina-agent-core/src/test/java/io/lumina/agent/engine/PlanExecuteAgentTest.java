@@ -174,6 +174,48 @@ class PlanExecuteAgentTest {
         assertThat(chunks.get(0).last()).isTrue();
     }
 
+    @Test
+    void executeStreamBindsTheTraceForThePlanningCall() {
+        // 规划是 agent.call().block() 另起的 Reactor 链：模型在链上被调用时，线程上要能读到这次执行的 Trace
+        //（真实进程冒烟抓到：流式路径上规划这一次模型调用一条都记不到，推理链没有步骤、账本没有行）
+        io.lumina.agent.tracing.TraceCollector collector =
+                new io.lumina.agent.tracing.TraceCollector(new com.fasterxml.jackson.databind.ObjectMapper());
+        io.lumina.agent.tracing.TraceContext trace = new io.lumina.agent.tracing.TraceContext();
+        java.util.concurrent.atomic.AtomicReference<io.lumina.agent.tracing.TraceContext> seenByModel =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Model model = Mockito.mock(Model.class, invocation -> {
+            seenByModel.set(collector.getCurrentContext());
+            throw new IllegalStateException("mock 模型不参与测试");
+        });
+        PlanExecuteAgent agent = new PlanExecuteAgent(model, Mockito.mock(Toolkit.class), "test task", "system prompt");
+
+        java.util.List<io.lumina.agent.model.StreamChunk> chunks = agent.executeStream()
+                .contextWrite(ctx -> ctx.put(io.lumina.agent.tracing.TraceContext.KEY, trace))
+                .collectList()
+                .block();
+
+        assertThat(seenByModel.get()).isSameAs(trace);
+        assertThat(chunks).isNotEmpty();
+        assertThat(chunks.get(chunks.size() - 1).type()).isEqualTo(io.lumina.agent.model.StreamEventType.ERROR);
+    }
+
+    @Test
+    void executeStreamWithoutATraceBindsNothing() {
+        io.lumina.agent.tracing.TraceCollector collector =
+                new io.lumina.agent.tracing.TraceCollector(new com.fasterxml.jackson.databind.ObjectMapper());
+        java.util.concurrent.atomic.AtomicReference<io.lumina.agent.tracing.TraceContext> seenByModel =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Model model = Mockito.mock(Model.class, invocation -> {
+            seenByModel.set(collector.getCurrentContext());
+            throw new IllegalStateException("mock 模型不参与测试");
+        });
+        PlanExecuteAgent agent = new PlanExecuteAgent(model, Mockito.mock(Toolkit.class), "test task", "system prompt");
+
+        agent.executeStream().collectList().block();
+
+        assertThat(seenByModel.get()).isNull();
+    }
+
     // ==================== 辅助方法 ====================
 
     /**

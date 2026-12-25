@@ -32,11 +32,19 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableAutoConfiguration
 @EnableDiscoveryClient
 @EnableScheduling
+// 第二个排除过滤器是 @SpringBootApplication 自带的那一个：自动配置类不按普通配置类扫描。
+// 少了它，本类被 LuminaAgentApplication 当成嵌套配置类扫进来时，框架的自动配置类（如租户过滤的
+// TenantLineAutoConfiguration）会被提前注册成普通配置，@ConditionalOnBean(DataSource) 在数据源定义之前求值、
+// 被跳过——所有基于 LuminaAgentApplication 的集成测试就一直跑在"没有租户 SQL 过滤"的状态下
 @ComponentScan(basePackages = "io.lumina",
-        excludeFilters = @ComponentScan.Filter(
-                type = FilterType.REGEX,
-                pattern = {"io\\.lumina\\.base\\..*", "io\\.lumina\\.standalone\\..*",
-                        "io\\.lumina\\.agent\\.LuminaAgentApplication"}))
+        excludeFilters = {
+                @ComponentScan.Filter(
+                        type = FilterType.REGEX,
+                        pattern = {"io\\.lumina\\.base\\..*", "io\\.lumina\\.standalone\\..*",
+                                "io\\.lumina\\.agent\\.LuminaAgentApplication"}),
+                @ComponentScan.Filter(
+                        type = FilterType.CUSTOM,
+                        classes = org.springframework.boot.autoconfigure.AutoConfigurationExcludeFilter.class)})
 @MapperScan({"io.lumina.agent.infrastructure.mapper", "io.lumina.framework.infrastructure.mapper"})
 class AgentServiceOnlyApplication {
 }

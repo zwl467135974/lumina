@@ -41,6 +41,8 @@
 | `--lumina-danger` | `#ef4444` | Errors, delete actions |
 | `--lumina-info` | `#3b82f6` | Info messages |
 
+**语义色当文字用时**（`el-alert` / `el-tag` 的 success / warning / danger / info，`index.scss` 里已按此实现）：亮色下用基础色——`-light` 浅色调印在浅底上读不出来；`.dark` 下换对应的 `-light`。每种语义色只用自己的 token：不要把 warning 的文字写成 `--lumina-accent-light`（品牌浅色，警示会显示成靛蓝）。
+
 ### Surface Palette — 亮色（默认 `:root`）
 | Token | Value | Usage |
 |-------|-------|-------|
@@ -197,6 +199,14 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - 历史结论对话框（1080px）：时间 / 结论标签（`effect="plain"` success / danger）/ 通过率 / 平均分 / 通过用例 / 回归用例 / Run / 触发方式 / 原因（多条分行）+ 分页
 - 新建 / 编辑表单对话框（620px，`top="5vh"`）：数据集 / Agent 下拉、打分方式、两个滑杆（分数线 / 最低通过率）、允许回归用例数 + 提示、可选基线 Run（留空 = 数据集当前基线）、启用、说明
 - 轨迹抽样评分页签：抽样表单（Agent / 条数 1..50 / 只评失败的执行 / 抽样评审）+ 结果摘要 `el-alert(info)` + 筛选（Agent / 是否及格）+ 表格（评分时间 / 轨迹短码 `code` / Agent / 输入 / 输出 / 得分 / 是否及格 / 原因 / 转数据集）+ 分页；转数据集对话框展示样本输入输出 + 目标数据集 / 期望回答 / 分类
+
+### 成本仪表盘与成本归因（成本仪表盘，D7）
+- 页头：标题 + 一句话写明口径（每一次模型调用、工具调用都记进成本账本）+ 时间范围 `el-radio-button`（近 7 / 30 / 90 天 / 近一年）
+- 四张 `LumStatCard`（模型调用费用 `¥ 0.0994` + 副行币种 / 模型调用 / 执行数 / 工具调用）+ 一行 Token 用量（合计加粗，输入 / 输出 / 缓存命中）；下面依次是"没有按模型定价"的 `el-alert(warning)`（标题带次数）、一行账本说明（逐笔明细起始日；升级前的消耗只来自回填）
+- 费用构成：一条按执行者类型分段的横条（主 Agent = 品牌色、子 Agent = 天蓝、内部 LLM 调用 = 琥珀、升级前的异步任务 = 灰）+ 两列图例（名称 / 调用 / `¥` 费用 / 占比）；占比很小的分段也要看得见（最小宽度 0.75%）
+- 成本归因：卡片头右侧放维度切换 `el-radio-button size="small"`（Agent / 会话 / 子 Agent / 模型 / 工具）+ 一行说明（每个维度取费用最高的前 10 项、占比相对模型调用费用、金额 4 位小数）；表格列：名称（副行：ID / 所属 Agent / 协议）/ 调用 / TOKEN（输入 / 输出，副行缓存命中）/ 费用 / 占比条 / 耗时 / 最近发生；工具维度没有费用与占比（显示 `-`，按估算占用的上下文排序、失败数标红）
+- 归因桶的身份是后端给的 `key`（`agentId/callerName`、`provider/model`…），`name` 是显示名、`detail` 是副行；没有内容的副行不渲染：`default/default` 的模型显示「未知模型」、没有归属会话的执行显示「未关联会话」。金额等宽对齐（`tabular-nums`）、4 位小数、千分位
+- 推理链详情页（`/agent/trace?traceUuid=`）：五张统计卡（状态 / Token / 费用 / 耗时 / 步骤数，`:sm` 4 / 4 / 6 / 5 / 5）——费用 `¥0.0124` 不带空格、不折行；每个步骤的头部带步骤类型标签（推理 = primary、工具 = warning）+ 执行者标签（主 Agent / 子 Agent: 名字 / 内部 LLM）+ 模型 + 缓存命中 + 步骤费用，失败 / 结果未知的步骤带 danger 标签
 
 ## Implemented Components (Phase 2 ✅)
 

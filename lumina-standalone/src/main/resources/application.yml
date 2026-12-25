@@ -228,6 +228,13 @@ lumina:
         enabled: ${LUMINA_TRACE_CLEANUP_ENABLED:true}
         retention-days: ${LUMINA_TRACE_RETENTION_DAYS:30}
         cron: ${LUMINA_TRACE_CLEANUP_CRON:0 0 3 * * ?}
+    # 成本账本（每一次模型调用 / 工具调用一行；预算、成本汇总、趋势、归因都读它）
+    # 保留期要盖住最长的预算周期（月）与趋势图的最长区间（90 天），所以比推理链长
+    cost:
+      retention-days: ${LUMINA_COST_RETENTION_DAYS:180}
+      cleanup:
+        enabled: ${LUMINA_COST_CLEANUP_ENABLED:true}
+        cron: ${LUMINA_COST_CLEANUP_CRON:0 40 3 * * ?}
     # 会话事件日志（append-only 的模型可见上下文轨迹：回看 + 断点续跑）
     journal:
       enabled: ${LUMINA_JOURNAL_ENABLED:true}

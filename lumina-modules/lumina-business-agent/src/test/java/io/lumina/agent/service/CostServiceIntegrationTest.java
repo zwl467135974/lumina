@@ -1,6 +1,8 @@
 package io.lumina.agent.service;
 
 import io.lumina.agent.BaseIntegrationTest;
+import io.lumina.agent.api.vo.CostSummaryVO;
+import io.lumina.agent.api.vo.CostTrendPointVO;
 import io.lumina.agent.infrastructure.entity.ModelPricingDO;
 import io.lumina.agent.infrastructure.mapper.ModelPricingMapper;
 import io.lumina.common.core.BaseContext;
@@ -11,15 +13,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * CostService 集成测试
  *
- * <p>验证 pricing fallback 链(精确匹配 → default → 硬编码)与聚合查询。
+ * <p>验证 pricing fallback 链(精确匹配 → default → 硬编码)、缓存价计价，以及汇总与趋势读成本账本。
+ * 账本的完整链路见 {@link CostLedgerIntegrationTest}。
  *
  * @author Lumina Team
  * @since 3.1.0
@@ -81,25 +84,43 @@ class CostServiceIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
-    void getTenantCostSummaryReturnsMap() {
-        // 该租户可能没有 COMPLETED 任务，summary 应返回零值结构
-        Map<String, Object> summary = costService.getTenantCostSummary();
+    void getTenantCostSummaryReadsTheLedger() {
+        // 该租户账本里没有明细（事务回滚保证隔离），汇总应返回零值结构
+        CostSummaryVO summary = costService.getTenantCostSummary(30);
 
         assertThat(summary).isNotNull();
-        assertThat(summary).containsKey("taskCount");
-        assertThat(summary).containsKey("totalTokens");
-        assertThat(summary).containsKey("totalCost");
+        assertThat(summary.getModelCalls()).isZero();
+        assertThat(summary.getTotalTokens()).isZero();
+        assertThat(summary.getTotalCost()).isEqualByComparingTo("0.0000");
+        assertThat(summary.getTopAgents()).isEmpty();
+        assertThat(summary.getFromDate()).isEqualTo(LocalDate.now().minusDays(29));
     }
 
     @Test
-    void getCostTrendReturnsList() {
-        // 查询最近 7 天趋势
-        List<Map<String, Object>> trend = costService.getCostTrend(7);
+    void getCostTrendReturnsOnePointPerDay() {
+        // 查询最近 7 天趋势：没有消耗也是每天一个 0 的点
+        List<CostTrendPointVO> trend = costService.getCostTrend(7);
 
-        assertThat(trend).isNotNull();
-        // 无数据时可能为空列表，有数据时每条应含 date 字段
-        if (!trend.isEmpty()) {
-            assertThat(trend.get(0)).containsKey("date");
-        }
+        assertThat(trend).hasSize(7);
+        assertThat(trend.get(6).getDate()).isEqualTo(LocalDate.now());
+        assertThat(trend.get(6).getCost()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void cachedTokensArePricedByTheCachedPriceWhenConfigured() {
+        ModelPricingDO pricing = new ModelPricingDO();
+        pricing.setProvider("test-provider");
+        pricing.setModelName("cached-model");
+        pricing.setInputPrice(new BigDecimal("0.010000"));
+        pricing.setCachedPrice(new BigDecimal("0.001000"));
+        pricing.setOutputPrice(new BigDecimal("0.030000"));
+        pricing.setCurrency("CNY");
+        pricing.setIsActive(1);
+        modelPricingMapper.insert(pricing);
+
+        // 输入 1000（600 缓存命中）: 400 × 0.01 + 600 × 0.001；输出 500 × 0.03 = 0.0046 + 0.015
+        BigDecimal cost = costService.calculateCost(costService.quote("test-provider", "cached-model"), 1000, 600, 500);
+
+        assertThat(cost).isEqualByComparingTo(new BigDecimal("0.019600"));
     }
 }

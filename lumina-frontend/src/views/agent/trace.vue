@@ -101,18 +101,21 @@
         title="执行中：步骤、Token 与耗时随执行刷新"
       />
 
-      <!-- 概况卡片 -->
+      <!-- 概况卡片（费用带货币符号，比其它几张宽） -->
       <el-row :gutter="16" style="margin-bottom: 16px">
-        <el-col :span="6">
+        <el-col :xs="12" :sm="4">
           <LumStatCard label="状态" :value="statusLabel(selectedTrace.status)" icon="Odometer" :color="statusCardColor(selectedTrace.status)" />
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="12" :sm="4">
           <LumStatCard label="Token 总计" :value="selectedTrace.totalTokens ?? 0" icon="Coin" color="primary" />
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="12" :sm="6">
+          <LumStatCard label="费用" :value="costText" icon="Money" color="success" class="trace-page__cost-card" />
+        </el-col>
+        <el-col :xs="12" :sm="5">
           <LumStatCard label="耗时" :value="elapsedMs != null ? formatDuration(elapsedMs) : '-'" icon="Timer" color="warning" />
         </el-col>
-        <el-col :span="6">
+        <el-col :xs="12" :sm="5">
           <LumStatCard label="步骤数" :value="selectedTrace.steps?.length ?? 0" icon="Operation" color="info" />
         </el-col>
       </el-row>
@@ -138,12 +141,25 @@
           placement="top"
         >
           <el-card shadow="never">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px">
+            <div class="trace-page__step-head">
               <el-tag :type="stepTagType(step.type)" size="small">{{ stepLabel(step.type) }}</el-tag>
-              <span style="font-weight: 600">{{ step.name }}</span>
-              <span v-if="step.promptTokens" style="color: var(--el-text-color-secondary); font-size: 12px">
+              <span class="trace-page__step-name">{{ step.name }}</span>
+              <span v-if="step.promptTokens" class="trace-page__step-meta">
                 {{ step.promptTokens }} + {{ step.completionTokens }} Token
               </span>
+              <!-- 归因：这一步是谁发起的、用的哪个模型（旧数据没有这些字段） -->
+              <el-tag v-if="stepActorLabel(step)" type="info" size="small" effect="plain" class="trace-page__actor">
+                {{ stepActorLabel(step) }}
+              </el-tag>
+              <span v-if="step.model" class="trace-page__model" :title="step.provider ? `${step.provider} / ${step.model}` : step.model">
+                {{ step.model }}
+              </span>
+              <span v-if="step.promptTokens && step.cachedTokens" class="trace-page__step-meta">
+                （缓存命中 {{ step.cachedTokens }}）
+              </span>
+              <!-- 这一步的费用：来自成本账本（按步骤序号对应）；账本里没有就不显示，不补 0 -->
+              <span v-if="stepCost(step) != null" class="trace-page__step-cost">¥ {{ stepCost(step) }}</span>
+              <el-tag v-if="step.success === false" type="danger" size="small" effect="plain">失败</el-tag>
             </div>
             <div v-if="step.input" style="margin-bottom: 4px">
               <span style="color: var(--el-text-color-secondary)">输入: </span>
@@ -185,7 +201,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { Loading } from '@element-plus/icons-vue'
 import { listAgentTraces, getAgentTraceDetail } from '@/api/modules/agent-trace'
 import { listAgents } from '@/api/modules/agent'
-import type { AgentTraceVO } from '@/types/agent-trace'
+import { getCostSpans, type CostSpan } from '@/api/modules/cost'
+import type { AgentTraceVO, TraceStep } from '@/types/agent-trace'
 import type { AgentVO } from '@/types/api'
 import { STEP_TYPE_TAG, TRACE_STATUS_TAG } from '@/types/agent-trace'
 import { formatDuration } from '@/utils/format'
@@ -219,6 +236,43 @@ const journalRef = ref<InstanceType<typeof SessionJournalPanel> | null>(null)
 const isRunning = computed(() => selectedTrace.value?.status === 'RUNNING')
 /** 列表看得见、且其中有执行中的行：才值得自动刷新列表 */
 const listLive = computed(() => selectedTrace.value === null && tableData.value.some(row => row.status === 'RUNNING'))
+
+// === 成本账本明细：这次执行每一步的费用（按步骤序号对应推理链步骤） ===
+/** null = 还没取到（加载中 / 取失败 / 没有成本权限）；[] = 取到了，但没有可计价的调用 */
+const costSpans = ref<CostSpan[] | null>(null)
+const costBySeq = computed(() => {
+  const bySeq = new Map<number, number>()
+  for (const span of costSpans.value ?? []) {
+    if (span.spanType === 'MODEL') bySeq.set(span.seq, span.cost)
+  }
+  return bySeq
+})
+/** 这次执行的模型调用费用；账本里没有模型调用时为 null——没有数据的统计不显示成 0 */
+const traceCost = computed<number | null>(() =>
+  costBySeq.value.size > 0 ? [...costBySeq.value.values()].reduce((sum, cost) => sum + cost, 0) : null
+)
+const costText = computed(() =>
+  traceCost.value == null ? '-' : `¥${traceCost.value.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 4 })}`)
+const stepCost = (step: TraceStep): string | null => {
+  const cost = costBySeq.value.get(step.seq)
+  return cost == null ? null : cost.toFixed(4)
+}
+/** 这一步是谁发起的：子 Agent / 内部 LLM 调用才标，主 Agent 就是这次执行的归属 Agent */
+const stepActorLabel = (step: TraceStep): string => {
+  if (!step.actorType || step.actorType === 'MAIN' || !step.actor) return ''
+  return step.actorType === 'INTERNAL_LLM' ? `内部调用：${step.actor}` : `子 Agent：${step.actor}`
+}
+
+/** 取成本明细：失败不打扰（没有成本权限、网络抖动），费用显示为 "-"，推理链照常 */
+const loadCost = async (traceUuid: string) => {
+  try {
+    const res = await getCostSpans(traceUuid)
+    if (selectedTrace.value?.traceUuid !== traceUuid) return
+    costSpans.value = res.data ?? []
+  } catch {
+    if (selectedTrace.value?.traceUuid === traceUuid) costSpans.value = null
+  }
+}
 
 // === 加载 Agent 选项 ===
 const loadAgentOptions = async () => {
@@ -282,11 +336,15 @@ const showDetail = async (row: { traceUuid: string }) => {
   selectedTrace.value = trace
   now.value = Date.now()
   fetchedAt.value = now.value
+  // 成本明细另取：不挡详情打开，回来再落到步骤与概况卡片上
+  costSpans.value = null
+  void loadCost(trace.traceUuid)
 }
 
 const backToList = () => {
   detailSeq++
   selectedTrace.value = null
+  costSpans.value = null
 }
 
 const goToTasks = () => {
@@ -327,6 +385,8 @@ const refreshDetail = async () => {
     fetchedAt.value = now.value
     // 事件轨迹跟着走（面板自己的静默刷新：不转圈、不收起已展开的消息）
     journalRef.value?.refresh?.()
+    // 执行中的费用跟着步骤长：账本每一步落账
+    await loadCost(current.traceUuid)
   } catch {
     // 自动刷新失败不打扰：保留当前内容，下个周期再试
   } finally {
@@ -440,6 +500,40 @@ onMounted(() => {
 .trace-page__pre {
   white-space: pre-wrap;
   word-break: break-word;
+}
+/* 费用带货币符号：卡片里不折行（货币符号单独占一行读不出金额） */
+.trace-page__cost-card :deep(.lum-stat-card__value) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.trace-page__step-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--lumina-spacing-sm);
+  margin-bottom: var(--lumina-spacing-sm);
+}
+.trace-page__step-name {
+  font-weight: 600;
+}
+.trace-page__step-meta {
+  font-size: 12px;
+  color: var(--lumina-text-secondary);
+  white-space: nowrap;
+}
+.trace-page__model {
+  font-family: var(--lumina-font-mono);
+  font-size: 12px;
+  color: var(--lumina-text-secondary);
+}
+.trace-page__step-cost {
+  margin-left: auto;
+  font-family: var(--lumina-font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--lumina-text-regular);
 }
 .trace-page__step-running {
   display: inline-flex;

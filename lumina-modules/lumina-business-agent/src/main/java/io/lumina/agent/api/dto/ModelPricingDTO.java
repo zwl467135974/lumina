@@ -2,6 +2,7 @@ package io.lumina.agent.api.dto;
 
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -24,13 +25,19 @@ public class ModelPricingDTO {
     @Size(max = 100, message = "模型名称不能超过 100 字符")
     private String modelName;
 
-    @NotBlank(message = "输入价格不能为空")
+    @NotNull(message = "输入价格不能为空")
     @DecimalMin(value = "0", message = "输入价格不能为负")
     private BigDecimal inputPrice;
 
-    @NotBlank(message = "输出价格不能为空")
+    @NotNull(message = "输出价格不能为空")
     @DecimalMin(value = "0", message = "输出价格不能为负")
     private BigDecimal outputPrice;
+
+    /**
+     * 缓存命中 token 的单价（元 / 千 token）；为空或没配 = 按输入价计
+     */
+    @DecimalMin(value = "0", message = "缓存价格不能为负")
+    private BigDecimal cachedPrice;
 
     private String currency;
     private Integer isActive;

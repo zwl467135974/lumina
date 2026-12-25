@@ -36,6 +36,23 @@ export interface TraceStep {
   promptTokens: number | null
   completionTokens: number | null
   durationMs: number
+  /**
+   * 归因字段（v3.15 起写入）：谁发起的、用的哪个模型。旧数据没有这些字段（读到是 null），
+   * 模板里按可空处理
+   */
+  actorType?: string | null
+  /** 发起这一步的 Agent 名（子 Agent / 内部调用的 Agent 名） */
+  actor?: string | null
+  model?: string | null
+  provider?: string | null
+  /** 缓存命中的输入 token（包含在 promptTokens 里） */
+  cachedTokens?: number | null
+  toolName?: string | null
+  /** 入参 / 结果的完整字符数（截断前；仅工具步骤） */
+  inputChars?: number | null
+  outputChars?: number | null
+  /** 工具调用失败、被守卫拒绝为 false；null 表示成功或不适用 */
+  success?: boolean | null
 }
 
 /** 查询参数 */

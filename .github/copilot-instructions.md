@@ -141,6 +141,13 @@
 - [ ] **事件日志缺口的两种含义**: "写了意图没有结果"对已中断的执行是"结果未知"（续跑守卫用），对还在执行的执行是"正在执行"——查看路径 `SessionProjection.derive(…, inFlight)` 以 Trace 行状态为准，续跑（`JournalResume`）一律按中断处理；`lumina_session_run` 的状态语义不变（进程死亡的 Run 行停在 RUNNING，续跑预检依赖它）
 - [ ] **扩展点走注册表（C1）**: 新增模型协议 = 实现一个 `ModelProvider` 并登记（插件经 `ModelProviderRegistry`，模块代码经 `ChatModelFactory.registerProvider`）；新增 Agent 类型 = 实现 `AgentTypeHandler` 并登记——同步 / 流式两条路径共用同一张分发注册表，不要在引擎里加类型分支；自定义类型经 `AgentRuntime` 拿模型 / 工具集 / 调用（带缓存、熔断、Trace），不直连模型；工具集变化由 `ToolNamespace` 的事件统一清 Toolkit 缓存，不要另加失效接口。改内核（`io.lumina.agent.plugin`）后跑 `PluginRegistryTest`、`PluginHostTest`；真实进程冒烟 `scripts/plugin/registry_smoke.sh`
 - [ ] **同步结果转流式的空值**: `Mono.fromCallable` 返回 null 的语义是"没有值"——得到的是一个空流，既没有分片也没有错误；同步执行的结果转成流式时要显式把 null 转成错误（`AgentTypeHandler.stream` 的默认实现），否则调用方拿到一个静默的空流
+- [ ] **成本账本口径（D7）**: 成本 / 预算 / 趋势 / 归因只读 `lumina_cost_span`（一次模型调用 / 工具调用一行，写入时计价并留下单价快照）——不要在查询时按任务行现算，也不要在 SQL 里用方言函数截日期（`cost_date` 写入时在 Java 侧取好）；估算值（工具的 `est_tokens`）不进成本（ADR-004）。改 `DbCostSpanSink` / `CostLedgerServiceImpl` 后跑 `DbCostSpanSinkTest`、`CostLedgerServiceImplTest`；真实进程冒烟 `scripts/cost/cost_ledger_smoke.sh`
+- [ ] **流式路径上的同步桥**: 编排器（多 Agent 的主管、规划器）用 `agent.call().block()` 另起 Reactor 链，Trace 经 Reactor Context 传不过去；同步段落落到工作线程之前用 `TraceCollector.withCurrentContext` 把 Trace 绑到那个线程——不绑的话 Tracer 一条都记不到（推理链没有步骤、账本没有行、预算不计），而同步路径是好的，单测用同一个线程也测不出来。新增 Agent 类型 / 编排器时跑 `AgentTypeHandlerStreamContextTest`、`PlanExecuteAgentTest`，并在真实进程里看流式执行的步骤数不为 0
+- [ ] **主 Agent 的认定不依赖事件日志**: `LuminaTraceTracer.callAgent` 开日志看 `RunJournal.agentEntered`、关日志看名字是否等于这次执行的归属 Agent；编排器在组合流里自己起的子 Agent 打 `ORCHESTRATED_SUB_AGENT`（成本按子 Agent 记，事件日志的"主"不变）。改 Tracer 后跑 `LuminaTraceTracerAttributionTest`
+- [ ] **租户表探测跑在 Flyway 之前**: 升级后首次启动时，这次迁移刚建的租户表不在启动检测结果里——`TenantLineHandlerImpl` 对检测结果里没有的表名按表名现查 `information_schema`（查不了库按含租户列处理，fail-closed）；不要改回"探测不到就放过"。新表自带 `tenant_id` 列即被租户插件接管
+- [ ] **测试上下文的租户过滤**: 集成测试用的 `AgentServiceOnlyApplication` 的 `@ComponentScan` 排除过滤器必须带 `AutoConfigurationExcludeFilter`——少了它，框架的自动配置类被当成普通配置提前注册、`@ConditionalOnBean(DataSource)` 被跳过，所有基于 `LuminaAgentApplication` 的集成测试都跑在"没有租户 SQL 过滤"的状态下
+- [ ] **冒烟脚本读库**: `mysql -B` 批量模式会把值里的反斜杠再转义一层（JSON 列解析不了，`--raw` 才行）、`CONCAT_WS` 会跳过 NULL（列数变少，可空列要 `COALESCE` 成空串）；核对脚本里"比较永远是假"的写法（NaN、拆不开的列）要把那种情况算成对不上，否则是一个空转的 PASS
+- [ ] **没人值守的执行要配工具白名单**: 异步任务 / 流式入口里模型会去调要审批的非只读工具（`util.httpRequest`、`a2a.callAgent`），卡在审批等待里直到超时；冒烟脚本建的 Agent 显式配只读白名单（`tools: ["util.calculate"]`），业务上无人值守的 Agent 同理
 
 ## 前端收尾检查清单
 
@@ -156,6 +163,10 @@
 - [ ] **下载类接口**: `responseType: 'blob'` 的响应先过 `readJsonBlob`，后端按统一响应体回的错误不能当文件下载
 - [ ] **表格列宽**: 1440 视口下表格容器 1064px，先算总账再分配
 - [ ] **i18n key 存在性**: 新页面用到的 key 先确认在 zh-CN / en 里真的存在——缺失的 key 页面上直接显示原始 key（`common.close` 不存在，检查结果对话框的关闭按钮目检才发现），单测的"键一致"发现不了；较高的表单对话框设 `top="5vh"` 适配 1440x900 视口
+- [ ] **语义色当文字**: 亮色下用基础色、`.dark` 下换 `-light`（`el-alert` / `el-tag` 已按此实现）；每个语义色只用自己的 token——`el-tag--warning` / `el-alert--warning` 的文字曾写成品牌浅色，警示一直显示成靛蓝，单测不管样式
+- [ ] **数字不折行**: 统计卡片里的金额 `white-space: nowrap` + `tabular-nums`，金额与币种符号之间不留空格；1440 视口下目检（`¥ 0.0123` 折成两行，单测断言文本看不出折行）
+- [ ] **没有内容的副行不渲染**: 名称 / 详情两行的列表项，详情为空（或 `default` / `default` 这种占位值）时不输出那一行，给一个有意义的名称（「未知模型」）
+- [ ] **分组 / 归因的身份用后端 key**: 展示层不要假设名字唯一（`Summarizer` / `Planner` 各个 Agent 下都有）——身份用后端给的稳定 `key`，`name` 只是显示名
 
 ## Git 推送规则
 

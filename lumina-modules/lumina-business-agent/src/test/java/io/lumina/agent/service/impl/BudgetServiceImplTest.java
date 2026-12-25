@@ -1,9 +1,7 @@
 package io.lumina.agent.service.impl;
 
 import io.lumina.agent.api.dto.BudgetRuleDTO;
-import io.lumina.agent.infrastructure.entity.AgentTaskDO;
 import io.lumina.agent.infrastructure.entity.BudgetRuleDO;
-import io.lumina.agent.infrastructure.mapper.AgentTaskMapper;
 import io.lumina.agent.infrastructure.mapper.BudgetRuleMapper;
 import io.lumina.agent.service.CostService;
 import io.lumina.common.core.BaseContext;
@@ -22,7 +20,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
@@ -41,9 +38,6 @@ class BudgetServiceImplTest {
 
     @Mock
     private BudgetRuleMapper budgetRuleMapper;
-
-    @Mock
-    private AgentTaskMapper agentTaskMapper;
 
     @Mock
     private CostService costService;
@@ -74,12 +68,7 @@ class BudgetServiceImplTest {
         rule.setAlertThreshold(80);
         when(budgetRuleMapper.selectList(any())).thenReturn(List.of(rule));
 
-        AgentTaskDO task = new AgentTaskDO();
-        task.setPromptTokens(100);
-        task.setCompletionTokens(50);
-        when(agentTaskMapper.selectList(any())).thenReturn(List.of(task));
-        when(costService.calculateCost(anyString(), anyString(), anyInt(), anyInt()))
-                .thenReturn(new BigDecimal("0.5000"));
+        when(costService.sumLedgerCost(eq(1L), any(), any(), any(), any())).thenReturn(new BigDecimal("0.5000"));
 
         assertThatCode(() -> budgetService.checkBudget(10L))
                 .doesNotThrowAnyException();
@@ -97,12 +86,7 @@ class BudgetServiceImplTest {
         rule.setAlertThreshold(80);
         when(budgetRuleMapper.selectList(any())).thenReturn(List.of(rule));
 
-        AgentTaskDO task = new AgentTaskDO();
-        task.setPromptTokens(1000);
-        task.setCompletionTokens(500);
-        when(agentTaskMapper.selectList(any())).thenReturn(List.of(task));
-        when(costService.calculateCost(anyString(), anyString(), anyInt(), anyInt()))
-                .thenReturn(new BigDecimal("5.0000"));
+        when(costService.sumLedgerCost(eq(1L), any(), any(), any(), any())).thenReturn(new BigDecimal("5.0000"));
 
         assertThatThrownBy(() -> budgetService.checkBudget(10L))
                 .isInstanceOf(BusinessException.class);
@@ -143,12 +127,7 @@ class BudgetServiceImplTest {
         rule.setAlertThreshold(80);
         when(budgetRuleMapper.selectList(any())).thenReturn(List.of(rule));
 
-        AgentTaskDO task = new AgentTaskDO();
-        task.setPromptTokens(500);
-        task.setCompletionTokens(200);
-        when(agentTaskMapper.selectList(any())).thenReturn(List.of(task));
-        when(costService.calculateCost(anyString(), anyString(), anyInt(), anyInt()))
-                .thenReturn(new BigDecimal("2.2000"));
+        when(costService.sumLedgerCost(eq(1L), any(), any(), any(), any())).thenReturn(new BigDecimal("2.2000"));
 
         var usage = budgetService.getUsage();
 

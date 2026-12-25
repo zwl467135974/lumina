@@ -971,19 +971,66 @@ export default {
   },
   cost: {
     title: 'Cost Dashboard',
-    description: 'Agent execution token consumption and cost summary',
-    taskCount: 'Completed Tasks',
-    totalTokens: 'Total Tokens',
-    inputTokens: 'Input Tokens',
-    outputTokens: 'Output Tokens',
-    totalCost: 'Total Cost',
-    trend: 'Cost Trend',
+    description: 'Every model call and tool call is written to the cost ledger: conversations, async tasks, internal calls and sub-agents all show up here',
+    range: 'Range',
     days7: 'Last 7 Days',
     days30: 'Last 30 Days',
     days90: 'Last 90 Days',
-    topAgents: 'Top Agent Costs',
-    tokenUsage: 'Token Usage',
-    costYuan: 'Cost (¥)'
+    days365: 'Last Year',
+    totalCost: 'Model Call Cost',
+    modelCalls: 'Model Calls',
+    toolCalls: 'Tool Calls',
+    executions: 'Executions',
+    totalTokens: 'Token Usage',
+    inputTokens: 'Input',
+    outputTokens: 'Output',
+    cachedTokens: 'Cache hits',
+    unpriced: {
+      title: '{count} calls were not priced by model — their cost is a rough estimate',
+      fallback: '{count} at the built-in price',
+      default: '{count} at the fallback price',
+      hint: 'These models have no pricing configured for their "protocol + model". Once configured, new calls are priced at the real rate; booked entries are not restated.'
+    },
+    ledgerSince: 'Per-call detail has been recorded since {date}. Earlier consumption only exists as backfilled async tasks (last model call only, lower than the real spend); conversations from before the upgrade are not included.',
+    composition: 'Cost Breakdown',
+    actorType: {
+      MAIN: 'Main Agent',
+      SUB_AGENT: 'Sub-agent',
+      INTERNAL_LLM: 'Internal LLM calls',
+      TASK_BACKFILL: 'Pre-upgrade async tasks'
+    },
+    attribution: 'Cost Attribution',
+    attributionHint: 'Each dimension lists the top {limit} by cost; shares are relative to the model call cost of this period. Amounts keep 4 decimals.',
+    dimension: {
+      agent: 'By Agent',
+      conversation: 'By Conversation',
+      subAgent: 'By Sub-agent',
+      model: 'By Model',
+      tool: 'By Tool'
+    },
+    col: {
+      name: 'Name',
+      calls: 'Calls',
+      tokens: 'Tokens (in / out)',
+      duration: 'Duration',
+      cost: 'Cost (¥)',
+      share: 'Share',
+      lastActive: 'Last active',
+      failures: 'Failed',
+      inputChars: 'Input chars',
+      resultChars: 'Result chars',
+      estTokens: 'Context used (est.)',
+      parentAgent: 'Agent'
+    },
+    noConversation: 'No conversation',
+    unknownModel: 'Unknown model',
+    toolHint: 'Tool calls carry no direct cost. "Context used" is an estimated token count of what the tool output adds to the model context — it is not billed, and serves to compare which tools consume the most context.',
+    trend: 'Cost Trend',
+    legend: {
+      tokens: 'Token Usage',
+      cost: 'Cost (¥)',
+      calls: 'Model Calls'
+    }
   },
   budget: {
     title: 'Budget Management',

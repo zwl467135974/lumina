@@ -436,8 +436,8 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                 log.warn("续跑达防循环上限（{} 段：转向消息与 Stop continue 共享预算），强制结束回合", maxContinues);
             }
 
-            // 提取 Token 使用量
-            ExecuteResult.TokenUsage tokenUsage = extractTokenUsage(agentResponse);
+            // 提取 Token 使用量（以推理链逐步记的总和为准，与成本账本同一口径）
+            ExecuteResult.TokenUsage tokenUsage = extractTokenUsage(agentResponse, traceCtx);
 
             // 保存对话记忆（Redis 热记忆）——图片历史卸载：只留引用标记，Base64 本体不进历史；
             // 大消息外存化（v3.13 批次 2.3）：超阈值全文存档、记忆留预览 + artifactId
@@ -594,6 +594,8 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             }
 
             return combined
+                    // 带用量的最终分片：总量换成推理链逐步记的和（多轮执行的响应上只有最后一次调用的用量）
+                    .map(chunk -> withTraceUsage(chunk, finalTraceCtx))
                     // 订阅即开始执行：这时才落"执行中"的那一行（按步骤刷新进度）——
                     // 没人订阅的流不留一行永远"执行中"
                     .doFirst(() -> {
@@ -1901,14 +1903,42 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
 
     /**
      * 从 AgentScope 响应中提取 Token 使用量
+     *
+     * <p>响应上带的是最后一次模型调用的用量。多轮执行（推理 → 工具 → 推理…、子 Agent、续写）真正的消耗是
+     * 各次模型调用之和——推理链逐步记的就是这个和（与成本账本同源）。有 Trace 上下文且记到了用量时以它为准，
+     * 否则退回响应上的用量。
      */
-    private ExecuteResult.TokenUsage extractTokenUsage(Msg response) {
-        ExecuteResult.TokenUsage tokenUsage = ExecuteResult.TokenUsage.of(response);
-        if (tokenUsage != null) {
-            log.debug("Token 使用量: input={}, output={}, total={}",
-                    tokenUsage.getPromptTokens(), tokenUsage.getCompletionTokens(), tokenUsage.getTotalTokens());
+    ExecuteResult.TokenUsage extractTokenUsage(Msg response,
+                                               io.lumina.agent.tracing.TraceContext traceCtx) {
+        ExecuteResult.TokenUsage fromResponse = ExecuteResult.TokenUsage.of(response);
+        if (traceCtx == null || traceCtx.getTotalTokens() <= 0) {
+            if (fromResponse != null) {
+                log.debug("Token 使用量: input={}, output={}, total={}",
+                        fromResponse.getPromptTokens(), fromResponse.getCompletionTokens(), fromResponse.getTotalTokens());
+            }
+            return fromResponse;
         }
+        ExecuteResult.TokenUsage tokenUsage = new ExecuteResult.TokenUsage();
+        tokenUsage.setPromptTokens(traceCtx.getTotalPromptTokens());
+        tokenUsage.setCompletionTokens(traceCtx.getTotalCompletionTokens());
+        tokenUsage.setTotalTokens(traceCtx.getTotalTokens());
+        log.debug("Token 使用量（推理链逐步合计）: input={}, output={}, total={}",
+                tokenUsage.getPromptTokens(), tokenUsage.getCompletionTokens(), tokenUsage.getTotalTokens());
         return tokenUsage;
+    }
+
+    /**
+     * 流式的最终分片上带的总用量，换成推理链逐步记的总和（口径同 {@link #extractTokenUsage(Msg, TraceContext)}）
+     */
+    static StreamChunk withTraceUsage(StreamChunk chunk, io.lumina.agent.tracing.TraceContext traceCtx) {
+        if (chunk == null || chunk.tokenUsage() == null || traceCtx == null || traceCtx.getTotalTokens() <= 0) {
+            return chunk;
+        }
+        ExecuteResult.TokenUsage tokenUsage = new ExecuteResult.TokenUsage();
+        tokenUsage.setPromptTokens(traceCtx.getTotalPromptTokens());
+        tokenUsage.setCompletionTokens(traceCtx.getTotalCompletionTokens());
+        tokenUsage.setTotalTokens(traceCtx.getTotalTokens());
+        return new StreamChunk(chunk.type(), chunk.content(), chunk.last(), tokenUsage);
     }
 
     /**

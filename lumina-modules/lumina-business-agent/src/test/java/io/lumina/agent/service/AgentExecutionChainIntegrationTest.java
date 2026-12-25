@@ -44,6 +44,9 @@ class AgentExecutionChainIntegrationTest extends BaseIntegrationTest {
     private AgentTaskMapper agentTaskMapper;
 
     @Autowired
+    private io.lumina.agent.infrastructure.mapper.CostSpanMapper costSpanMapper;
+
+    @Autowired
     private io.lumina.agent.security.AgentRateLimiter agentRateLimiter;
 
     @Autowired
@@ -199,29 +202,35 @@ class AgentExecutionChainIntegrationTest extends BaseIntegrationTest {
     /**
      * 回归：超预算时返回 BUDGET_EXCEEDED
      *
-     * <p>历史问题：BudgetService 只查 COMPLETED 不查 RUNNING，并发突破限额
+     * <p>历史问题：BudgetService 只查 COMPLETED 不查 RUNNING，并发突破限额；
+     * v3.15 起预算读成本账本（每一步发生时落账，进行中的执行已花掉的部分同样占预算）
      */
     @Test
     void budgetBlocksWhenExceeded() {
         Long agentId = createTestAgent(100, 0).getAgentId();
 
-        // 插入一条已完成的高消耗 task，模拟已用满预算
-        AgentTaskDO expensiveTask = new AgentTaskDO();
-        expensiveTask.setTaskUuid("test-budget-spent");
-        expensiveTask.setAgentId(agentId);
-        expensiveTask.setInputText("budget-test");
-        expensiveTask.setStatus("COMPLETED");
-        expensiveTask.setPromptTokens(50000);
-        expensiveTask.setCompletionTokens(50000);
-        expensiveTask.setTotalTokens(100000);
-        expensiveTask.setModelName("deepseek-chat");
-        expensiveTask.setProvider("deepseek");
-        expensiveTask.setTenantId(TENANT);
-        expensiveTask.setCreateBy(USER_ID);
-        expensiveTask.setCreateTime(java.time.LocalDateTime.now());
-        expensiveTask.setUpdateTime(java.time.LocalDateTime.now());
-        expensiveTask.setIsDeleted(0);
-        agentTaskMapper.insert(expensiveTask);
+        // 账本里记一笔这个 Agent 的高额消耗，模拟已用满预算（v3.15 起预算读成本账本：
+        // 此前按任务行上的用量现算，会话与内部调用的消耗不占预算）
+        io.lumina.agent.infrastructure.entity.CostSpanDO spent = new io.lumina.agent.infrastructure.entity.CostSpanDO();
+        spent.setTraceUuid("test-budget-spent");
+        spent.setSeq(0);
+        spent.setSpanType("MODEL");
+        spent.setCallerType(io.lumina.agent.infrastructure.entity.CostSpanDO.CALLER_MAIN);
+        spent.setAgentId(agentId);
+        spent.setProvider("deepseek");
+        spent.setModelName("deepseek-chat");
+        spent.setInputTokens(50000);
+        spent.setOutputTokens(50000);
+        spent.setSuccess(1);
+        spent.setInputPrice(new java.math.BigDecimal("0.001000"));
+        spent.setOutputPrice(new java.math.BigDecimal("0.002000"));
+        spent.setCost(new java.math.BigDecimal("150.00000000"));
+        spent.setPricingSource(io.lumina.agent.infrastructure.entity.CostSpanDO.PRICING_MATCHED);
+        spent.setCostDate(java.time.LocalDate.now());
+        spent.setTenantId(TENANT);
+        spent.setUserId(USER_ID);
+        spent.setCreateTime(java.time.LocalDateTime.now());
+        costSpanMapper.insert(spent);
 
         // 创建极低限额的预算规则
         var budgetDTO = new io.lumina.agent.api.dto.BudgetRuleDTO();

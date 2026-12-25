@@ -57,8 +57,16 @@ public interface AgentTypeHandler {
      */
     default Flux<StreamChunk> stream(AgentConfig config, List<Msg> messages, String userPrompt,
                                      AgentRuntime runtime) {
-        return Mono.fromCallable(() -> Optional.ofNullable(execute(config, messages, runtime)))
-                .subscribeOn(Schedulers.boundedElastic())
+        return Mono.deferContextual(ctxView -> {
+                    // 同步执行落在工作线程上：把这次执行的 Trace 带过去。实现里用 agent.call().block() 另起 Reactor 链的
+                    //（多 Agent 的主管、规划器这类编排）只能从线程上读到 Trace，不带的话编排里的模型调用一条都记不到
+                    io.lumina.agent.tracing.TraceContext trace =
+                            ctxView.getOrDefault(io.lumina.agent.tracing.TraceContext.KEY, null);
+                    return Mono.fromCallable(() -> Optional.ofNullable(
+                                    io.lumina.agent.tracing.TraceCollector.withCurrentContext(
+                                            trace, () -> execute(config, messages, runtime))))
+                            .subscribeOn(Schedulers.boundedElastic());
+                })
                 .flatMapMany(response -> response.map(AgentTypeHandler::toFinalChunks)
                         // Mono.fromCallable 对 null 的语义是"没有值"：空回复要显式转成错误，否则是一个静默的空流
                         .orElseGet(() -> Flux.error(new BusinessException(ErrorCode.AGENT_EXECUTE_FAILED,

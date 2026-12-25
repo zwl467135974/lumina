@@ -34,6 +34,10 @@ public class TraceCollector {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ToolUsageSink toolUsageSink;
 
+    /** 成本账本出口（业务层注册）：与 Trace 落库同一条链上把步骤同步进账本；未注册时跳过 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CostSpanSink costSpanSink;
+
     /** 运行时审计事件出口（模型路由、检索证据）；未注册时跳过 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private io.lumina.agent.audit.ExecutionAuditPort executionAuditPort;
@@ -244,8 +248,8 @@ public class TraceCollector {
      * <p>每次落库读的都是 ctx 的当前状态，所以链上任何一次写下的都是写下那一刻的最新值。
      */
     private void persist(TraceContext ctx) {
-        // traceSink 可能为 null（如 base 模块测试无 AgentTraceSink），跳过落库
-        if (traceSink == null) return;
+        // traceSink 可能为 null（如 base 模块测试无 AgentTraceSink）；两个出口都没有才跳过
+        if (traceSink == null && costSpanSink == null) return;
 
         CompletableFuture<Void> done = new CompletableFuture<>();
         CompletableFuture<Void> previous = ctx.queuePersist(done);
@@ -260,10 +264,23 @@ public class TraceCollector {
 
     private void write(TraceContext ctx, CompletableFuture<Void> done) {
         try {
-            traceSink.save(ctx);
-        } catch (Exception e) {
-            log.warn("Trace 落库失败（不影响主流程）: traceUuid={}, error={}",
-                    ctx.getTraceUuid(), e.getMessage());
+            // Trace 行先落，账本后同步：两个出口各自容错，一个失败不拖累另一个
+            if (traceSink != null) {
+                try {
+                    traceSink.save(ctx);
+                } catch (Exception e) {
+                    log.warn("Trace 落库失败（不影响主流程）: traceUuid={}, error={}",
+                            ctx.getTraceUuid(), e.getMessage());
+                }
+            }
+            if (costSpanSink != null) {
+                try {
+                    costSpanSink.sync(ctx);
+                } catch (Exception e) {
+                    log.warn("成本账本同步失败（不影响主流程，下次同步补齐）: traceUuid={}, error={}",
+                            ctx.getTraceUuid(), e.getMessage());
+                }
+            }
         } finally {
             done.complete(null);
         }
@@ -320,12 +337,36 @@ public class TraceCollector {
      * @param ctx        Trace 上下文（从 Reactor Context 取得）
      */
     public void recordToolStep(TraceContext ctx, String toolName, String input, String output, long durationMs) {
+        recordToolStep(ctx, null, null, toolName, input, output, durationMs, null, null, null);
+    }
+
+    /**
+     * 记录工具调用步骤（带归因与未截断的字符数）
+     *
+     * @param ctx         Trace 上下文
+     * @param actorType   发起调用的执行者类型（{@link TraceStep#ACTOR_MAIN} 等）；归因不到传 null
+     * @param actor       发起这次调用的 Agent（主 Agent / 子 Agent 名）；归因不到传 null
+     * @param input       入参（截断后的文本）
+     * @param output      结果或错误摘要（截断后的文本）
+     * @param inputChars  入参完整字符数（截断前；拿不到传 null）
+     * @param outputChars 结果完整字符数（截断前；拿不到传 null）
+     * @param success     是否成功；null 表示不适用
+     */
+    public void recordToolStep(TraceContext ctx, String actorType, String actor, String toolName, String input,
+                               String output, long durationMs, Integer inputChars, Integer outputChars,
+                               Boolean success) {
         if (ctx == null) return;
 
         TraceStep step = ctx.newStep("TOOL_CALL", "工具: " + toolName);
         step.setInput(input);
         step.setOutput(output);
         step.setDurationMs(durationMs);
+        step.setToolName(toolName);
+        step.setActorType(actorType);
+        step.setActor(actor);
+        step.setInputChars(inputChars);
+        step.setOutputChars(outputChars);
+        step.setSuccess(success);
         ctx.addStep(step);
         flushProgress(ctx);
     }
@@ -523,5 +564,33 @@ public class TraceCollector {
      */
     public void clearCurrentContext() {
         CURRENT.remove();
+    }
+
+    /**
+     * 在这段同步代码执行期间，让当前线程的 Trace 指向 {@code ctx}（结束后还原成原来的值）
+     *
+     * <p>编排器（多 Agent 的主管、规划器）用 {@code agent.call().block()} 另起一条 Reactor 链，Reactor Context 传不过去，
+     * Tracer 靠线程上的 Trace 兜底。同步路径的 {@link #startTrace} 就在执行线程上，天然可见；流式路径里同步执行的段落
+     * 落在工作线程上，要由调用方用这个方法把 Trace 带过去——否则编排里的模型调用一条都记不到：推理链没有步骤、
+     * 成本账本没有行、预算也不计。
+     *
+     * @param ctx    这次执行的 Trace；为空时原样执行
+     * @param action 要执行的同步代码
+     */
+    public static <T> T withCurrentContext(TraceContext ctx, java.util.function.Supplier<T> action) {
+        if (ctx == null) {
+            return action.get();
+        }
+        TraceContext previous = CURRENT.get();
+        CURRENT.set(ctx);
+        try {
+            return action.get();
+        } finally {
+            if (previous != null) {
+                CURRENT.set(previous);
+            } else {
+                CURRENT.remove();
+            }
+        }
     }
 }

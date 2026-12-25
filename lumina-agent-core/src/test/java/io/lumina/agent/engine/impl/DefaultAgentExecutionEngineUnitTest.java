@@ -387,8 +387,10 @@ class DefaultAgentExecutionEngineUnitTest {
     }
 
     private ExecuteResult.TokenUsage invokeExtractTokenUsage(Msg response) throws Exception {
-        Method method = DefaultAgentExecutionEngine.class.getDeclaredMethod("extractTokenUsage", Msg.class);
+        // v3.15：以推理链逐步合计为准；没有 Trace 上下文时退回响应上的用量（这里测的就是这条回退路径）
+        Method method = DefaultAgentExecutionEngine.class.getDeclaredMethod("extractTokenUsage", Msg.class,
+                io.lumina.agent.tracing.TraceContext.class);
         method.setAccessible(true);
-        return (ExecuteResult.TokenUsage) method.invoke(engine, response);
+        return (ExecuteResult.TokenUsage) method.invoke(engine, response, (Object) null);
     }
 }

@@ -20,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 
@@ -49,13 +50,16 @@ import java.util.List;
 public class InternalLlmClient {
 
     /** Trace 的 agent_type 标记（区别于真实 Agent 执行） */
-    public static final String AGENT_TYPE = "INTERNAL_LLM";
+    public static final String AGENT_TYPE = TraceContext.AGENT_TYPE_INTERNAL_LLM;
 
     private static final String METRIC_CALLS = "agent.internal.llm.calls";
 
     private static final String METRIC_TOKENS = "agent.internal.llm.tokens";
 
     private static final int MAX_NAME_CHARS = 100;
+
+    /** 这次调用的 Trace：{@link #invoke} 把它经 Reactor Context 交给 Tracer（调用线程上取，用完即清） */
+    private final ThreadLocal<TraceContext> currentTrace = new ThreadLocal<>();
 
     private final ChatModelFactory chatModelFactory;
 
@@ -127,6 +131,7 @@ public class InternalLlmClient {
         trace.setInputText(describeInput(purpose, request.messages()));
 
         long start = System.currentTimeMillis();
+        currentTrace.set(trace);
         try {
             boolean checkBudget = request.checkBudget() == null || request.checkBudget();
             if (checkBudget && agentId != null) {
@@ -147,21 +152,28 @@ public class InternalLlmClient {
             int totalTokens = usage != null && usage.getTotalTokens() > 0
                     ? usage.getTotalTokens() : promptTokens + completionTokens;
 
-            finishTrace(trace, purpose, text, promptTokens, completionTokens, elapsed, true, null);
+            finishTrace(trace, purpose, text, promptTokens, completionTokens, elapsed, true, null, model);
             record(purpose, "success", promptTokens, completionTokens);
             log.debug("内部 LLM 调用完成: purpose={}, tokens={}/{}, 耗时 {}ms",
                     purpose, promptTokens, completionTokens, elapsed);
             return new Result(text, promptTokens, completionTokens, totalTokens, elapsed);
         } catch (RuntimeException e) {
             long elapsed = System.currentTimeMillis() - start;
-            finishTrace(trace, purpose, null, 0, 0, elapsed, false, e.getMessage());
+            finishTrace(trace, purpose, null, 0, 0, elapsed, false, e.getMessage(), null);
             record(purpose, "failed", 0, 0);
             throw e;
+        } finally {
+            currentTrace.remove();
         }
     }
 
     /**
      * 真正发起模型调用（测试用 spy 替身绕过真实模型）
+     *
+     * <p>这次调用的 Trace 经 Reactor Context 交给 Tracer：模型调用那一步由 Tracer 记在内部调用自己的 Trace 上
+     * （带模型 / 协议 / 执行者归因，成本账本按它计价）。不这么做的话，调用线程上正有一个执行 Trace 时
+     * （同步执行线程里触发的上下文摘要）Tracer 会经 ThreadLocal 兜底把这一步记到那个执行上——同一笔用量落两条 Trace，
+     * 成本算两遍。
      */
     Msg invoke(String purpose, Model model, String systemPrompt, List<Msg> messages) {
         ReActAgent agent = ReActAgent.builder()
@@ -170,7 +182,12 @@ public class InternalLlmClient {
                 .model(model)
                 .toolkit(new Toolkit())
                 .build();
-        return agent.call(messages).block();
+        Mono<Msg> call = agent.call(messages);
+        TraceContext trace = currentTrace.get();
+        if (trace != null) {
+            call = call.contextWrite(ctx -> ctx.put(TraceContext.KEY, trace));
+        }
+        return call.block();
     }
 
     /**
@@ -194,14 +211,25 @@ public class InternalLlmClient {
     }
 
     private void finishTrace(TraceContext trace, String purpose, String text, int promptTokens,
-                             int completionTokens, long elapsed, boolean success, String error) {
+                             int completionTokens, long elapsed, boolean success, String error, Model model) {
         try {
-            TraceStep step = trace.newStep("REASONING", "内部 LLM 调用: " + purpose);
-            step.setPromptTokens(promptTokens);
-            step.setCompletionTokens(completionTokens);
-            step.setDurationMs(elapsed);
-            step.finish();
-            trace.addStep(step);
+            // 经 Tracer 执行时模型调用那一步已经由它记好（带模型 / 协议 / 执行者归因）；没经过 Tracer
+            // （测试替身、Tracer 未注册）才在这里补记
+            boolean traced = trace.getSteps().stream().anyMatch(step -> step.getPromptTokens() != null);
+            if (!traced) {
+                TraceStep step = trace.newStep("REASONING", "内部 LLM 调用: " + purpose);
+                step.setPromptTokens(promptTokens);
+                step.setCompletionTokens(completionTokens);
+                step.setDurationMs(elapsed);
+                step.setActorType(TraceStep.ACTOR_INTERNAL_LLM);
+                step.setActor(trace.getAgentName());
+                if (model != null) {
+                    step.setModel(model.getModelName());
+                    step.setProvider(chatModelFactory.providerOf(model).orElse(null));
+                }
+                step.finish();
+                trace.addStep(step);
+            }
             if (success) {
                 trace.markSuccess(text != null ? text : "");
             } else {

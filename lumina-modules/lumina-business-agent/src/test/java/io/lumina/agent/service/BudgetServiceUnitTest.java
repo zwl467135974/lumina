@@ -1,9 +1,7 @@
 package io.lumina.agent.service;
 
 import io.lumina.agent.api.dto.BudgetRuleDTO;
-import io.lumina.agent.infrastructure.entity.AgentTaskDO;
 import io.lumina.agent.infrastructure.entity.BudgetRuleDO;
-import io.lumina.agent.infrastructure.mapper.AgentTaskMapper;
 import io.lumina.agent.infrastructure.mapper.BudgetRuleMapper;
 import io.lumina.agent.service.impl.BudgetServiceImpl;
 import io.lumina.common.core.BaseContext;
@@ -19,11 +17,15 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 /**
@@ -39,8 +41,6 @@ class BudgetServiceUnitTest {
 
     @Mock
     private BudgetRuleMapper budgetRuleMapper;
-    @Mock
-    private AgentTaskMapper agentTaskMapper;
     @Mock
     private CostService costService;
     @Mock
@@ -98,16 +98,8 @@ class BudgetServiceUnitTest {
         rule.setAlertThreshold(80);
         rule.setStatus(1);
 
-        AgentTaskDO expensiveTask = new AgentTaskDO();
-        expensiveTask.setPromptTokens(50000);
-        expensiveTask.setCompletionTokens(50000);
-        expensiveTask.setModelName("deepseek-chat");
-        expensiveTask.setProvider("deepseek");
-
         when(budgetRuleMapper.selectList(any())).thenReturn(List.of(rule));
-        when(agentTaskMapper.selectList(any())).thenReturn(List.of(expensiveTask));
-        when(costService.calculateCost(any(), any(), anyInt(), anyInt()))
-                .thenReturn(new BigDecimal("100.00"));
+        when(costService.sumLedgerCost(any(), any(), any(), any(), any())).thenReturn(new BigDecimal("100.00"));
 
         assertThatThrownBy(() -> budgetService.checkBudget(100L))
                 .isInstanceOf(BusinessException.class);
@@ -125,16 +117,8 @@ class BudgetServiceUnitTest {
         rule.setAlertThreshold(80);
         rule.setStatus(1);
 
-        AgentTaskDO task = new AgentTaskDO();
-        task.setPromptTokens(100);
-        task.setCompletionTokens(100);
-        task.setModelName("deepseek-chat");
-        task.setProvider("deepseek");
-
         when(budgetRuleMapper.selectList(any())).thenReturn(List.of(rule));
-        when(agentTaskMapper.selectList(any())).thenReturn(List.of(task));
-        when(costService.calculateCost(any(), any(), anyInt(), anyInt()))
-                .thenReturn(new BigDecimal("90.00")); // 90% > 80% threshold
+        when(costService.sumLedgerCost(any(), any(), any(), any(), any())).thenReturn(new BigDecimal("90.00"));
 
         // 第一次调用：Redis 无标记 → 发告警
         when(redisCacheManager.exists(anyString())).thenReturn(false);
@@ -146,6 +130,25 @@ class BudgetServiceUnitTest {
         budgetService.checkBudget(100L);
         // 仍然只通知了 1 次（第二次被去重）
         verify(notificationEventPublisher, times(1)).publish(any());
+    }
+
+    @Test
+    void checkBudgetReadsLedgerWithinRuleScope() {
+        // v3.15：预算读成本账本，范围（Agent / 发起人 / 会话）与计费周期起点原样传给账本查询
+        BudgetRuleDO agentRule = new BudgetRuleDO();
+        agentRule.setId(2L);
+        agentRule.setRuleName("Agent 月预算");
+        agentRule.setScopeType("AGENT");
+        agentRule.setScopeId(100L);
+        agentRule.setPeriodType("MONTHLY");
+        agentRule.setLimitAmount(new BigDecimal("50.00"));
+        agentRule.setAlertThreshold(80);
+        agentRule.setStatus(1);
+        when(budgetRuleMapper.selectList(any())).thenReturn(List.of(agentRule));
+        when(costService.sumLedgerCost(eq(0L), eq(LocalDate.now().withDayOfMonth(1)), eq(100L), isNull(), isNull()))
+                .thenReturn(new BigDecimal("10.00"));
+
+        assertThatCode(() -> budgetService.checkBudget(100L, "conv-1")).doesNotThrowAnyException();
     }
 
     @Test

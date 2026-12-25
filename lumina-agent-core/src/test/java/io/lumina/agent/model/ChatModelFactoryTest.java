@@ -298,6 +298,25 @@ class ChatModelFactoryTest {
     }
 
     @Test
+    void providerOfReturnsTheProtocolTheInstanceWasCreatedWith() {
+        // 成本归因按"协议 + 模型名"查价：Tracer 拿到的是模型实例，工厂记得它按哪种协议创建
+        LLMConfig config = new LLMConfig();
+        config.setModelType("OpenAI");
+        config.setModelName("gpt-x");
+        Model model = factory.create(config, defaults, "key");
+        assertThat(factory.providerOf(model)).contains("openai");
+
+        // 预设别名按别名的类型记
+        config.setModelType("glm");
+        Model preset = factory.create(config, defaults, "key");
+        assertThat(factory.providerOf(preset)).contains("glm");
+
+        // 不是工厂创建的实例查不到
+        assertThat(factory.providerOf(mock(Model.class))).isEmpty();
+        assertThat(factory.providerOf(null)).isEmpty();
+    }
+
+    @Test
     void unknownTypeListsRegisteredAndPresetTypesInOrder() {
         LLMConfig config = new LLMConfig();
         config.setModelType("bad-type");

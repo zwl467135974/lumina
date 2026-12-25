@@ -971,19 +971,66 @@ export default {
   },
   cost: {
     title: '成本仪表盘',
-    description: 'Agent 执行 Token 消费与费用汇总',
-    taskCount: '完成任务数',
-    totalTokens: '总 Token',
-    inputTokens: '输入 Token',
-    outputTokens: '输出 Token',
-    totalCost: '总费用',
-    trend: '消费趋势',
+    description: '每一次模型调用、工具调用都记进成本账本：会话、异步任务、内部调用与子 Agent 的消耗都在这里',
+    range: '统计范围',
     days7: '近 7 天',
     days30: '近 30 天',
     days90: '近 90 天',
-    topAgents: 'Top Agent 消费',
-    tokenUsage: 'Token 用量',
-    costYuan: '费用（元）'
+    days365: '近一年',
+    totalCost: '模型调用费用',
+    modelCalls: '模型调用',
+    toolCalls: '工具调用',
+    executions: '执行数',
+    totalTokens: 'Token 用量',
+    inputTokens: '输入',
+    outputTokens: '输出',
+    cachedTokens: '缓存命中',
+    unpriced: {
+      title: '有 {count} 次调用没有按模型定价，费用只是粗估',
+      fallback: '{count} 次用内置价',
+      default: '{count} 次用兜底价',
+      hint: '这些模型没有配置「协议 + 模型」的定价。补上定价后，新发生的调用按实际价格计；已入账的不追溯。'
+    },
+    ledgerSince: '逐笔明细自 {date} 起记录。此前的消耗只有升级前异步任务的回填值（按最后一次模型调用计，低于真实消耗）；升级前的会话消耗没有计入。',
+    composition: '费用构成',
+    actorType: {
+      MAIN: '主 Agent',
+      SUB_AGENT: '子 Agent',
+      INTERNAL_LLM: '内部 LLM 调用',
+      TASK_BACKFILL: '升级前的异步任务'
+    },
+    attribution: '成本归因',
+    attributionHint: '每个维度取费用最高的前 {limit} 项，占比相对这段时间的模型调用费用；金额保留 4 位小数。',
+    dimension: {
+      agent: '按 Agent',
+      conversation: '按会话',
+      subAgent: '按子 Agent',
+      model: '按模型',
+      tool: '按工具'
+    },
+    col: {
+      name: '名称',
+      calls: '调用',
+      tokens: 'Token（输入 / 输出）',
+      duration: '耗时',
+      cost: '费用（元）',
+      share: '占比',
+      lastActive: '最近发生',
+      failures: '失败',
+      inputChars: '入参字符',
+      resultChars: '结果字符',
+      estTokens: '上下文占用（估算）',
+      parentAgent: '所属 Agent'
+    },
+    noConversation: '未关联会话',
+    unknownModel: '未知模型',
+    toolHint: '工具调用没有直接费用。「上下文占用」是工具结果进入模型上下文的估算 token，不进成本，用来比较哪个工具更占上下文。',
+    trend: '消费趋势',
+    legend: {
+      tokens: 'Token 用量',
+      cost: '费用（元）',
+      calls: '模型调用次数'
+    }
   },
   budget: {
     title: '预算管理',

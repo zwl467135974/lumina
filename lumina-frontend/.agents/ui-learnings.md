@@ -3,6 +3,12 @@
 > This file is read before every UI task and updated after.
 > Keep entries specific and actionable. Prune at ~80 lines.
 
+## 2026-12-25 — 成本归因（成本仪表盘 D7）与推理链详情的费用卡片
+
+- Observation: ① `index.scss` 里 `el-tag--warning` 与 `el-alert--warning` 的文字颜色都写成了 `--lumina-accent-light`（品牌浅色）：警示标签 / 提示条一直显示成靛蓝，与旁边 success / danger 不是一个系列——单测不管样式，只有带着"这是什么颜色"的问题去看真实页面才发现 ② 亮色下语义色的文字用 `-light`（success 标签 #34d399 印在浅绿底上约 2:1）读不出来；暗色下反过来 ③ 推理链详情的五张统计卡在 1440 视口下费用 `¥ 0.0123` 折成两行（"¥"与数字分家）；单测断言的是文本，看不出折行 ④ 成本归因"按模型"里有一行名称 `default`、副行 `default`（模型没记下来的调用），看起来像个叫 default 的模型 ⑤ "按子 Agent"把两个 Agent 下的 `Summarizer` 并成一项、只挂第一个 Agent 的名字——展示层没错，是后端分组键只用调用者名字 ⑥ 全页截图（`fullPage`）在内嵌浏览器里会被拼成四块重复的图，页面滚动容器是 `.page-content`，要设它的 `scrollTop` 再截视口
+- Action: ① 每个语义色只用自己的 token；加一种组件变体时对照着同系列的其它变体抄 ② 语义色当文字：亮色基础色、`.dark` 下 `-light`（`el-alert` / `el-tag` 已按此实现，见 DESIGN.md「Semantic Colors」）③ 数字卡片加 `white-space: nowrap` + `tabular-nums`，金额与币种符号之间不留空格；窄视口下再目检一遍 ④ 没有内容的副行不渲染，`default/default` 显示「未知模型」 ⑤ 分组身份用后端给的稳定 `key`（`agentId/callerName`），展示层不要假设名字唯一 ⑥ 目检用视口截图 + 滚动容器
+- Confidence: high
+
 ## 2026-12-24 — 推理链页的"执行中 / 已中断"与事件轨迹面板的静默刷新
 
 - Observation: ① 把脚本里的计算属性改名（`hasRunningRow` → `listLive`）后模板还在用旧名：不报错、`vue-tsc` 也不报，那一块只是永远不渲染——单测断言 `[role="status"]` 才抓到 ② `vi.useFakeTimers()` 下 `flushPromises()` 自己挂在 `setImmediate` 上，会一直等：改用 `vi.advanceTimersByTimeAsync(0)` 冲微任务；用完的页面要 `unmount()`，否则真定时器带着刷新请求跑进后面的用例 ③ `let resolve: (v: R<Run[]>) => void = () => {}` 的**下一行**直接写 `new Promise<R<Run[]>>(…)`，esbuild 会把它读成 `new Promise() < R(…)`（运行时报 `Promise resolver undefined is not a function`，位置指向那一行）；同文件里隔了一行的同样写法没事。泛型写到变量上（`const p: Promise<R<Run[]>> = new Promise(...)`）就对了 ④ 真实数据目检（执行停在审批等待里）才看得出：事件轨迹面板把还在跑的工具调用显示成「结果未知 / 中断」；流被取消的 Run 行状态是 `INTERRUPTED`，不在 `RUN_STATUSES` 里，显示成原始状态码 + 红色；`LumStatCard` 不传 `icon` 时是四个空的色块占位；内部 LLM 调用（复杂度路由）的 Trace 行带着任务的 `task_uuid`，它的详情把主执行的事件轨迹挂在了自己名下 ⑤ 默认排序列表的第一行是内部 LLM 调用（它比主执行晚开始），不是主执行 ⑥ keep-alive 页面切走时 `onBeforeUnmount` 不触发，自动刷新的定时器会在后台继续跑

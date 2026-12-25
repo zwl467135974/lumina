@@ -24,15 +24,18 @@ vi.mock('@/api/modules/agent-trace', () => ({
   getSessionContext: vi.fn()
 }))
 vi.mock('@/api/modules/agent', () => ({ listAgents: vi.fn() }))
+vi.mock('@/api/modules/cost', () => ({ getCostSpans: vi.fn() }))
 
 import TracePage from '../trace.vue'
 import SessionJournalPanel from '@/components/agent/SessionJournalPanel.vue'
 import { usePermissionStore } from '@/stores'
 import { listAgentTraces, getAgentTraceDetail, listSessionRuns } from '@/api/modules/agent-trace'
 import { listAgents } from '@/api/modules/agent'
+import { getCostSpans } from '@/api/modules/cost'
 import { TRACE_STATUS_TAG } from '@/types/agent-trace'
 import type { R, PageResult, AgentVO } from '@/types/api'
-import type { AgentTraceVO } from '@/types/agent-trace'
+import type { AgentTraceVO, TraceStep } from '@/types/agent-trace'
+import type { CostSpan } from '@/api/modules/cost'
 
 function ok<T>(data: T): R<T> {
   return { code: 200, msg: 'ok', data, timestamp: Date.now() }
@@ -59,6 +62,7 @@ const stubs = {
   'el-descriptions-item': { props: ['label'], template: '<div class="stub-desc-item">{{ label }}: <slot /></div>' },
   'el-timeline': { template: '<div class="stub-timeline"><slot /></div>' },
   'el-timeline-item': { props: ['timestamp'], template: '<div class="stub-step">{{ timestamp }} | <slot /></div>' },
+  'el-tag': { props: ['type'], template: '<span class="stub-tag" :data-type="type"><slot /></span>' },
   'el-empty': { props: ['description'], template: '<div class="stub-empty">{{ description }}</div>' },
   SessionJournalPanel: {
     props: ['turnId'],
@@ -89,6 +93,60 @@ function trace(overrides: Partial<AgentTraceVO> = {}): AgentTraceVO {
     finishedAt: null,
     steps: [],
     createTime: null,
+    ...overrides
+  }
+}
+
+/** 归因字段（v3.15 起写入）：旧数据没有，这里默认带上，用例里按需覆盖 */
+function step(overrides: Partial<TraceStep> = {}): TraceStep {
+  return {
+    seq: 1,
+    type: 'REASONING',
+    name: 'LLM 推理',
+    input: null,
+    output: null,
+    promptTokens: 100,
+    completionTokens: 20,
+    durationMs: 1500,
+    actorType: 'MAIN',
+    actor: '通用助手',
+    model: 'deepseek-v4.1-flash-1214',
+    provider: 'openai',
+    cachedTokens: null,
+    toolName: null,
+    inputChars: null,
+    outputChars: null,
+    success: null,
+    ...overrides
+  }
+}
+
+function span(overrides: Partial<CostSpan> = {}): CostSpan {
+  return {
+    traceUuid: 'trace-1',
+    seq: 1,
+    spanType: 'MODEL',
+    callerType: 'MAIN',
+    callerName: null,
+    toolName: null,
+    agentId: 1,
+    agentName: '通用助手',
+    provider: 'openai',
+    modelName: 'deepseek-v4.1-flash-1214',
+    inputTokens: 100,
+    cachedTokens: 0,
+    outputTokens: 20,
+    inputChars: null,
+    resultChars: null,
+    estTokens: null,
+    success: true,
+    durationMs: 1500,
+    inputPrice: 0.002,
+    cachedPrice: null,
+    outputPrice: 0.006,
+    cost: 0.00032,
+    pricingSource: 'FALLBACK',
+    createTime: '2026-12-25 10:00:00',
     ...overrides
   }
 }
@@ -139,6 +197,9 @@ beforeEach(() => {
   vi.mocked(listAgents).mockReset()
   vi.mocked(listAgentTraces).mockReset()
   vi.mocked(getAgentTraceDetail).mockReset()
+  vi.mocked(getCostSpans).mockReset()
+  // 默认账本里没有这次执行的明细（升级前的执行）
+  vi.mocked(getCostSpans).mockResolvedValue(ok([]))
   vi.mocked(listAgents).mockResolvedValue(ok(emptyPage()))
   vi.mocked(listAgentTraces).mockResolvedValue(ok<PageResult<AgentTraceVO>>(emptyPage()))
 })
@@ -202,7 +263,7 @@ describe('已中断的推理链', () => {
     expect(statCards(wrapper)[0].attributes('data-color')).toBe('warning')
     expect(statCards(wrapper)[0].text()).toBe('状态: 已中断')
     // 耗时用落库的值，不再跟着时间走
-    expect(statCards(wrapper)[2].text()).toBe('耗时: 4321ms')
+    expect(statCards(wrapper)[3].text()).toBe('耗时: 4321ms')
   })
 
   it('交互式执行被中断：没有任务，不给任务页入口', async () => {
@@ -247,10 +308,10 @@ describe('执行中的推理链', () => {
     expect(steps[0].text()).toContain('LLM 推理')
     expect(steps[1].text()).toContain('进行中')
     expect(statCards(wrapper)[0].text()).toBe('状态: 执行中')
-    expect(statCards(wrapper)[2].text()).toBe('耗时: 4321ms')
+    expect(statCards(wrapper)[3].text()).toBe('耗时: 4321ms')
 
     await vi.advanceTimersByTimeAsync(2000)
-    expect(statCards(wrapper)[2].text()).toBe('耗时: 6321ms')
+    expect(statCards(wrapper)[3].text()).toBe('耗时: 6321ms')
   })
 
   it('还没有步骤：显示"等待第一步"，不是"暂无推理步骤数据"', async () => {
@@ -258,7 +319,7 @@ describe('执行中的推理链', () => {
 
     expect(wrapper.find('.stub-empty').text()).toBe('执行中，等待第一步…')
     expect(wrapper.find('.stub-timeline').exists()).toBe(false)
-    expect(statCards(wrapper)[3].text()).toBe('步骤数: 0')
+    expect(statCards(wrapper)[4].text()).toBe('步骤数: 0')
   })
 
   it('每 3 秒刷新详情，并带着事件轨迹面板一起刷新', async () => {
@@ -332,6 +393,167 @@ describe('执行中的推理链', () => {
     ;(getAgentTraceDetail as Mock).mockImplementationOnce(() => new Promise(() => {}))
     await vi.advanceTimersByTimeAsync(9000)
     expect(getAgentTraceDetail).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('推理链详情页的费用与归因', () => {
+  it('详情按本次 Trace UUID 取成本明细', async () => {
+    await openDetail(trace({ traceUuid: 'trace-1' }))
+
+    expect(getCostSpans).toHaveBeenCalledTimes(1)
+    expect(getCostSpans).toHaveBeenCalledWith('trace-1')
+  })
+
+  it('账本里有模型调用：费用卡显示合计，每个模型步骤显示自己的费用（工具调用不计价）', async () => {
+    ;(getCostSpans as Mock).mockResolvedValue(ok([
+      span({ seq: 1, cost: 0.01234 }),
+      span({ seq: 2, spanType: 'TOOL', toolName: 'search', cost: 0, pricingSource: 'NOT_APPLICABLE', durationMs: 300 }),
+      span({ seq: 3, cost: 0.00006 })
+    ]))
+    const wrapper = await openDetail(trace({
+      traceUuid: 'trace-1',
+      steps: [
+        step({ seq: 1 }),
+        step({ seq: 2, type: 'TOOL_CALL', name: 'search', promptTokens: null, completionTokens: null, durationMs: 300 }),
+        step({ seq: 3, durationMs: 900 })
+      ]
+    }))
+
+    expect(statCards(wrapper)[2].text()).toBe('费用: ¥0.0124')
+    const steps = wrapper.findAll('.stub-step')
+    expect(steps[0].text()).toContain('¥ 0.0123')
+    // 工具调用没有直接费用：不显示金额，也不补 ¥ 0
+    expect(steps[1].text()).not.toContain('¥')
+    expect(steps[2].text()).toContain('¥ 0.0001')
+  })
+
+  it('账本里没有这次执行的明细（升级前的执行）：费用显示 "-"，不补 0', async () => {
+    const wrapper = await openDetail(trace({ traceUuid: 'trace-1', steps: [step()] }))
+
+    expect(statCards(wrapper)[2].text()).toBe('费用: -')
+    expect(wrapper.find('.trace-page__step-cost').exists()).toBe(false)
+  })
+
+  it('账本里只有工具调用：没有可计价的调用，费用仍是 "-"', async () => {
+    ;(getCostSpans as Mock).mockResolvedValue(ok([
+      span({ seq: 1, spanType: 'TOOL', toolName: 'search', cost: 0, pricingSource: 'NOT_APPLICABLE' })
+    ]))
+    const wrapper = await openDetail(trace({ traceUuid: 'trace-1', steps: [step({ seq: 1, type: 'TOOL_CALL' })] }))
+
+    expect(statCards(wrapper)[2].text()).toBe('费用: -')
+  })
+
+  it('没有成本权限（请求被拒）：费用显示 "-"，推理链照常', async () => {
+    ;(getCostSpans as Mock).mockRejectedValue(new Error('403'))
+    const wrapper = await openDetail(trace({ traceUuid: 'trace-1', steps: [step()] }))
+
+    expect(statCards(wrapper)[2].text()).toBe('费用: -')
+    expect(wrapper.findAll('.stub-step')).toHaveLength(1)
+  })
+
+  it('步骤标出谁发起的、用的哪个模型：主 Agent 不标，子 Agent 与内部调用要标', async () => {
+    const wrapper = await openDetail(trace({
+      traceUuid: 'trace-1',
+      steps: [
+        step({ seq: 1, actorType: 'MAIN', actor: '通用助手', model: 'deepseek-v4.1-flash-1214', provider: 'openai' }),
+        step({ seq: 2, actorType: 'SUB_AGENT', actor: '检索助手', model: 'qwen3-32b', provider: 'openai' }),
+        step({ seq: 3, actorType: 'INTERNAL_LLM', actor: '复杂度路由', model: 'qwen3-32b', provider: 'openai' })
+      ]
+    }))
+    const steps = wrapper.findAll('.stub-step')
+
+    expect(steps[0].text()).not.toContain('子 Agent：')
+    expect(steps[0].text()).not.toContain('内部调用：')
+    expect(steps[0].find('.trace-page__model').text()).toBe('deepseek-v4.1-flash-1214')
+    // 供应商放在 title 里
+    expect(steps[0].find('.trace-page__model').attributes('title')).toBe('openai / deepseek-v4.1-flash-1214')
+    expect(steps[1].text()).toContain('子 Agent：检索助手')
+    expect(steps[1].find('.trace-page__model').text()).toBe('qwen3-32b')
+    expect(steps[2].text()).toContain('内部调用：复杂度路由')
+  })
+
+  it('缓存命中的输入 token 单独标出来；没有命中就不标', async () => {
+    const wrapper = await openDetail(trace({
+      traceUuid: 'trace-1',
+      steps: [step({ seq: 1, cachedTokens: 800 }), step({ seq: 2, cachedTokens: null })]
+    }))
+    const steps = wrapper.findAll('.stub-step')
+
+    expect(steps[0].text()).toContain('（缓存命中 800）')
+    expect(steps[1].text()).not.toContain('缓存命中')
+  })
+
+  it('失败的工具调用标"失败"', async () => {
+    const wrapper = await openDetail(trace({
+      traceUuid: 'trace-1',
+      steps: [
+        step({ seq: 1, type: 'TOOL_CALL', name: 'search', promptTokens: null, completionTokens: null, success: false }),
+        step({ seq: 2, type: 'TOOL_CALL', name: 'search', promptTokens: null, completionTokens: null, success: true })
+      ]
+    }))
+    const steps = wrapper.findAll('.stub-step')
+
+    expect(steps[0].find('.stub-tag[data-type="danger"]').text()).toBe('失败')
+    expect(steps[1].find('.stub-tag[data-type="danger"]').exists()).toBe(false)
+  })
+
+  it('升级前的步骤没有归因字段：不显示发起者、模型、缓存命中，页面照常', async () => {
+    const legacy: TraceStep = {
+      seq: 1, type: 'REASONING', name: 'LLM 推理', input: null, output: null,
+      promptTokens: 20, completionTokens: 5, durationMs: 1500
+    }
+    const wrapper = await openDetail(trace({ traceUuid: 'trace-1', steps: [legacy] }))
+
+    const text = wrapper.find('.stub-step').text()
+    expect(text).toContain('LLM 推理')
+    expect(text).toContain('20 + 5 Token')
+    expect(text).not.toContain('缓存命中')
+    expect(wrapper.find('.trace-page__actor').exists()).toBe(false)
+    expect(wrapper.find('.trace-page__model').exists()).toBe(false)
+  })
+
+  it('执行中：每次刷新都重新取费用', async () => {
+    vi.useFakeTimers()
+    const wrapper = await openDetailFake(trace({ traceUuid: 'trace-1', status: 'RUNNING', outputText: null, steps: [step()] }))
+    expect(statCards(wrapper)[2].text()).toBe('费用: -')
+
+    ;(getCostSpans as Mock).mockResolvedValue(ok([span({ cost: 0.5 })]))
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(getCostSpans).toHaveBeenCalledTimes(2)
+    expect(statCards(wrapper)[2].text()).toBe('费用: ¥0.5000')
+  })
+
+  it('换了一条执行：上一条的费用请求晚到，不盖到新打开的执行上', async () => {
+    let resolveOld: (value: R<CostSpan[]>) => void = () => {}
+    ;(getCostSpans as Mock).mockImplementationOnce(
+      () => new Promise<R<CostSpan[]>>(resolve => { resolveOld = resolve }))
+    const wrapper = await openDetail(trace({ traceUuid: 'trace-1' }))
+    expect(statCards(wrapper)[2].text()).toBe('费用: -')
+
+    page(wrapper).backToList()
+    ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(trace({ traceUuid: 'trace-2' })))
+    ;(getCostSpans as Mock).mockResolvedValue(ok([span({ traceUuid: 'trace-2', cost: 0.25 })]))
+    await page(wrapper).showDetail({ traceUuid: 'trace-2' })
+    await flushPromises()
+    expect(statCards(wrapper)[2].text()).toBe('费用: ¥0.2500')
+
+    resolveOld(ok([span({ traceUuid: 'trace-1', cost: 9 })]))
+    await flushPromises()
+    expect(statCards(wrapper)[2].text()).toBe('费用: ¥0.2500')
+  })
+
+  it('返回列表后再进另一条执行：费用重新取，不带着上一条的', async () => {
+    ;(getCostSpans as Mock).mockResolvedValue(ok([span({ cost: 0.5 })]))
+    const wrapper = await openDetail(trace({ traceUuid: 'trace-1' }))
+    expect(statCards(wrapper)[2].text()).toBe('费用: ¥0.5000')
+
+    page(wrapper).backToList()
+    ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(trace({ traceUuid: 'trace-2' })))
+    ;(getCostSpans as Mock).mockResolvedValue(ok([]))
+    await page(wrapper).showDetail({ traceUuid: 'trace-2' })
+    await flushPromises()
+    expect(getCostSpans).toHaveBeenLastCalledWith('trace-2')
+    expect(statCards(wrapper)[2].text()).toBe('费用: -')
   })
 })
 

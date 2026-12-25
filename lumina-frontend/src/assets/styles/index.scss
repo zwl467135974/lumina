@@ -800,6 +800,8 @@ img {
   @include transition-colors(fast);
 
   // Type variants
+  // 语义色的文字：亮色下用基础色（浅色调 -light 印在浅底上读不出来）；暗色下换 -light（见 DESIGN.md「暗色对比度」）。
+  // warning 的文字此前写成了 --lumina-accent-light（品牌浅色，与另外三种不是一路）：警示标签读成了靛蓝色
   &.el-tag--primary {
     --el-tag-bg-color: rgba(var(--lumina-primary-rgb), 0.12);
     --el-tag-border-color: rgba(var(--lumina-primary-rgb), 0.3);
@@ -809,25 +811,25 @@ img {
   &.el-tag--success {
     --el-tag-bg-color: rgba(var(--lumina-success-rgb), 0.12);
     --el-tag-border-color: rgba(var(--lumina-success-rgb), 0.3);
-    --el-tag-text-color: var(--lumina-success-light);
+    --el-tag-text-color: var(--lumina-success);
   }
 
   &.el-tag--warning {
     --el-tag-bg-color: rgba(var(--lumina-warning-rgb), 0.12);
     --el-tag-border-color: rgba(var(--lumina-warning-rgb), 0.3);
-    --el-tag-text-color: var(--lumina-accent-light);
+    --el-tag-text-color: var(--lumina-warning);
   }
 
   &.el-tag--danger {
     --el-tag-bg-color: rgba(var(--lumina-danger-rgb), 0.12);
     --el-tag-border-color: rgba(var(--lumina-danger-rgb), 0.3);
-    --el-tag-text-color: var(--lumina-danger-light);
+    --el-tag-text-color: var(--lumina-danger);
   }
 
   &.el-tag--info {
     --el-tag-bg-color: rgba(var(--lumina-info-rgb), 0.12);
     --el-tag-border-color: rgba(var(--lumina-info-rgb), 0.3);
-    --el-tag-text-color: var(--lumina-info-light);
+    --el-tag-text-color: var(--lumina-info);
   }
 
   // Dark variant (filled)
@@ -857,6 +859,25 @@ img {
     &:hover {
       background-color: rgba(255, 255, 255, 0.1);
     }
+  }
+}
+
+// 暗色下语义色的文字换 -light（基础色印在暗色卡片底上对比度不够）
+.dark .el-tag {
+  &.el-tag--success {
+    --el-tag-text-color: var(--lumina-success-light);
+  }
+
+  &.el-tag--warning {
+    --el-tag-text-color: var(--lumina-warning-light);
+  }
+
+  &.el-tag--danger {
+    --el-tag-text-color: var(--lumina-danger-light);
+  }
+
+  &.el-tag--info {
+    --el-tag-text-color: var(--lumina-info-light);
   }
 }
 
@@ -1671,6 +1692,8 @@ img {
 }
 
 // === Alert ===
+// 文字：亮色下用基础语义色（浅色调 -light 印在浅底上读不出来）；暗色下换 -light（见 DESIGN.md「暗色对比度」）。
+// 此前 warning 的文字写成了 --lumina-accent-light（品牌浅色，与另外三种不是一路）：警示条读成了靛蓝色
 .el-alert {
   --el-alert-bg-color: var(--lumina-bg-elevated);
   border-radius: var(--lumina-radius-md);
@@ -1680,26 +1703,33 @@ img {
   &.el-alert--success {
     background-color: rgba(var(--lumina-success-rgb), 0.1);
     border-color: rgba(var(--lumina-success-rgb), 0.3);
-    color: var(--lumina-success-light);
+    color: var(--lumina-success);
   }
 
   &.el-alert--warning {
     background-color: rgba(var(--lumina-warning-rgb), 0.1);
     border-color: rgba(var(--lumina-warning-rgb), 0.3);
-    color: var(--lumina-accent-light);
+    color: var(--lumina-warning);
   }
 
   &.el-alert--error {
     background-color: rgba(var(--lumina-danger-rgb), 0.1);
     border-color: rgba(var(--lumina-danger-rgb), 0.3);
-    color: var(--lumina-danger-light);
+    color: var(--lumina-danger);
   }
 
   &.el-alert--info {
     background-color: rgba(var(--lumina-info-rgb), 0.1);
     border-color: rgba(var(--lumina-info-rgb), 0.3);
-    color: var(--lumina-info-light);
+    color: var(--lumina-info);
   }
+}
+
+.dark .el-alert {
+  &.el-alert--success { color: var(--lumina-success-light); }
+  &.el-alert--warning { color: var(--lumina-warning-light); }
+  &.el-alert--error { color: var(--lumina-danger-light); }
+  &.el-alert--info { color: var(--lumina-info-light); }
 }
 
 // === Result ===
