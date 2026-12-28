@@ -69,6 +69,13 @@ public class RagProperties {
     public static class RetrieveConfig {
         private int limit = 3;
         private double scoreThreshold = 0.3;
+        /**
+         * 按范围（Agent 挂载的知识库 / 租户）过滤之前先取的候选数。
+         *
+         * <p>向量库的 top-K 发生在过滤之前：按 limit 直接取，前 K 个候选落在范围之外（别的知识库 / 别的租户里相近的片段）时，
+         * 过滤后剩下的不足 K 个甚至为 0。见 {@code ScopedRetrieval}
+         */
+        private int poolSize = 50;
     }
 
     @Data

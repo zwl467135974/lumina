@@ -4,18 +4,24 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.rag.Knowledge;
 import io.agentscope.core.rag.model.Document;
+import io.agentscope.core.rag.model.DocumentMetadata;
 import io.agentscope.core.rag.model.RetrieveConfig;
 import io.agentscope.core.rag.reader.PDFReader;
 import io.agentscope.core.rag.reader.ReaderInput;
 import io.agentscope.core.rag.reader.SplitStrategy;
 import io.agentscope.core.rag.reader.TextReader;
 import io.agentscope.core.rag.reader.WordReader;
+import io.agentscope.core.rag.store.InMemoryStore;
 import io.agentscope.core.rag.store.VDBStoreBase;
+import io.lumina.agent.infrastructure.entity.KnowledgeChunkDO;
 import io.lumina.agent.infrastructure.entity.KnowledgeDocumentDO;
+import io.lumina.agent.infrastructure.mapper.KnowledgeChunkMapper;
 import io.lumina.agent.infrastructure.mapper.KnowledgeDocumentMapper;
 import io.lumina.agent.mq.DocumentIngestMessage;
+import io.lumina.agent.rag.ScopedRetrieval;
 import io.lumina.agent.service.KnowledgeService;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.core.ErrorCode;
@@ -27,6 +33,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 
@@ -35,10 +42,25 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
+/**
+ * 知识文档的入库、检索与删除
+ *
+ * <p>入库同时写三处：向量库（检索用）、MySQL 的 chunk 原文（混合检索的关键词路用）、文档记录。
+ * 删除时三处一起删；内存向量库重启会丢，启动时按 chunk 原文重建（{@link #restoreInMemoryIndex()}）
+ *
+ * @author Lumina Team
+ * @since 3.3.0
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class KnowledgeServiceImpl implements KnowledgeService {
+
+    /** 重建内存向量索引时每批向量化的 chunk 数 */
+    private static final int RESTORE_BATCH_SIZE = 32;
+
+    /** 按文档 uuid 分页取 / 删 chunk 时每页的文档数 */
+    private static final int UUID_PAGE_SIZE = 500;
 
     private final KnowledgeDocumentMapper documentMapper;
     private final ObjectMapper objectMapper;
@@ -50,7 +72,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
     private VDBStoreBase embeddingStore;
 
     @Autowired(required = false)
-    private io.lumina.agent.infrastructure.mapper.KnowledgeChunkMapper chunkMapper;
+    private KnowledgeChunkMapper chunkMapper;
 
     @Autowired(required = false)
     private RocketMQTemplate rocketMQTemplate;
@@ -78,6 +100,8 @@ public class KnowledgeServiceImpl implements KnowledgeService {
 
     @Override
     public String uploadDocument(MultipartFile file, Long agentId, Long kbId) {
+        // 没有向量模型时三条入库路径都会"跳过向量化、照样记成功"：文档显示已完成，检索却什么都搜不到——宁可当场报错
+        requireKnowledge();
         String filename = file.getOriginalFilename();
         String format = getFormat(filename);
         String uuid = UUID.randomUUID().toString().replace("-", "");
@@ -217,7 +241,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
                 }
             }
 
-            if (docs != null && !docs.isEmpty() && knowledge != null) {
+            if (docs != null && !docs.isEmpty()) {
                 // 多租户隔离：在 ingest 时把 tenant_id/kb_id 写入每个 doc 的 payload，
                 // 这样 QdrantRestStore.doAdd 才能把它们落到 Qdrant point payload，
                 // doSearch 才能用 filter.must[].tenant_id 做隔离过滤。
@@ -274,6 +298,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         if (kbId == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "目标知识库不能为空");
         }
+        requireKnowledge();
         Long tenantId = BaseContext.getTenantId() != null ? BaseContext.getTenantId() : 0L;
         String uuid = UUID.randomUUID().toString().replace("-", "");
 
@@ -308,9 +333,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
             }
 
             stampTenantAndKb(docs, tenantId, kbId);
-            if (knowledge != null) {
-                knowledge.addDocuments(docs).block();
-            }
+            knowledge.addDocuments(docs).block();
 
             List<String> vectorDocIds = new ArrayList<>();
             for (Document d : docs) {
@@ -425,6 +448,7 @@ public class KnowledgeServiceImpl implements KnowledgeService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void deleteDocument(String uuid) {
         Long tenantId = BaseContext.getTenantId() != null ? BaseContext.getTenantId() : 0L;
         LambdaQueryWrapper<KnowledgeDocumentDO> wrapper = new LambdaQueryWrapper<>();
@@ -436,7 +460,184 @@ public class KnowledgeServiceImpl implements KnowledgeService {
         removeVectorDocuments(doc.getVectorDocIds());
 
         documentMapper.deleteById(doc.getDocumentId());
+        // chunk 原文也要删：关键词路只按租户过滤，留着就会被搜出来（混合检索时已删除的内容照样命中）
+        deleteChunksOfDocument(uuid);
         log.info("文档已删除: uuid={}", uuid);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int deleteDocumentsOfKnowledgeBase(Long kbId) {
+        Long tenantId = BaseContext.getTenantId() != null ? BaseContext.getTenantId() : 0L;
+        List<KnowledgeDocumentDO> docs = documentMapper.selectList(new LambdaQueryWrapper<KnowledgeDocumentDO>()
+                .eq(KnowledgeDocumentDO::getKbId, kbId)
+                .eq(KnowledgeDocumentDO::getTenantId, tenantId));
+        for (KnowledgeDocumentDO doc : docs) {
+            removeVectorDocuments(doc.getVectorDocIds());
+            documentMapper.deleteById(doc.getDocumentId());
+            deleteChunksOfDocument(doc.getDocumentUuid());
+        }
+        return docs.size();
+    }
+
+    @Override
+    public int purgeOrphanDocuments() {
+        int purged = 0;
+        try {
+            List<KnowledgeDocumentDO> orphans = documentMapper.selectOrphanDocuments();
+            if (orphans != null) {
+                for (KnowledgeDocumentDO doc : orphans) {
+                    try {
+                        removeVectorDocuments(doc.getVectorDocIds());
+                        documentMapper.markDeleted(doc.getDocumentUuid());
+                        purged++;
+                    } catch (Exception e) {
+                        log.error("清理孤儿知识文档失败: uuid={}, kbId={}", doc.getDocumentUuid(), doc.getKbId(), e);
+                    }
+                }
+                if (purged > 0) {
+                    log.warn("已清理所属知识库被删除后留下的知识文档: documents={}", purged);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("查询孤儿知识文档失败（跳过清理）: {}", e.getMessage());
+        }
+        // 文档标记删除之后再清它们留下的 chunk 原文（也顺带清掉之前删除文档时没清的）
+        deleteChunksOfDeletedDocuments();
+        return purged;
+    }
+
+    /** 清掉已删除文档留下的 chunk 原文；文档表与 chunk 表的 uuid 列排序规则不同，不能在 SQL 里关联，查出来分页删 */
+    private int deleteChunksOfDeletedDocuments() {
+        if (chunkMapper == null) {
+            return 0;
+        }
+        int chunks = 0;
+        try {
+            List<String> deletedUuids = documentMapper.selectDeletedDocumentUuids();
+            for (List<String> part : partition(deletedUuids, UUID_PAGE_SIZE)) {
+                chunks += chunkMapper.deleteChunksOfDocuments(part);
+            }
+        } catch (Exception e) {
+            log.warn("清理已删除文档的 chunk 原文失败（下次启动再试）: {}", e.getMessage());
+        }
+        if (chunks > 0) {
+            log.warn("已清理已删除文档留下的 chunk 原文: chunks={}", chunks);
+        }
+        return chunks;
+    }
+
+    @Override
+    public int restoreInMemoryIndex() {
+        if (knowledge == null || !(embeddingStore instanceof InMemoryStore)) {
+            return 0;
+        }
+        if (chunkMapper == null || ragProperties == null) {
+            return 0;
+        }
+        long start = System.currentTimeMillis();
+        List<KnowledgeChunkDO> chunks;
+        try {
+            // 文档表与 chunk 表的 uuid 列排序规则不同，不能在 SQL 里 JOIN：先取文档 uuid，再分页取 chunk
+            chunks = new ArrayList<>();
+            List<String> docUuids = documentMapper.selectLiveDocumentUuidsByEmbeddingModel(getEmbeddingModelName());
+            for (List<String> part : partition(docUuids, UUID_PAGE_SIZE)) {
+                chunks.addAll(chunkMapper.selectChunksOfDocuments(part));
+            }
+        } catch (Exception e) {
+            log.error("读取待重建的知识 chunk 失败，内存向量索引为空（检索不到任何知识）", e);
+            return 0;
+        }
+        if (chunks == null || chunks.isEmpty()) {
+            log.info("内存向量索引：没有需要重建的 chunk（模型 {}）", getEmbeddingModelName());
+            return 0;
+        }
+        int restored = 0;
+        int failed = 0;
+        Map<String, List<String>> idsByDocument = new LinkedHashMap<>();
+        // 分批向量化：一批失败只影响这一批
+        for (List<KnowledgeChunkDO> batch : partition(chunks, RESTORE_BATCH_SIZE)) {
+            List<Document> docs = new ArrayList<>();
+            for (KnowledgeChunkDO chunk : batch) {
+                DocumentMetadata.Builder meta = DocumentMetadata.builder()
+                        .content(TextBlock.builder().text(chunk.getContent()).build())
+                        .docId(chunk.getDocUuid())
+                        .chunkId(chunk.getChunkId())
+                        .addPayload("tenant_id", chunk.getTenantId() != null ? chunk.getTenantId() : 0L);
+                if (chunk.getKbId() != null) {
+                    meta.addPayload("kb_id", chunk.getKbId());
+                }
+                docs.add(new Document(meta.build()));
+            }
+            try {
+                knowledge.addDocuments(docs).block();
+            } catch (Exception e) {
+                failed += batch.size();
+                log.error("重建内存向量索引：一批 chunk 向量化失败（{} 个），这些 chunk 检索不到", batch.size(), e);
+                continue;
+            }
+            // 向量库里的 id 由内容派生，重建后与入库时不同：回写，之后删除文档 / 知识库才找得到向量
+            for (int i = 0; i < batch.size(); i++) {
+                KnowledgeChunkDO chunk = batch.get(i);
+                String vectorDocId = docs.get(i).getId();
+                chunkMapper.updateVectorDocId(chunk.getChunkId(), vectorDocId);
+                idsByDocument.computeIfAbsent(chunk.getDocUuid(), k -> new ArrayList<>()).add(vectorDocId);
+            }
+            restored += batch.size();
+        }
+        for (Map.Entry<String, List<String>> entry : idsByDocument.entrySet()) {
+            try {
+                documentMapper.updateVectorDocIds(entry.getKey(), objectMapper.writeValueAsString(entry.getValue()));
+            } catch (Exception e) {
+                log.error("回写文档的向量 id 列表失败（删除这份文档时清不掉向量）: docUuid={}", entry.getKey(), e);
+            }
+        }
+        log.info("内存向量索引重建完成: 模型={}, chunks={}, 失败={}, 耗时 {}ms",
+                getEmbeddingModelName(), restored, failed, System.currentTimeMillis() - start);
+        return restored;
+    }
+
+    private void deleteChunksOfDocument(String docUuid) {
+        if (chunkMapper == null) {
+            return;
+        }
+        try {
+            chunkMapper.delete(new LambdaQueryWrapper<KnowledgeChunkDO>().eq(KnowledgeChunkDO::getDocUuid, docUuid));
+        } catch (Exception e) {
+            // 与入库时一致：chunk 原文是关键词路的副本，删不掉只记日志（下次启动会按"文档已删除"再清一遍）
+            log.warn("删除 chunk 原文失败（下次启动清理）: docUuid={}, error={}", docUuid, e.getMessage());
+        }
+    }
+
+    private static <T> List<List<T>> partition(List<T> list, int size) {
+        List<List<T>> parts = new ArrayList<>();
+        if (list == null) {
+            return parts;
+        }
+        for (int i = 0; i < list.size(); i += size) {
+            parts.add(list.subList(i, Math.min(i + size, list.size())));
+        }
+        return parts;
+    }
+
+    /** 范围过滤前的候选数（RAG 配置没加载到时用默认值） */
+    private int retrievePoolSize() {
+        return ragProperties != null && ragProperties.getRetrieve() != null
+                ? ragProperties.getRetrieve().getPoolSize() : ScopedRetrieval.DEFAULT_POOL_SIZE;
+    }
+
+    private static boolean sameTenant(Document doc, Long tenantId) {
+        // stampTenantAndKb / 重建写入的 payload 键为 tenant_id（snake_case）
+        Object docTenantId = doc.getPayloadValue("tenant_id");
+        return docTenantId == null || String.valueOf(tenantId).equals(String.valueOf(docTenantId));
+    }
+
+    /** 知识库功能没启用（没有向量模型）：入库三条路径都会"跳过向量化、照样记成功"，文档显示已完成却检索不到——当场报错 */
+    private void requireKnowledge() {
+        if (knowledge == null) {
+            throw new BusinessException(ErrorCode.RAG_NOT_ENABLED,
+                    "知识库功能未启用：设置 RAG_ENABLED=true 并配置向量模型（RAG_EMBEDDING_*）后重启");
+        }
     }
 
     /**
@@ -453,11 +654,15 @@ public class KnowledgeServiceImpl implements KnowledgeService {
             log.warn("解析向量文档ID列表失败: {}", vectorDocIdsJson, e);
             return;
         }
+        // 内存向量库的 delete 返回 false 只说明这个 id 不在库里（重启后索引还没重建 / 重建后 id 变了）；Qdrant 返回 false 才是失败
+        boolean absentIsOk = embeddingStore instanceof InMemoryStore;
         for (String id : ids) {
             try {
                 Boolean ok = embeddingStore.delete(id).block();
                 if (Boolean.TRUE.equals(ok)) {
                     log.info("向量文档已删除: id={}", id);
+                } else if (absentIsOk) {
+                    log.debug("向量文档不在内存向量库里，跳过: id={}", id);
                 } else {
                     log.error("删除向量数据失败（Qdrant 返回失败），中止删除: id={}", id);
                     throw new BusinessException(ErrorCode.INTERNAL_ERROR,
@@ -479,19 +684,15 @@ public class KnowledgeServiceImpl implements KnowledgeService {
             return Collections.emptyList();
         }
         Long tenantId = BaseContext.getTenantId() != null ? BaseContext.getTenantId() : 0L;
-        double threshold = scoreThreshold;
-        List<Document> results = knowledge.retrieve(query,
-                RetrieveConfig.builder().limit(limit).scoreThreshold(threshold).build()).block();
+        RetrieveConfig config = RetrieveConfig.builder().limit(Math.max(1, limit)).scoreThreshold(scoreThreshold).build();
+        // 先按候选池取、再按租户过滤、截回 limit：直接按 limit 取，前几个候选若是别的租户里相近的片段，过滤后就不剩几个了（见 ScopedRetrieval）
+        List<Document> results = ScopedRetrieval.retrieve(knowledge, query, config, retrievePoolSize(),
+                doc -> sameTenant(doc, tenantId)).block();
 
         if (results == null) return Collections.emptyList();
 
         List<Map<String, Object>> list = new ArrayList<>();
         for (Document doc : results) {
-            // stampTenantAndKb 写入的 payload 键为 tenant_id（snake_case）
-            Object docTenantId = doc.getPayloadValue("tenant_id");
-            if (docTenantId != null && !String.valueOf(tenantId).equals(String.valueOf(docTenantId))) {
-                continue;
-            }
             Map<String, Object> item = new LinkedHashMap<>();
             // 检索结果的 content 在 metadata.content（TextBlock），payload 中不含（写入侧保留字段）
             String contentText = doc.getMetadata() != null ? doc.getMetadata().getContentText() : null;

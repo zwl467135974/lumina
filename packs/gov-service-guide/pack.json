@@ -29,7 +29,7 @@
   ],
   "knowledge": {
     "name": "政务办事指南（样例）",
-    "description": "云江市四项高频事项的办事指南，虚构样例；配好向量模型后在知识库页面手动上传",
+    "description": "云江市四项高频事项的办事指南，虚构样例；随包安装成知识库并挂给「政务小助」",
     "documents": ["knowledge/gov-guides.md"]
   }
 }

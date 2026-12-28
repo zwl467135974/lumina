@@ -168,6 +168,7 @@ public enum ErrorCode {
     RAG_STORE_ERROR(500, 31001, "向量存储操作失败"),
     RAG_EMBEDDING_FAILED(500, 31002, "文本向量化失败"),
     RAG_RETRIEVE_FAILED(500, 31003, "知识检索失败"),
+    RAG_NOT_ENABLED(503, 31004, "知识库功能未启用"),
     OCR_FAILED(500, 31100, "OCR 识别失败"),
 
     // ==================== 工作流 32000-32999 ====================

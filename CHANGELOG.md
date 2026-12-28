@@ -1009,6 +1009,45 @@
 - 边界：主备切换只对 ReAct 类型生效（PlanAndExecute / MultiAgent 本来就不走这条链）；备选 Provider 的 Key 回包不回显，表单里留空 =
   沿用；升级前的评测记录没有模型 / 提示词字段；评测记录的删除不可恢复（没有回收站）
 
+#### 行业包知识库路径打通（硅基流动免费向量模型；范围检索 / 删除级联 / 重启重建）
+
+- **范围**：`剩余事项与技术债（Q4收尾后）.md` 2.1 节「行业包知识库路径验证」——此前用的模型 Key 下没有向量模型，
+  `knowledge/*.md` 没有自动安装、知识库路径没验证过。本次用硅基流动的 `BAAI/bge-m3`（OpenAI 兼容、1024 维）在真实进程里
+  把"新建知识库 → 上传 → 挂到数字员工 → 执行 → 删除 → 重启"走了一遍，基本路径可用，同时暴露并修掉下面几处缺陷
+- **范围检索：候选池被别家挤掉**（`lumina-agent-core`）：向量库的 top-K 发生在过滤之前，Agent 的检索先按 limit 取再按挂载的
+  知识库过滤——前 K 个候选若是别的知识库里相近的片段，过滤后就不剩几个。两个租户装同一个行业包（内容相同、得分一样）、
+  同一个租户装两个相近的包都会这样：复现时挂了知识库 A 的 Agent 只拿到 1 条（本应 3 条），诱饵先入库时为 0。新增
+  `ScopedRetrieval`：先按候选池取（`lumina.rag.retrieve.pool-size`，默认 50）、再按范围过滤、截回 limit；Agent 的检索
+  （按挂载的知识库）与知识库页的检索（按租户）都走它
+- **删除不干净**（`lumina-business-agent`）：删除知识库只删知识库与挂载关系，文档记录、chunk 原文、向量都留着——列表里还看得到、
+  关键词路还搜得到、向量一直占着候选位；删除文档不删 chunk 原文，混合检索时已删除的内容照样命中。现在删除文档三处一起删，
+  删除知识库连带删文档；启动时把之前留下的孤儿文档与 chunk 补齐清掉（`KnowledgeIndexStartup`，只在 RAG 启用时）
+- **内存向量库重启即丢**（`lumina-business-agent`）：默认的 `RAG_STORE_TYPE=memory` 重启后向量没了，文档却仍显示"已完成"，
+  Agent 悄悄不再带知识（复现：重启后 `RAG_SOURCES` 消失、检索为空）。现在启动时按 MySQL 里的 chunk 原文重建索引：只补
+  "用当前向量模型入库、文档与知识库都没删"的 chunk（换了向量模型的文档要重新上传——旧向量与新查询不可比），分批向量化，
+  重建后的向量 id 回写到 chunk 与文档记录上，删除仍然找得到向量
+- **RAG 未启用时入库"假成功"**（`lumina-business-agent`）：没有向量模型时三条入库路径都跳过向量化、照样记 `status=1`，
+  文档显示已完成却检索不到。现在上传 / 文本入库当场报 `RAG_NOT_ENABLED`（31004），提示怎么开
+- **跨表字符串比较撞上排序规则**（`lumina-business-agent`）：库里的表混用四种排序规则，`lumina_knowledge_document`
+  （utf8mb4_unicode_ci）与 `lumina_knowledge_chunk`（utf8mb4_0900_ai_ci）按 uuid 关联会报 "Illegal mix of collations"——
+  启动重建的第一版就是在这里失败的（单测的 mock 看不出来，真实进程一启动就报）。改为两步：先查文档 uuid，再按页传给
+  chunk 表；`KnowledgeServiceIntegrationTest` 在真实库上守着这些语句
+- **行业包随包安装知识库**（`scripts/packs/pack.sh` + `packs/README.md`）：`pack.json` 顶层的 `knowledge` 现在随包安装——
+  建一个知识库、上传 `knowledge/*.md`、挂给包里的每个数字员工；卸载删知识库（连带文档）。`--no-knowledge` 跳过（进程没配
+  向量模型时）；两份知识文档去掉了写给运维的操作说明（它会作为"知识"被检索到、注入模型）。README 补进程侧的前提与换向量
+  模型的注意事项
+- 测试：新增 `ScopedRetrievalTest`（6）、`KnowledgeIndexStartupTest`（2）；`DefaultAgentExecutionEngineRagTest` 10 → 12、
+  `KnowledgeServiceImplTest` 5 → 14、`KnowledgeServiceIntegrationTest` 8 → 12（真实 MySQL：删文档清 chunk、按知识库删文档、
+  未启用时报错、启动维护语句能在混用排序规则的真实库上跑通）、`KnowledgeBaseServiceIntegrationTest` 5 → 6（删知识库连带文档与 chunk）
+- 验证（真实进程，硅基流动 `BAAI/bge-m3` + 真实对话模型）：新增两段式冒烟 `scripts/kb/knowledge_smoke.sh`——第一段 28 项：
+  三份文档入库、诱饵（近乎相同的内容）先入库时挂了 A 的 Agent 仍拿到自己文档的全部片段且没有诱饵内容、没挂知识库的 Agent
+  不检索、挂 B 的拿不到 A 的、租户检索、删文档三处同删、删知识库连带；重启后第二段 27 项：知识还在、`RAG_SOURCES` 照常、
+  向量 id 回写一致、删除仍然干净、17 张表回基线。行业包 `install --check`：知识库 #727 随包建好并挂上，评测门禁通过，
+  数字员工执行带 `RAG_SOURCES`；`--no-knowledge` 安装不建知识库；`uninstall` 删除 9 项（含知识库），文档 / chunk / 挂载全清
+- 边界：样例包的知识文档与系统提示是同一份内容（不配向量模型也能答），知识库是补充路径；混合检索（`RAG_HYBRID_ENABLED`）
+  的关键词路与向量路去重键不同（`chunkId` 取法不一致），本次没有启用也没有修；`visibility = PUBLIC` 的知识库运行时并不自动
+  可检索（只按挂载过滤），属既有语义；`lumina_knowledge_chunk` 的全文检索仍是 MySQL 方言（D4 存量）
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

@@ -1,9 +1,14 @@
 package io.lumina.agent.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import io.lumina.agent.BaseIntegrationTest;
 import io.lumina.agent.api.dto.KnowledgeBaseDTO;
 import io.lumina.agent.domain.model.Agent;
 import io.lumina.agent.infrastructure.entity.KnowledgeBaseDO;
+import io.lumina.agent.infrastructure.entity.KnowledgeChunkDO;
+import io.lumina.agent.infrastructure.entity.KnowledgeDocumentDO;
+import io.lumina.agent.infrastructure.mapper.KnowledgeChunkMapper;
+import io.lumina.agent.infrastructure.mapper.KnowledgeDocumentMapper;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.exception.BusinessException;
 import org.junit.jupiter.api.AfterEach;
@@ -20,7 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /**
  * KnowledgeBaseService 集成测试
  *
- * <p>验证挂载关系表、可见性聚合、级联清理、租户隔离。
+ * <p>验证挂载关系表、可见性聚合、级联清理（挂载关系 + 文档与 chunk 原文）、租户隔离。
  *
  * @author Lumina Team
  * @since 3.1.0
@@ -33,6 +38,12 @@ class KnowledgeBaseServiceIntegrationTest extends BaseIntegrationTest {
 
     @Autowired
     private AgentService agentService;
+
+    @Autowired
+    private KnowledgeDocumentMapper documentMapper;
+
+    @Autowired
+    private KnowledgeChunkMapper chunkMapper;
 
     private static final Long TENANT_A = 9201L;
     private static final Long TENANT_B = 9202L;
@@ -114,6 +125,29 @@ class KnowledgeBaseServiceIntegrationTest extends BaseIntegrationTest {
     }
 
     @Test
+    void deleteKnowledgeBaseRemovesItsDocumentsAndChunks() {
+        // 此前删除知识库只删知识库与挂载关系：文档记录、chunk 原文、向量都留着——列表里还看得到、关键词路还搜得到、
+        // 向量一直占着检索的候选位
+        KnowledgeBaseDO kb = knowledgeBaseService.createKnowledgeBase(buildDto("连文档一起删的KB", "PRIVATE"));
+        KnowledgeBaseDO other = knowledgeBaseService.createKnowledgeBase(buildDto("不受影响的KB", "PRIVATE"));
+        insertDoc("kb-cascade-mine", kb.getId());
+        insertChunk("kb-cascade-mine-c1", "kb-cascade-mine", kb.getId());
+        insertDoc("kb-cascade-other", other.getId());
+        insertChunk("kb-cascade-other-c1", "kb-cascade-other", other.getId());
+
+        knowledgeBaseService.deleteKnowledgeBase(kb.getId());
+
+        assertThat(documentMapper.selectCount(new LambdaQueryWrapper<KnowledgeDocumentDO>()
+                .eq(KnowledgeDocumentDO::getKbId, kb.getId()))).isZero();
+        assertThat(chunkMapper.selectCount(new LambdaQueryWrapper<KnowledgeChunkDO>()
+                .eq(KnowledgeChunkDO::getKbId, kb.getId()))).isZero();
+        assertThat(documentMapper.selectCount(new LambdaQueryWrapper<KnowledgeDocumentDO>()
+                .eq(KnowledgeDocumentDO::getKbId, other.getId()))).isEqualTo(1);
+        assertThat(chunkMapper.selectCount(new LambdaQueryWrapper<KnowledgeChunkDO>()
+                .eq(KnowledgeChunkDO::getKbId, other.getId()))).isEqualTo(1);
+    }
+
+    @Test
     void crossTenantIsolation() {
         BaseContext.setTenantId(TENANT_A);
         KnowledgeBaseDO kbA = knowledgeBaseService.createKnowledgeBase(buildDto("租户A的KB", "PRIVATE"));
@@ -129,6 +163,29 @@ class KnowledgeBaseServiceIntegrationTest extends BaseIntegrationTest {
         dto.setName(name);
         dto.setVisibility(visibility);
         return dto;
+    }
+
+    private KnowledgeDocumentDO insertDoc(String uuid, Long kbId) {
+        KnowledgeDocumentDO doc = new KnowledgeDocumentDO();
+        doc.setDocumentUuid(uuid);
+        doc.setTenantId(TENANT_A);
+        doc.setKbId(kbId);
+        doc.setTitle("文档-" + uuid);
+        doc.setFormat("txt");
+        doc.setStatus(1);
+        documentMapper.insert(doc);
+        return doc;
+    }
+
+    private void insertChunk(String chunkId, String docUuid, Long kbId) {
+        KnowledgeChunkDO chunk = new KnowledgeChunkDO();
+        chunk.setChunkId(chunkId);
+        chunk.setDocUuid(docUuid);
+        chunk.setTenantId(TENANT_A);
+        chunk.setKbId(kbId);
+        chunk.setContent("chunk 原文-" + chunkId);
+        chunk.setChunkIndex(0);
+        chunkMapper.insert(chunk);
     }
 
     private Agent buildAgent(String name) {

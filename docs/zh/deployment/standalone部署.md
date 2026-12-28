@@ -64,7 +64,7 @@ curl http://localhost:8080/api/v1/agents \
 | `MYSQL_ROOT_PASSWORD` | `123456` | MySQL root 密码 |
 | `REDIS_PASSWORD` | `123456` | Redis 密码 |
 | `LUMINA_JWT_SECRET` | 内置开发密钥 | **生产环境必须改**（至少 32 字符） |
-| `RAG_ENABLED` | `false` | RAG 知识库（需另行部署 Qdrant） |
+| `RAG_ENABLED` | `false` | RAG 知识库（另配 `RAG_EMBEDDING_*` 向量模型即可；默认内存向量库，不依赖 Qdrant） |
 | `MCP_ENABLED` | `false` | MCP 外部工具接入 |
 | `LUMINA_TRIGGER_ENABLED` | `true` | Cron 触发器开关（v3.5+，关闭则不轮询定时任务） |
 | `LUMINA_TRIGGER_POLL_MS` | `30000` | Cron 触发器轮询间隔（毫秒） |
@@ -108,7 +108,9 @@ VITE_API_BASE_URL=http://localhost:8080 pnpm dev
   RocketMQ（`spring.autoconfigure.exclude` + 全部 consumer `enabled=false`）
 - **已知限制**：
   - `/api/v1/auth/**` → `/api/v1/base/auth/**` 的 Gateway 重写路由在 standalone 下不存在，请使用完整路径 `/api/v1/base/auth/login`
-  - 知识库文档解析在 standalone 下走同步链路（无 MQ 异步）；RAG 需自行部署 Qdrant 并设 `RAG_ENABLED=true`
+  - 知识库文档解析在 standalone 下走同步链路（无 MQ 异步）；知识库默认用内存向量库（`RAG_STORE_TYPE=memory`），设
+    `RAG_ENABLED=true` 并配好 `RAG_EMBEDDING_*` 即可用——重启后按 MySQL 里的文档原文重建索引（只补用当前向量模型入库的文档，
+    换了向量模型要把文档重新上传）；数据量大或多个实例要共享向量时再上 Qdrant
 
 ## 常见问题
 

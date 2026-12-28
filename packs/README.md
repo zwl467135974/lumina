@@ -14,10 +14,11 @@ SKILL.md）、评测集与门禁、预算规则。装上就是一个可以直接
 
 ```bash
 bash scripts/packs/pack.sh list                                        # 有哪些包、装没装
-bash scripts/packs/pack.sh install packs/gov-service-guide             # 安装
+bash scripts/packs/pack.sh install packs/gov-service-guide             # 安装（包里带知识库时一并建好、挂上）
 bash scripts/packs/pack.sh install packs/bank-credit-precheck --check  # 安装并跑一次评测门禁（用真实模型，产生费用）
+bash scripts/packs/pack.sh install packs/gov-service-guide --no-knowledge  # 进程没配向量模型时不装知识库
 bash scripts/packs/pack.sh check packs/gov-service-guide               # 只跑门禁
-bash scripts/packs/pack.sh uninstall packs/gov-service-guide           # 卸载
+bash scripts/packs/pack.sh uninstall packs/gov-service-guide           # 卸载（知识库连同文档一起删）
 ```
 
 环境变量：`BASE`（默认 `http://127.0.0.1:8080`）、`ADMIN_USER` / `ADMIN_PASSWORD`（默认 admin / admin123）、
@@ -33,7 +34,7 @@ packs/<pack-id>/
     skills/<skill>/SKILL.md  技能（Anthropic Agent Skills 格式：YAML frontmatter + Markdown 正文）
   prompts/<role-id>.md       系统提示全文
   eval/cases.yaml            评测用例：id / input / expected / category
-  knowledge/*.md             给知识库用的行业知识（手动上传，见下）
+  knowledge/*.md             给知识库用的行业知识（包级 knowledge 列了文档就随包安装，见下）
 ```
 
 `pack.json` 里每个角色（数字员工）的字段：
@@ -55,17 +56,39 @@ packs/<pack-id>/
 ## 安装做了什么
 
 对每个角色按顺序：在 Prompt 管理里创建并发布系统提示 → 把 `agent.json` 与技能打成角色包（lumina-bundle zip），经分享中心导入成
-Agent 模板 → 实例化成 Agent → 写入身份（用途 / 权限范围）→ 创建评测集与评测门禁 → 创建预算规则。每创建一样就把 id 追加到状态文件，
-中途失败也可以 `uninstall` 清干净：先删引用方（预算规则 → 门禁），再按安装的逆序删其余。评测门禁产生的评测记录随数据集一起删、
-门禁结论随门禁一起删，卸载后不留历史记录。
+Agent 模板 → 实例化成 Agent → 挂知识库（包里带 `knowledge` 时）→ 写入身份（用途 / 权限范围）→ 创建评测集与评测门禁 → 创建预算规则。
+每创建一样就把 id 追加到状态文件，中途失败也可以 `uninstall` 清干净：先删引用方（预算规则 → 门禁），再按安装的逆序删其余。
+评测门禁产生的评测记录随数据集一起删、门禁结论随门禁一起删，知识库连同它的文档一起删，卸载后不留历史记录。
+
+## 知识库
+
+`pack.json` 顶层的 `knowledge` 是包级的：`name` / `description` 是知识库的名称与说明，`documents` 是要入库的文件（相对包目录）。
+安装时建一个知识库、把文档逐个上传入库、挂给包里的**每一个**数字员工；进程没有启用知识库时上传会直接报错——
+配好再装，或者加 `--no-knowledge`（数字员工不挂知识库也能用：样例包的业务知识同时写在系统提示里）。
+
+进程侧的前提（单体模式）：
+
+```bash
+RAG_ENABLED=true                      # 默认 false
+RAG_STORE_TYPE=memory                 # 默认就是内存向量库，不依赖 Qdrant；重启后按 MySQL 里的 chunk 原文自动重建
+RAG_EMBEDDING_PROVIDER=openai         # 任何 OpenAI 兼容的向量接口（硅基流动 / OpenAI / 智谱…）
+RAG_EMBEDDING_BASE_URL=https://api.siliconflow.cn/v1
+RAG_EMBEDDING_API_KEY=<key>
+RAG_EMBEDDING_MODEL=BAAI/bge-m3       # 硅基流动上免费的向量模型，1024 维
+RAG_EMBEDDING_DIMENSIONS=1024
+```
+
+换向量模型要把知识库里的文档重新上传一遍：旧模型的向量与新模型的查询不可比，重建索引时也只补用当前模型入库的文档。
+Agent 的检索只在自己的已挂载知识库里取（`RAG_RETRIEVE_POOL_SIZE` 是过滤前的候选数，多个租户 / 多个包装了相近内容时才需要调大）。
 
 ## 已知边界
 
 - **技能不按 Agent 绑定，目录注入默认关闭**：角色包里的 SKILL.md 会导入到技能管理（租户级）。引擎的技能目录注入
   （`lumina.agent.skill.enabled`，默认 `false`）开启后是租户内全部启用技能对所有 Agent 可见；`agent.json` 的 `skills` 只决定导入哪些。
   数字员工的业务知识要写在 `prompts/*.md` 里（样例包就是这么做的，SKILL.md 是同一份内容的手册版）。
-- **知识库需要向量模型**：`knowledge/*.md` 没有自动安装。配好 `RAG_EMBEDDING_*` 与向量库后，在知识库页面新建知识库、上传这些文档，
-  再把知识库挂到对应的 Agent 上。
+- **知识库与系统提示里的内容是同一份**：样例包把业务知识同时写进了 `prompts/*.md`（保证不配向量模型也能答）与 `knowledge/*.md`。
+  挂了知识库后，执行时检索命中的片段会以 `RAG_SOURCES` 事件推给前端、并记进推理链的检索证据——这是判断"知识库到底有没有用上"的依据；
+  写真实业务时建议系统提示只留行为规范，业务事实放进知识库。
 - **不覆盖已有的提示词**：安装前会检查是否已有同名的生效提示词，有则中止——提示词按 Agent 类型生效，覆盖会改变同类型全部 Agent 的行为。
   卸载后可以重装（重建的提示词版本号接着已删除的版本往下走）。
 - **评测关键词是区分大小写的字面包含**：数值只断言数字本身（回复是 `60.00%` 时关键词写 `60`，不要写 `60%`）；`minPassRate` 要能用

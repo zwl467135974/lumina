@@ -382,6 +382,8 @@ lumina:
     retrieve:
       limit: 3
       score-threshold: 0.3
+      # 按范围过滤之前先取的候选数：过滤（Agent 挂载的知识库 / 租户）发生在取数之后，候选太少会被别的知识库里相近的片段挤掉
+      pool-size: ${RAG_RETRIEVE_POOL_SIZE:50}
     reader:
       chunk-size: 512
       overlap: 50

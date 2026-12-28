@@ -11,6 +11,7 @@ import io.agentscope.core.model.Model;
 import io.agentscope.core.rag.Knowledge;
 import io.agentscope.core.rag.RAGMode;
 import io.agentscope.core.rag.model.RetrieveConfig;
+import io.lumina.agent.rag.ScopedRetrieval;
 import io.agentscope.core.tool.Toolkit;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -2272,10 +2273,10 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             @Override
             public Mono<List<io.agentscope.core.rag.model.Document>> retrieve(
                     String query, RetrieveConfig retrieveConfig) {
-                return knowledge.retrieve(query, retrieveConfig)
-                        .map(documents -> documents.stream()
-                                .filter(document -> allowedKbIds.contains(resolveKnowledgeBaseId(document)))
-                                .toList())
+                // 先按候选池取、再按挂载的知识库过滤、截回 limit：直接按 limit 取，前几个候选若是别的知识库里相近的片段，
+                // 过滤后就不剩几个了（见 ScopedRetrieval）
+                return ScopedRetrieval.retrieve(knowledge, query, retrieveConfig, retrievePoolSize(),
+                                document -> allowedKbIds.contains(resolveKnowledgeBaseId(document)))
                         // Agent 内部发起的检索同样留证据（同步 / 流式、ReAct / Plan / MultiAgent 各路径都经过这里）
                         .doOnNext(documents -> {
                             if (traceCollector != null && !documents.isEmpty()) {
@@ -2285,6 +2286,12 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                         });
             }
         };
+    }
+
+    /** 范围过滤前的候选数（RAG 配置没加载到时用默认值） */
+    private int retrievePoolSize() {
+        return ragProperties != null && ragProperties.getRetrieve() != null
+                ? ragProperties.getRetrieve().getPoolSize() : ScopedRetrieval.DEFAULT_POOL_SIZE;
     }
 
     /** 命中文档的文档 ID（按得分倒序，缺失的记为空串） */

@@ -4,6 +4,7 @@
 #   bash scripts/packs/pack.sh list                                   # 列出 packs/ 下的行业包与安装状态
 #   bash scripts/packs/pack.sh install packs/gov-service-guide        # 安装（同一租户只装一份；重复安装先卸载）
 #   bash scripts/packs/pack.sh install packs/gov-service-guide --check  # 安装后各跑一次评测门禁（会用真实模型，产生费用）
+#   bash scripts/packs/pack.sh install packs/gov-service-guide --no-knowledge  # 不装知识库（进程没配向量模型时）
 #   bash scripts/packs/pack.sh uninstall packs/gov-service-guide      # 卸载安装时创建的全部资源
 #   bash scripts/packs/pack.sh check packs/gov-service-guide          # 只对已安装的包跑一次评测门禁
 #
@@ -11,6 +12,8 @@
 #   系统提示（Prompt 管理，名称 = Agent 类型，发布后对这个类型的 Agent 生效）
 #   + 角色包（Agent 模板 + 技能：打成 lumina-bundle zip，经分享中心导入后实例化成 Agent）
 #   + 身份（用途 / 权限范围，D5）+ 评测集与评测门禁（D3）+ 预算规则。包格式见 packs/README.md。
+#   包里带 knowledge 时另建一个知识库（上传 knowledge/*.md），挂给包里的每个数字员工——需要进程启用了知识库
+#   （RAG_ENABLED=true + 向量模型 RAG_EMBEDDING_*）；内存向量库（默认）重启后会自动按 chunk 原文重建。
 #
 # 前置：
 #   - 单体进程已启动（BASE，默认 http://127.0.0.1:8080）；node、curl
@@ -105,6 +108,16 @@ switch (cmd) {
       periodType: r.budget.periodType, limitAmount: r.budget.limitAmount }));
     break;
   }
+  case 'knowledge': {
+    // 包级 knowledge：没有、或没列文档时输出空（安装时据此跳过）
+    const k = pack.knowledge;
+    if (!k || !Array.isArray(k.documents) || k.documents.length === 0) { out(''); break; }
+    out([k.name || pack.name + '（知识库）', k.description || '', k.documents.join(',')].join('\t'));
+    break;
+  }
+  case 'knowledge-body':
+    out(JSON.stringify({ name: pack.knowledge.name || pack.name + '（知识库）', description: pack.knowledge.description || '', visibility: 'PRIVATE' }));
+    break;
   case 'bundle': {
     // 把角色目录整理成 lumina-bundle：agent.json + manifest.json + skills/<name>/SKILL.md
     const r = role(), staging = args[1];
@@ -181,8 +194,16 @@ PY
     fi )
 }
 
-install_pack() { # install_pack <packDir> [check]
-  local dir=$1 run_check=${2:-}
+install_pack() { # install_pack <packDir> [--check] [--no-knowledge]
+  local dir=$1; shift
+  local run_check="" with_knowledge=1 flag
+  for flag in "$@"; do
+    case "$flag" in
+      --check)        run_check=1;;
+      --no-knowledge) with_knowledge="";;
+      *) echo "unknown option: $flag（可用：--check、--no-knowledge）" >&2; exit 2;;
+    esac
+  done
   [ -f "$dir/pack.json" ] || { echo "not a pack: $dir/pack.json not found" >&2; exit 1; }
   IFS=$'\t' read -r FORMAT VERSION PACK_ID PACK_NAME PACK_INDUSTRY < <(pack "$dir" meta)
   [ "$FORMAT" = "lumina-industry-pack" ] || { echo "unknown pack format: $FORMAT" >&2; exit 1; }
@@ -195,6 +216,14 @@ install_pack() { # install_pack <packDir> [check]
   : > "$STATE"
   echo "== 安装行业包：$PACK_NAME（$PACK_INDUSTRY）"
   pack "$dir" summary
+  echo
+  # 包级 knowledge：建一次知识库、挂给包里的每个数字员工；--no-knowledge 或包里没带时跳过
+  local knowledge_meta="" kb_id=""
+  knowledge_meta=$(pack "$dir" knowledge)
+  if [ -z "$with_knowledge" ]; then
+    [ -n "$knowledge_meta" ] && echo "-- 跳过知识库（--no-knowledge）"
+    knowledge_meta=""
+  fi
   local count i
   count=$(pack "$dir" role-count)
   for ((i = 0; i < count; i++)); do
@@ -233,6 +262,29 @@ install_pack() { # install_pack <packDir> [check]
     [ -n "$agent_id" ] || fail "instantiate: no agentId"
     state_add "$i" agent "$agent_id"
     echo "  Agent #$agent_id「$(jp data.agentName)」已创建"
+
+    # 3.5 知识库：包里带 knowledge 时建一次、挂给包里的每个数字员工。卸载时删知识库会连带文档与挂载关系；
+    #     进程没启用知识库（没有向量模型）时上传文档会报错——配好 RAG_EMBEDDING_* 再装，或加 --no-knowledge
+    if [ -n "$knowledge_meta" ]; then
+      if [ -z "$kb_id" ]; then
+        pack "$dir" knowledge-body > "$WORK/kb.json"
+        step "create knowledge base" POST /api/v1/knowledge-bases -H "Content-Type: application/json" --data-binary "@$(winpath "$WORK/kb.json")"
+        kb_id=$(jp data.id)
+        [ -n "$kb_id" ] || fail "create knowledge base: no id"
+        state_add "$i" knowledge "$kb_id"
+        local kb_docs rel doc_count=0
+        IFS=$'\t' read -r _ _ kb_docs <<< "$knowledge_meta"
+        while IFS= read -r rel; do
+          [ -n "$rel" ] || continue
+          [ -f "$dir/$rel" ] || fail "knowledge document not found: $rel"
+          upload_knowledge_document "$dir/$rel" "$kb_id"
+          doc_count=$((doc_count + 1))
+        done <<< "${kb_docs//,/$'\n'}"
+        echo "  知识库 #$kb_id 已创建（$doc_count 份文档已入库）"
+      fi
+      step "mount knowledge base" POST "/api/v1/knowledge-bases/$kb_id/agents/$agent_id/mount"
+      echo "  知识库 #$kb_id 已挂到 Agent #$agent_id"
+    fi
 
     # 4. 身份：用途与权限范围
     if [ -n "$purpose" ] || [ -n "$scope" ]; then
@@ -282,6 +334,22 @@ install_pack() { # install_pack <packDir> [check]
   done
 }
 
+upload_knowledge_document() { # upload_knowledge_document <file> <kbId> —— 上传并等到入库完成
+  local file=$1 kb=$2 uuid status="" tries=0
+  step "upload knowledge document ($(basename "$file"))" POST /api/v1/knowledge/documents \
+    -F "file=@$(winpath "$file");filename=$(basename "$file")" -F "kbId=$kb"
+  uuid=$(jp data)
+  [ -n "$uuid" ] || fail "upload knowledge document: no uuid"
+  # 同步入库（没有 RocketMQ 时）返回时已经是已完成；异步入库要等消费者处理完
+  while [ "$tries" -lt 60 ]; do
+    step "document status" GET "/api/v1/knowledge/documents/$uuid/status"
+    status=$(jp data.status)
+    [ "$status" != "0" ] && break
+    sleep 2; tries=$((tries + 1))
+  done
+  [ "$status" = "1" ] || fail "knowledge document $(basename "$file") did not finish indexing (status=${status:-unknown})"
+}
+
 run_gate() { # run_gate <gateId> <roleIndex>
   echo "-- 评测门禁 #$1（真实模型逐条执行评测集）"
   local status
@@ -315,7 +383,7 @@ uninstall_pack() { # uninstall_pack <packDir>
     remove_resource "$kind" "$id"
   done < <(tac "$STATE" | tr -d '\r')
   rm -f "$STATE"
-  echo "已卸载：$PACK_NAME（删除 $REMOVED 项，含评测记录与门禁结论）"
+  echo "已卸载：$PACK_NAME（删除 $REMOVED 项，明细见上）"
 }
 
 remove_resource() { # remove_resource <kind> <id> —— 删一项；成功返回 0
@@ -326,6 +394,7 @@ remove_resource() { # remove_resource <kind> <id> —— 删一项；成功返�
     dataset)  path="/api/v1/evaluations/datasets/$id";;
     run)      path="/api/v1/evaluations/runs/$id";;
     agent)    path="/api/v1/agents/$id";;
+    knowledge) path="/api/v1/knowledge-bases/$id";;
     template) path="/api/v1/agent-templates/$id";;
     prompt)   path="/api/v1/prompts/$id";;
     skill)    path="/api/v1/skills/$id";;
@@ -374,5 +443,5 @@ case "$cmd" in
   uninstall) uninstall_pack "$@";;
   list)      list_packs;;
   check)     check_pack "$@";;
-  *) echo "usage: pack.sh install|uninstall|check <pack-dir> [--check] | list" >&2; exit 2;;
+  *) echo "usage: pack.sh install <pack-dir> [--check] [--no-knowledge] | uninstall <pack-dir> | check <pack-dir> | list" >&2; exit 2;;
 esac

@@ -38,6 +38,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     private final KnowledgeBaseMapper kbMapper;
     private final AgentKnowledgeBaseMapper agentKbMapper;
     private final AgentMapper agentMapper;
+    private final io.lumina.agent.service.KnowledgeService knowledgeService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -77,10 +78,13 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     public void deleteKnowledgeBase(Long id) {
         KnowledgeBaseDO kb = getKbOrThrow(id);
         checkTenantAccess(kb);
+        // 先删文档（向量 + chunk 原文 + 记录）：向量删不掉就中止，知识库还在、可以重试；
+        // 留着文档的话它们的向量会一直占着检索的候选位、关键词路也还能搜到
+        int removed = knowledgeService.deleteDocumentsOfKnowledgeBase(id);
         kbMapper.deleteById(id);
         agentKbMapper.delete(new LambdaQueryWrapper<AgentKnowledgeBaseDO>()
                 .eq(AgentKnowledgeBaseDO::getKbId, id));
-        log.info("删除知识库: id={}", id);
+        log.info("删除知识库: id={}, 连带删除文档 {} 份", id, removed);
     }
 
     @Override
