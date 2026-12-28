@@ -6,6 +6,40 @@
 
 ## [Unreleased]
 
+### 安全：GitHub Security Scan 的前端依赖审计修复（pnpm audit 69 → 0）
+
+- **现象**：gitee 同步到 GitHub 后 `Security Scan`（`.github/workflows/security.yml`）的 `pnpm audit --audit-level high` 失败——
+  69 个已知漏洞（4 严重 / 31 高危 / 29 中危 / 5 低危），从 12-25 起的提交都在失败（用户 12-28 反馈后处理）。CodeQL、密钥扫描与
+  `CI` 工作流是通过的
+- **根因**：几条依赖链停在有已知漏洞的版本上，其中两条在原大版本内没有修复——`vue-i18n` 9.14.5 的修复只在 11.4.14+
+  （9.x 不再出补丁）；`vitest` 3 依赖的 `tinypool`（严重：原型污染 → 远程代码执行）自 vitest 4 起不再使用
+- **直接依赖升级**（`lumina-frontend/package.json` 的声明下限抬到修复版本，锁文件随之更新）：
+
+  | 包 | 之前 | 现在 | 修掉的 |
+  |---|---|---|---|
+  | vite | 6.4.3 | 6.4.6 | 严重：开发服务器网络暴露可远程执行；launch-editor（高危 / 中危） |
+  | axios | 1.18.1 | 1.23.0 | 14 条（ReDoS、原型污染、HTTP/2 / fetch 适配器） |
+  | vue | 3.5.39 | 3.5.48 | `@vue/server-renderer` XSS（高危） |
+  | vue-i18n | 9.14.5 | 11.7.1 | 翻译消息 XSS（`srcdoc` / `sanitizeTranslatedHtml`）、`mergeLocaleMessage` 原型污染（高危 ×4） |
+  | vitest | 3.2.7 | 4.1.12 | 不再依赖 tinypool（严重 ×2）；`@vitest/mocker` 路径穿越 / 代码注入 |
+  | @vue/test-utils | 2.4.11 | 2.6.0 | 带入 js-beautify 2，去掉 cross-spawn 7.0.x 这条链 |
+
+- **传递依赖**：`eslint > cross-spawn` 7.0.6 → 7.1.2（严重：Windows 批处理命令注入）、`jsdom > parse5` 8.0.1 → 8.1.1、
+  `jsdom > css-tree > source-map-js` 1.2.1 → 1.3.0、`typescript-estree > semver` 7.8.5 → 7.8.6；`pnpm.overrides` 抬高
+  `undici@7` ^7.30.1、`fast-uri@3` ^3.1.9，新增 `glob@13` ^14.0.6（替换已无匹配的 `glob@10`）、`minimatch@9` / `minimatch@10`
+  ^11.0.1——后两组只在开发工具链里被调到（js-beautify 的 CLI、typescript-estree 的 projectService 模式、editorconfig），已确认加载与调用正常
+- **跨大版本升级的评估**：项目对 vue-i18n 只用组合式 API（`useI18n`、模板 `$t`；没有 `v-t` / `tc` / legacy 模式），v11 只是把
+  legacy 模式与 `v-t` 标为弃用（v12 才移除，仍在 alpha）；vitest 配置只有 jsdom + globals，用到的 `vi.*` 在 v4 里语义不变，
+  v4 的破坏性变更（`restoreAllMocks` 只还原 spy、automock 的取值器返回 undefined 等）项目没有踩到
+- **验证**：`pnpm audit` → No known vulnerabilities found；按 CI 同样的步骤——`pnpm install --frozen-lockfile`、`pnpm build`
+  （vue-tsc + vite build，2525 个模块）、`pnpm test` 56 个文件 / 541 个用例全过（与升级前一致），测试日志里没有 vue-i18n 告警；
+  浏览器 1440×900 亮 / 暗：登录页中英文、登录后的仪表盘 / 数字员工列表 / 详情在中英文下文案与切换正常，整个过程控制台没有告警
+- **行为变化**：`engines.node` 从 `>=18.19.0` 提到 `>=20.0.0`（vitest 4 的要求；CI 用 Node 20 构建、Node 24 审计）。无数据库迁移。
+  进入前端产物的变化只有 `vue` 补丁版本与 `axios` / `vue-i18n` 的升级，其余是构建 / 测试工具链
+- **记下来的**：`eslint` 8.57.1 已停止维护（上游提示），且仓库里没有 eslint / stylelint 的配置文件（`lint` / `stylelint` 脚本
+  跑不起来）——升到 typescript-eslint 8 需要连带 `@vue/eslint-config-typescript` 14 与 ESLint 9（扁平配置），是单独的一次迁移；
+  英文模式下侧边栏里来自权限表的菜单名（技能管理 / 分享中心 / 推理追踪）、详情页的对话区、浏览器标签页标题仍是中文，属既有的翻译缺口
+
 ### 路线图 Q1：协议主权 + 补最后一公里（A1 / B1 残余 / B2 / B3 / D5）
 
 #### A1 事件信封与 AG-UI 1.0 适配
