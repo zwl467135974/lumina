@@ -28,6 +28,12 @@ public interface EvaluationService {
     void deleteDataset(Long id);
 
     /**
+     * 删除一次评估运行记录：连同这次运行的门禁结论一起删，把它当基线的结论去掉基线引用；
+     * 正在执行的、还被门禁 / 回归规则当作基线的运行不能删（抛业务异常）
+     */
+    void deleteRun(Long runId);
+
+    /**
      * 从上传的 YAML 文件导入数据集
      */
     EvaluationDataset importDataset(MultipartFile file, String name, String agentType, String description);

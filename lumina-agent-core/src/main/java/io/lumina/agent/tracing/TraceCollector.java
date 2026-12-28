@@ -120,13 +120,39 @@ public class TraceCollector {
      */
     public void finishTrace(TraceContext ctx) {
         if (ctx == null) return;
-        CURRENT.remove();  // 清理 ThreadLocal
-        BaseContext.clearTraceUuid();
+        releaseThreadBinding(ctx);
 
         // 流被取消 / 连接断开时没有人标记终态：按中断闭合，不留一行永远"执行中"
         ctx.closeIfStillRunning(INTERRUPTED_NOTE);
         finishJournal(ctx);
         persist(ctx);
+    }
+
+    /**
+     * 流式路径在装配完成时调用：从这一刻起这次 Trace 只走 Reactor Context（{@code contextWrite}），启动线程不再持有它。
+     *
+     * <p>不释放的话，线程池上的这个线程会一直带着一次已经结束的执行——之后落在它上面、又不在 Reactor Context 里的调用
+     * （{@link io.lumina.agent.model.AgentRuntime#invoke} 这类从线程上读 Trace 的入口）会被记到那次执行名下。
+     * 只解绑 Trace 本身：{@code BaseContext} 里的 traceUuid 留到收尾——调用方在同一个线程上阻塞订阅时，
+     * 工具调用 / 审计记录还靠它关联到这次执行
+     */
+    public void detachFromThread(TraceContext ctx) {
+        if (ctx != null && CURRENT.get() == ctx) {
+            CURRENT.remove();
+        }
+    }
+
+    /**
+     * 只清属于这次 Trace 的线程绑定：收尾可能在别的线程上被调用（流式的收尾在 Reactor 的信号线程上），
+     * 无条件清会动到那个线程上别的执行的绑定
+     */
+    private static void releaseThreadBinding(TraceContext ctx) {
+        if (CURRENT.get() == ctx) {
+            CURRENT.remove();
+        }
+        if (ctx.getTraceUuid() != null && ctx.getTraceUuid().equals(BaseContext.getTraceUuid())) {
+            BaseContext.clearTraceUuid();
+        }
     }
 
     // ==================== 会话事件日志 ====================

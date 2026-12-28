@@ -2,8 +2,10 @@ package io.lumina.agent.engine;
 
 import io.agentscope.core.message.Msg;
 import lombok.extern.slf4j.Slf4j;
+import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
@@ -61,6 +63,58 @@ public final class ProviderFailover {
         // 全部失败
         throw new RuntimeException("所有 Provider 均失败，最后错误: "
                 + (lastException != null ? lastException.getMessage() : "unknown"), lastException);
+    }
+
+    /**
+     * 流式版的 Provider 链：某个 Provider 的流在一个分片都还没发出去时因可切换的错误失败（或什么都没发就结束），
+     * 就换下一个 Provider 从头开始。
+     *
+     * <p>已经发过分片（正文 / 思考 / 工具调用已经到过客户端）就不再切换——半截回答接上另一家模型重新作的回答读不出来，
+     * 按原错误结束。不可切换的错误（鉴权 / 参数错误）与同步版一致，直接抛出。
+     *
+     * @param providers Provider 执行链（按优先级排序）；每次订阅各自取一遍，"发过分片"的状态不跨订阅
+     * @param names     Provider 名称（用于日志）
+     */
+    public static <T> Flux<T> streamWithFailover(List<Supplier<Flux<T>>> providers, List<String> names) {
+        if (providers == null || providers.isEmpty()) {
+            throw new IllegalArgumentException("Provider 链不能为空");
+        }
+        Flux<T> downstream = null;
+        for (int i = providers.size() - 1; i >= 0; i--) {
+            final int index = i;
+            final Supplier<Flux<T>> attempt = providers.get(i);
+            final Flux<T> next = downstream;
+            downstream = Flux.defer(() -> {
+                AtomicBoolean emitted = new AtomicBoolean();
+                Flux<T> source;
+                try {
+                    source = attempt.get();
+                } catch (Exception e) {
+                    source = Flux.error(e);
+                }
+                Flux<T> attemptStream = source.doOnNext(chunk -> emitted.set(true));
+                if (next == null) {
+                    return attemptStream;
+                }
+                return attemptStream
+                        .onErrorResume(e -> {
+                            if (emitted.get() || !isFailoverEligible(e)) {
+                                return Flux.error(e);
+                            }
+                            log.warn("Provider {} 失败（{}），切换到下一个 Provider", name(names, index), e.getMessage());
+                            return next;
+                        })
+                        .switchIfEmpty(Flux.defer(() -> {
+                            log.warn("Provider {} 没有返回任何内容，切换到下一个 Provider", name(names, index));
+                            return next;
+                        }));
+            });
+        }
+        return downstream;
+    }
+
+    private static String name(List<String> names, int index) {
+        return names != null && index < names.size() ? names.get(index) : "provider-" + index;
     }
 
     /**

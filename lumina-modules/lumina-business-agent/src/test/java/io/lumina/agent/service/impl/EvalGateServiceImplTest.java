@@ -2,6 +2,7 @@ package io.lumina.agent.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import io.lumina.agent.api.dto.EvalGateDTO;
@@ -171,7 +172,7 @@ class EvalGateServiceImplTest {
         report.setPassedCases(1);
         when(evaluationService.runEvaluation(eq(3L), any(EvaluationRunDTO.class))).thenReturn(report);
         when(runMapper.selectById(55L)).thenReturn(run(55, 0.50, 1, 2));
-        when(runMapper.selectOne(any(Wrapper.class))).thenReturn(run(100, 1.00, 2, 2));
+        when(runMapper.selectList(any(Wrapper.class))).thenReturn(List.of(run(100, 1.00, 2, 2)));
         when(runMapper.selectById(100L)).thenReturn(run(100, 1.00, 2, 2));
 
         EvalGateVerdictVO verdict = service.check(7L, "ci");
@@ -217,6 +218,21 @@ class EvalGateServiceImplTest {
         assertThat(verdict.getBaselineRunId()).isEqualTo(200L);
         assertThat(verdict.getTriggerSource()).isEqualTo("MANUAL");
         assertThat(verdict.getReasons().get(0)).contains("≥ 门禁要求");
+    }
+
+    @Test
+    void deletingAGateRemovesItsVerdicts() {
+        when(gateMapper.selectById(7L)).thenReturn(gate(1));
+
+        service.delete(7L);
+
+        // 门禁是逻辑删除、结论表没有删除标记：结论要随门禁一起清掉，否则既查不到也删不掉
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<LambdaQueryWrapper<EvalGateVerdictDO>> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
+        verify(verdictMapper).delete(captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("gate_id");
+        assertThat(captor.getValue().getParamNameValuePairs().values()).containsExactly(7L);
+        verify(gateMapper).deleteById(7L);
     }
 
     @Test

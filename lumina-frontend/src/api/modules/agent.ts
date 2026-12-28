@@ -5,7 +5,7 @@ import request from '../request'
 import { fetchEventSource, type FetchEventSourceInit } from '@microsoft/fetch-event-source'
 import { getToken } from '@/utils'
 import type { R, PageResult } from '@/types/api'
-import type { AgentVO, CreateAgentDTO, UpdateAgentDTO, QueryAgentDTO } from '@/types/api'
+import type { AgentVO, CreateAgentDTO, UpdateAgentDTO, QueryAgentDTO, AgentModelDefaults } from '@/types/api'
 
 /**
  * 流式输出片段
@@ -135,6 +135,13 @@ export function createAgent(data: CreateAgentDTO) {
  */
 export function getAgent(id: number) {
   return request.get<R<AgentVO>>(`/api/v1/agents/${id}`)
+}
+
+/**
+ * 全局默认模型：Agent 没有专属模型配置时运行时用的那一套（API Key 只告知是否已配置）
+ */
+export function getAgentModelDefaults() {
+  return request.get<R<AgentModelDefaults>>('/api/v1/agents/model-defaults')
 }
 
 /**

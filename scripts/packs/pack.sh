@@ -303,29 +303,41 @@ uninstall_pack() { # uninstall_pack <packDir>
     echo "「$PACK_NAME」在这个租户没有安装记录（$STATE）"; return 0
   fi
   echo "== 卸载行业包：$PACK_NAME"
-  # 逆序删：后面的资源引用前面的（门禁引用评测集与 Agent，Agent 引用模板）
-  local _ kind id status path removed=0
+  REMOVED=0
+  # 先删引用方（门禁 / 预算规则引用评测集、把评测记录当基线——留着它们，评测记录删不掉），再按安装的逆序删其余
+  # （后面的资源引用前面的：Agent 引用模板）
+  local _ kind id
   while IFS=$'\t' read -r _ kind id; do
-    [ "$kind" = run ] && continue   # 评测 Run 没有删除接口，留在评测历史里
-    case "$kind" in
-      budget)   path="/api/v1/budget/rules/$id";;
-      gate)     path="/api/v1/evaluations/gates/$id";;
-      dataset)  path="/api/v1/evaluations/datasets/$id";;
-      agent)    path="/api/v1/agents/$id";;
-      template) path="/api/v1/agent-templates/$id";;
-      prompt)   path="/api/v1/prompts/$id";;
-      skill)    path="/api/v1/skills/$id";;
-      *)        echo "  SKIP  未知资源 $kind#$id"; continue;;
-    esac
-    status=$(api DELETE "$path")
-    if [ "$status" = "200" ] && [ "$(jp errCode)" = "0" ]; then
-      removed=$((removed + 1)); echo "  已删除 $kind #$id"
-    else
-      echo "  FAIL  删除 $kind #$id: HTTP $status, $(jp msg)"
-    fi
+    case "$kind" in gate|budget) remove_resource "$kind" "$id";; esac
+  done < <(tac "$STATE" | tr -d '\r')
+  while IFS=$'\t' read -r _ kind id; do
+    case "$kind" in gate|budget) continue;; esac
+    remove_resource "$kind" "$id"
   done < <(tac "$STATE" | tr -d '\r')
   rm -f "$STATE"
-  echo "已卸载：$PACK_NAME（删除 $removed 项；评测 Run 与门禁结论作为历史记录保留）"
+  echo "已卸载：$PACK_NAME（删除 $REMOVED 项，含评测记录与门禁结论）"
+}
+
+remove_resource() { # remove_resource <kind> <id> —— 删一项；成功返回 0
+  local kind=$1 id=$2 path status
+  case "$kind" in
+    budget)   path="/api/v1/budget/rules/$id";;
+    gate)     path="/api/v1/evaluations/gates/$id";;
+    dataset)  path="/api/v1/evaluations/datasets/$id";;
+    run)      path="/api/v1/evaluations/runs/$id";;
+    agent)    path="/api/v1/agents/$id";;
+    template) path="/api/v1/agent-templates/$id";;
+    prompt)   path="/api/v1/prompts/$id";;
+    skill)    path="/api/v1/skills/$id";;
+    *)        echo "  SKIP  未知资源 $kind#$id"; return 1;;
+  esac
+  status=$(api DELETE "$path")
+  if [ "$status" = "200" ] && [ "$(jp errCode)" = "0" ]; then
+    REMOVED=$((REMOVED + 1)); echo "  已删除 $kind #$id"
+    return 0
+  fi
+  echo "  FAIL  删除 $kind #$id: HTTP $status, $(jp msg)"
+  return 1
 }
 
 list_packs() {

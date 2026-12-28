@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { toToolList, toLlmFormValues, toLlmPayload, llmSnapshot, type PersistedLlmValues } from '../formModel'
+import {
+  toToolList,
+  toLlmFormValues,
+  toLlmPayload,
+  llmSnapshot,
+  MAX_FALLBACK_PROVIDERS,
+  type PersistedLlmValues
+} from '../formModel'
 
 const values = (patch: Partial<PersistedLlmValues> = {}): PersistedLlmValues => ({
   provider: 'openai',
@@ -11,6 +18,7 @@ const values = (patch: Partial<PersistedLlmValues> = {}): PersistedLlmValues => 
   topP: 0.9,
   frequencyPenalty: 0,
   presencePenalty: 0,
+  fallbackProviders: [],
   ...patch
 })
 
@@ -46,7 +54,28 @@ describe('Agent 表单与接口的换算', () => {
         temperature: 0.3,
         maxTokens: 2000,
         frequencyPenalty: 0.1,
-        presencePenalty: -0.5
+        presencePenalty: -0.5,
+        fallbackProviders: []
+      })
+    })
+
+    it('备选 Provider 按回包形态回填：Key 永远不回填、空行与不是对象的项不回填', () => {
+      expect(toLlmFormValues(JSON.stringify({
+        modelType: 'openai', modelName: 'm',
+        fallbackProviders: [
+          { modelType: 'anthropic', modelName: 'claude', apiKey: 'sk-masked-never-shown', baseUrl: 'https://example.invalid' },
+          { modelType: '', modelName: '', apiKey: null, baseUrl: '' },
+          'junk', null,
+          { provider: 'qwen', modelName: 'qwen-max' }
+        ]
+      }))).toEqual({
+        provider: 'openai',
+        modelName: 'm',
+        baseUrl: '',
+        fallbackProviders: [
+          { modelType: 'anthropic', modelName: 'claude', apiKey: '', baseUrl: 'https://example.invalid' },
+          { modelType: 'qwen', modelName: 'qwen-max', apiKey: '', baseUrl: '' }
+        ]
       })
     })
 
@@ -64,7 +93,8 @@ describe('Agent 表单与接口的换算', () => {
       expect(toLlmFormValues('{"modelType":"openai","modelName":"m","topP":null,"temperature":null}')).toEqual({
         provider: 'openai',
         modelName: 'm',
-        baseUrl: ''
+        baseUrl: '',
+        fallbackProviders: []
       })
     })
 
@@ -97,10 +127,38 @@ describe('Agent 表单与接口的换算', () => {
 
     it('快照与字段顺序无关；只换 Key 也会变', () => {
       const a = llmSnapshot(values())
-      const b = llmSnapshot({ apiKey: '', baseUrl: '', modelName: 'glm-4-flash', provider: 'openai', temperature: 0.7, maxTokens: 4096, topP: 0.9, frequencyPenalty: 0, presencePenalty: 0 })
+      const b = llmSnapshot({
+        apiKey: '', baseUrl: '', modelName: 'glm-4-flash', provider: 'openai', temperature: 0.7, maxTokens: 4096,
+        topP: 0.9, frequencyPenalty: 0, presencePenalty: 0, fallbackProviders: []
+      })
       expect(b).toBe(a)
       expect(llmSnapshot(values({ apiKey: 'sk-new' }))).not.toBe(a)
       expect(llmSnapshot(values({ modelName: 'gpt-4' }))).not.toBe(a)
+    })
+
+    it('备选 Provider：没填模型名的行不提交，Key 留空不带这个字段，首尾空白去掉', () => {
+      const payload = toLlmPayload(values({
+        fallbackProviders: [
+          { modelType: 'anthropic', modelName: ' claude-3 ', apiKey: ' sk-fallback ', baseUrl: ' https://example.invalid ' },
+          { modelType: 'openai', modelName: '   ', apiKey: 'sk-dropped-with-the-row', baseUrl: '' }
+        ]
+      }))
+      expect(payload.fallbackProviders).toEqual([
+        { modelType: 'anthropic', modelName: 'claude-3', baseUrl: 'https://example.invalid', apiKey: 'sk-fallback' }
+      ])
+    })
+
+    it('没有备选 Provider 时请求里没有这个字段；增删备选行会改变快照', () => {
+      expect(toLlmPayload(values())).not.toHaveProperty('fallbackProviders')
+      const one = values({ fallbackProviders: [{ modelType: 'anthropic', modelName: 'claude-3', apiKey: '', baseUrl: '' }] })
+      expect(llmSnapshot(one)).not.toBe(llmSnapshot(values()))
+      // 回包不带回 Key：回填后的快照与提交前一致，没改过就不会重复提交
+      const reloaded = toLlmFormValues(JSON.stringify(toLlmPayload(one))) as PersistedLlmValues
+      expect(llmSnapshot({ ...values(), ...reloaded })).toBe(llmSnapshot(one))
+    })
+
+    it('备选 Provider 的上限与后端校验一致', () => {
+      expect(MAX_FALLBACK_PROVIDERS).toBe(5)
     })
   })
 })

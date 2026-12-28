@@ -184,6 +184,12 @@ V75 把升级前**已有用量的异步任务**每个回填一行：`caller_type
 - PlanAndExecute 流式路径里，事件日志的"主 Agent"概念没有变（组合流里第一个进入的子 Agent 就是这次 Run 记日志的那一个）；变的只是成本归因。
 - `est_tokens` 是估算值，不进成本。
 - Trace 的 ThreadLocal 由 `finishTrace` 在流结束的那个线程上清掉；装配线程上设的那一份在流式路径下可能残留到下一次 `startTrace`（既有行为，这次没有改）。
+  > **后续变更（v3.15.0，2026-12-28）**：这条已定位并修掉。残留的是两个问题——(1) 流式路径里 `startTrace` 在启动线程（请求线程）上设了绑定，
+  > `finishTrace` 却在流结束的那个线程上跑，启动线程的那一份没人清，线程池线程带着它直到下一次 `startTrace` 覆盖；期间这个线程上不经
+  > Reactor Context 的调用（`InternalLlmClient` 这类走 ThreadLocal 兜底的）会记到别人的 Trace 上。(2) 反过来 `finishTrace` 无条件清当前线程的
+  > 绑定，如果它跑在一个已经属于另一次执行的线程上，会把别人的绑定清掉。现在：流装配完成（`contextWrite` 之后）就在启动线程上解绑
+  > （`TraceCollector.detachFromThread`，只解 `CURRENT`——`BaseContext.traceUuid` 留给在调用线程上阻塞订阅的同步路径）；
+  > `finishTrace` 只清"是自己这一次的"绑定（`releaseThreadBinding`）。`DefaultAgentExecutionEngineTraceTest` 守护
 
 ## 11. 验证
 

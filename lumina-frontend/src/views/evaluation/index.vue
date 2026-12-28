@@ -82,6 +82,7 @@
             {{ t('evaluation.passRate') }} {{ percent(currentReport.passRate) }}
           </el-tag>
         </div>
+        <div v-if="currentRunMeta" class="report-meta">{{ currentRunMeta }}</div>
       </template>
       <el-row :gutter="16" class="metric-row">
         <el-col :span="6"><el-statistic :title="t('evaluation.passCases')" :value="`${currentReport.passedCases}/${currentReport.totalCases}`" /></el-col>
@@ -122,11 +123,20 @@
 
     <el-card shadow="never" class="panel-card">
       <template #header>{{ t('evaluation.history') }}</template>
+      <!-- 1440 视口下表格容器 1064px：固定列 64 + 150 + 100 + 86 + 80 + 146 + 160 = 786，数据集列（弹性）拿到约 280px，
+           副行「Agent · 模型 (协议) · 提示词」在空格处折行、模型名不被拆开；时间列 146px 以下会折成两行 -->
       <el-table v-loading="runListLoading" :data="runs" stripe>
-        <el-table-column prop="id" label="ID" width="80" />
-        <el-table-column prop="datasetName" :label="t('evaluation.datasetName')" min-width="150" />
-        <el-table-column prop="agentId" label="Agent ID" width="100" />
-        <el-table-column prop="scoringMethod" :label="t('evaluation.scoringMethod')" width="160" />
+        <el-table-column prop="id" label="ID" width="64" />
+        <el-table-column :label="t('evaluation.datasetName')" min-width="240">
+          <template #default="{ row }">
+            <div class="run-name">
+              <div class="run-name__title">{{ row.datasetName }}</div>
+              <!-- 这次评测用的是哪个 Agent / 模型 / 提示词；门禁结论要能对回"测的是哪套配置" -->
+              <div class="run-name__meta">{{ runMeta(row) }}</div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="scoringMethod" :label="t('evaluation.scoringMethod')" width="150" show-overflow-tooltip />
         <el-table-column :label="t('common.status')" width="100">
           <template #default="{ row }">
             <el-tag :type="row.status === 'COMPLETED' ? 'success' : row.status === 'FAILED' ? 'danger' : 'warning'" size="small">
@@ -134,19 +144,33 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="t('evaluation.passRate')" width="110">
+        <el-table-column :label="t('evaluation.passRate')" width="86">
           <template #default="{ row }">{{ percent(row.passRate) }}</template>
         </el-table-column>
-        <el-table-column :label="t('evaluation.avgScore')" width="100">
+        <el-table-column :label="t('evaluation.avgScore')" width="80">
           <template #default="{ row }">{{ Number(row.avgScore).toFixed(3) }}</template>
         </el-table-column>
-        <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
-        <el-table-column :label="t('common.actions')" min-width="210">
+        <el-table-column :label="t('common.createTime')" width="146">
+          <template #default="{ row }">{{ row.createTime ? formatDate(row.createTime, 'YYYY-MM-DD HH:mm') : '-' }}</template>
+        </el-table-column>
+        <el-table-column :label="t('common.actions')" width="160">
           <template #default="{ row }">
             <div class="eval-actions">
               <el-button link type="primary" @click="loadReport(row.id)">{{ t('common.view') }}</el-button>
               <el-button link type="info" @click="startCompare(row.id)">{{ t('evaluation.compare') }}</el-button>
-              <el-button v-permission="'evaluation:run'" link type="warning" @click="handleMarkBaseline(row.id)">{{ t('evaluation.markBaseline') }}</el-button>
+              <!-- 低频操作（标记基线 / 删除）收进「更多」：两个入口都无权限时整个下拉不出现 -->
+              <el-dropdown v-if="canManageRuns" trigger="click" @command="(cmd: string) => onRunCommand(cmd, row)">
+                <el-button link type="primary">
+                  {{ t('common.more') }}
+                  <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                </el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-permission="'evaluation:run'" command="baseline">{{ t('evaluation.markBaseline') }}</el-dropdown-item>
+                    <el-dropdown-item v-permission="'evaluation:delete'" command="delete" class="eval-actions__danger">{{ t('common.delete') }}</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </template>
         </el-table-column>
@@ -325,11 +349,13 @@ import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import VChart from 'vue-echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowDown } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import {
   compareEvaluationRuns,
   createEvaluationDataset,
   deleteEvaluationDataset,
+  deleteEvaluationRun,
   getEvaluationRunReport,
   getEvaluationTrend,
   importEvaluationDataset,
@@ -347,10 +373,13 @@ import {
 } from '@/api/modules/evaluation'
 import { listAgents } from '@/api/modules/agent'
 import type { AgentVO } from '@/types/api'
+import { formatDate } from '@/utils/format'
+import { usePermissionStore } from '@/stores'
 
 use([CanvasRenderer, BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent])
 
 const { t } = useI18n()
+const permissionStore = usePermissionStore()
 
 const sampleYaml = `cases:
   - id: basic-001
@@ -393,6 +422,29 @@ const datasetForm = reactive({
 })
 
 const percent = (value?: number) => `${((value || 0) * 100).toFixed(1)}%`
+
+/** 这次评测用的是哪个 Agent / 模型 / 提示词（模型与提示词是后来才开始记的：老数据里只有 Agent） */
+const runMeta = (row: EvaluationRunRecord) => {
+  const parts = [`Agent #${row.agentId}`]
+  if (row.modelName) {
+    parts.push(row.provider ? `${row.modelName} (${row.provider})` : row.modelName)
+  }
+  if (row.promptName) {
+    parts.push(row.promptVersion != null
+      ? t('evaluation.promptVersionLabel', { name: row.promptName, version: row.promptVersion })
+      : row.promptName)
+  }
+  return parts.join(' · ')
+}
+
+const currentRunMeta = computed(() => {
+  const row = runs.value.find(r => r.id === currentReport.value?.runId)
+  return row ? runMeta(row) : ''
+})
+
+/** 标记基线 / 删除都在「更多」里：两个入口都无权限时整个下拉不出现 */
+const canManageRuns = computed(() =>
+  permissionStore.hasPermission('evaluation:run') || permissionStore.hasPermission('evaluation:delete'))
 
 const categoryChartOption = computed(() => {
   if (!currentReport.value?.categoryStats) return null
@@ -529,15 +581,40 @@ const handleCreateDataset = async () => {
 }
 
 const handleDeleteDataset = async (id: number) => {
-  await ElMessageBox.confirm(t('evaluation.deleteDatasetConfirm'), t('common.tip'), { type: 'warning' })
-  await deleteEvaluationDataset(id)
+  try {
+    await ElMessageBox.confirm(t('evaluation.deleteDatasetConfirm'), t('common.tip'), { type: 'warning' })
+    await deleteEvaluationDataset(id)
+  } catch {
+    return // 取消，或后端拒绝（数据集仍被门禁 / 回归规则引用、有评估正在执行）——原因已由请求拦截器提示
+  }
   ElMessage.success(t('common.deleteSuccess'))
   if (selectedDataset.value?.id === id) {
     selectedDataset.value = null
     currentReport.value = null
     trendData.value = []
+    runs.value = []
   }
   await loadDatasets()
+}
+
+const onRunCommand = (command: string, row: EvaluationRunRecord) => {
+  if (command === 'baseline') handleMarkBaseline(row.id)
+  if (command === 'delete') handleDeleteRun(row.id)
+}
+
+// 删除一次评估记录：它产生的门禁结论随之删除；执行中的、被门禁 / 回归规则当作基线的由后端拒绝
+const handleDeleteRun = async (id: number) => {
+  try {
+    await ElMessageBox.confirm(t('evaluation.deleteRunConfirm', { id }), t('common.tip'), { type: 'warning' })
+    await deleteEvaluationRun(id)
+  } catch {
+    return // 取消，或后端拒绝——原因已由请求拦截器提示
+  }
+  ElMessage.success(t('evaluation.runDeleted'))
+  if (currentReport.value?.runId === id) {
+    currentReport.value = null
+  }
+  await loadRuns()
 }
 
 const handleRunEvaluation = async () => {
@@ -714,8 +791,32 @@ const doPromptCompare = async () => {
 .eval-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
+/* 「删除」是破坏性操作：下拉里用 danger 色区分（暗色换 -light）。下拉菜单挂在 body 下、拿不到本组件的 scoped 属性，选择器要用 :global */
+:global(.el-dropdown-menu__item.eval-actions__danger) {
+  --el-dropdown-menuItem-hover-color: var(--lumina-danger);
+  color: var(--lumina-danger);
+}
+:global(.dark .el-dropdown-menu__item.eval-actions__danger) {
+  --el-dropdown-menuItem-hover-color: var(--lumina-danger-light);
+  color: var(--lumina-danger-light);
+}
 .panel-card { margin-bottom: 16px; }
 .card-header { display: flex; align-items: center; justify-content: space-between; }
+.report-meta {
+  margin: -4px 0 12px;
+  font-size: 12px;
+  color: var(--lumina-text-secondary);
+}
+.run-name__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run-name__meta {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--lumina-text-secondary);
+  /* 先在空格处折行，模型名这类长词单独一行都放不下时才从中间断（anywhere 在 Chromium 里会优先填满一行、把模型名从中间断开） */
+  word-break: normal;
+  overflow-wrap: break-word;
+}
 .search-input { margin-bottom: 12px; }
 .dataset-summary { margin-bottom: 16px; }
 .run-form { margin-top: 16px; }

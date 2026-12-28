@@ -143,6 +143,8 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - `overflow-x: auto` on page-content
 - 1440 宽视口下表格容器约 1074px：列宽合计压到这个数以内（el-tag 列 ≥ 104px、`YYYY-MM-DD HH:mm` 列 ≥ 146px、三个链接按钮的操作列 190px）
 - 纯 ID 列 ≥ 64px（56px 时 4 位数折行）；裸 `el-table` 的容器是 1064px。审计页（11 列）的分配：ID 64 / 时间 146（秒放 tooltip）/ 操作人 88 / Agent 76 / 模块 112 / 操作 88（动作 + 请求方法两行，相同时不重复）/ 状态 64 / 描述 min 180 / 耗时 84 / IP 92 / 关联 64
+- 评测历史表（评测页，1064px）：ID 64 / 评测集 min-width 240（两行：名称 + 副行 `Agent #id · 模型 (协议) · 提示词 vN`）/ 打分方式 150 / 状态 100 / 通过率 86 / 平均分 80 / 时间 146 / 操作 160（查看、对比 + 「更多」下拉：标记基线 / 删除）
+- **副行里有长标识符时按内容给列宽**：`overflow-wrap: anywhere / break-word` 在 Chromium 下仍会把没有空格的标识符（模型名 `deepseek-v4.1-flash-1214`）从中间断开去填满一行——评测集列给到 240px 以上，折行才落在空格上；时间列低于 146px 会把日期和时间拆成两行
 
 ### 一次性凭据对话框（API Token / Webhook 密钥）
 - `el-alert(type="warning" show-icon)` 说明"只显示一次" + 若干"标签 + 等宽代码 + 复制按钮"行（背景 `--lumina-bg-elevated`）+ 可选的 `pre` 示例块
@@ -207,6 +209,18 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - 成本归因：卡片头右侧放维度切换 `el-radio-button size="small"`（Agent / 会话 / 子 Agent / 模型 / 工具）+ 一行说明（每个维度取费用最高的前 10 项、占比相对模型调用费用、金额 4 位小数）；表格列：名称（副行：ID / 所属 Agent / 协议）/ 调用 / TOKEN（输入 / 输出，副行缓存命中）/ 费用 / 占比条 / 耗时 / 最近发生；工具维度没有费用与占比（显示 `-`，按估算占用的上下文排序、失败数标红）
 - 归因桶的身份是后端给的 `key`（`agentId/callerName`、`provider/model`…），`name` 是显示名、`detail` 是副行；没有内容的副行不渲染：`default/default` 的模型显示「未知模型」、没有归属会话的执行显示「未关联会话」。金额等宽对齐（`tabular-nums`）、4 位小数、千分位
 - 推理链详情页（`/agent/trace?traceUuid=`）：五张统计卡（状态 / Token / 费用 / 耗时 / 步骤数，`:sm` 4 / 4 / 6 / 5 / 5）——费用 `¥0.0124` 不带空格、不折行；每个步骤的头部带步骤类型标签（推理 = primary、工具 = warning）+ 执行者标签（主 Agent / 子 Agent: 名字 / 内部 LLM）+ 模型 + 缓存命中 + 步骤费用，失败 / 结果未知的步骤带 danger 标签
+
+### 评测页（Agent 评估 → 评测历史）
+- 历史列表每条记录带一行副行（`runMeta`：`Agent #id · 模型名 (协议) · 提示词 v版本`，用 ` · ` 连接）——评测记录要能回答"这次测的是哪套配置"；老记录没有模型 / 提示词字段时只显示 `Agent #id`，不补占位符。报告卡片的标题行右侧放同一段文字（`.report-meta`，`--lumina-text-secondary`）
+- 操作列：查看、对比两个 link 按钮 + `el-dropdown`「更多」（有 `evaluation:run` 或 `evaluation:delete` 任一权限才显示；「标记基线」`v-permission="'evaluation:run'"`、「删除」`v-permission="'evaluation:delete'"`，删除项用 danger 色与「标记基线」区分——下拉挂在 body 下，选择器要写 `:global(.el-dropdown-menu__item.eval-actions__danger)`，普通的 scoped 写法匹配不上）；删除走 `ElMessageBox.confirm`，确认文案写明评测集名称与不可恢复，取消不提示，后端拒绝（正在执行 / 被当基线）由请求拦截器带出原因
+- 删除当前正在看的那条记录后收起报告卡片并刷新列表（不留一份指向已删记录的报告）
+
+### Agent 表单的模型配置（继承开关 + 备选 Provider）
+- 模型配置一节的分隔线标题下放 `el-switch`「使用全局默认模型配置」（`data-testid="inherit-global-llm"`）+ 一行弱化说明；开关开着时专属配置整段不渲染，只显示一段只读摘要（`<dl class="llm-summary">`：两列网格、1px `--lumina-border` 边框、背景 `--lumina-bg-input`；协议 / 模型（等宽）/ 接口地址 / Key 是否已配置——`el-tag effect="plain"` success「已配置全局 Key」或 danger「未配置」），摘要的数据来自 `GET /api/v1/agents/model-defaults`，不放进表单状态
+- 默认值：新建时配了全局 Key 就默认继承（开关开）；没配全局 Key 时开关可以开，但给 `el-alert(type="warning")` 讲清"这样建出来的 Agent 跑不起来"。编辑时按"有没有专属配置"回填开关；把开关打开 = 提交 `llmConfig: {}` 清掉专属配置
+- 开关改变必填规则：`el-form` 加 `:validate-on-rule-change="false"`，`watch` 开关后 `clearValidate()`——否则一打开开关，隐藏掉的输入框的规则立刻触发，满屏红字
+- 「Provider 主备切换」：每条备选一个带边框的区块（`.fallback-item`：1px `--lumina-border-light` 边框、`--lumina-radius-sm` 圆角、无底色），头部「备选 N」+ 右侧 danger link「删除」，里面是协议（`el-select`，与主配置同一个选项表）/ 模型 / API Key / 接口地址四项；Key 的占位符写明语义（「留空则沿用已保存的 Key（没有则使用全局 Key）」）；区块下方 link 按钮「添加备选 Provider」，到上限（5）禁用并说明；备选的 Key 回包不回显，回填成空
+- 提交：开关开 → 编辑态有专属配置才提交 `{}`；开关关 → 只在"新建 / 原本没有专属配置 / 这一节改过（`llmSnapshot` 含备选）"时提交，备选里模型名为空的行不提交
 
 ## Implemented Components (Phase 2 ✅)
 

@@ -107,6 +107,8 @@ public class EvalGateServiceImpl implements EvalGateService {
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
         require(id);
+        // 门禁是逻辑删除，结论表没有删除标记：门禁的结论一并清掉，不留查不到也删不掉的孤儿行
+        verdictMapper.delete(new LambdaQueryWrapper<EvalGateVerdictDO>().eq(EvalGateVerdictDO::getGateId, id));
         gateMapper.deleteById(id);
         log.info("评测门禁已删除: id={}, by={}", id, BaseContext.getUserId());
     }
@@ -128,10 +130,7 @@ public class EvalGateServiceImpl implements EvalGateService {
 
         Long baselineRunId = gate.getBaselineRunId();
         if (baselineRunId == null) {
-            EvaluationRunDO baseline = runMapper.selectOne(new LambdaQueryWrapper<EvaluationRunDO>()
-                    .eq(EvaluationRunDO::getDatasetId, gate.getDatasetId())
-                    .eq(EvaluationRunDO::getIsBaseline, 1)
-                    .orderByDesc(EvaluationRunDO::getCreateTime).last("LIMIT 1"));
+            EvaluationRunDO baseline = EvaluationServiceImpl.latestBaselineRun(runMapper, gate.getDatasetId());
             baselineRunId = baseline != null ? baseline.getId() : null;
         }
         boolean hasBaseline = false;

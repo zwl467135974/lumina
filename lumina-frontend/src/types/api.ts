@@ -27,6 +27,14 @@ export interface PageResult<T> {
 /**
  * Agent 相关类型
  */
+export interface FallbackProvider {
+  modelType: string
+  modelName: string
+  /** 请求里带得走；回包里脱敏为 null，表单永远不回填 */
+  apiKey?: string
+  baseUrl?: string
+}
+
 export interface LlmConfig {
   provider: string
   modelName: string
@@ -37,6 +45,16 @@ export interface LlmConfig {
   topP?: number
   frequencyPenalty?: number
   presencePenalty?: number
+  /** 主备切换（最多 5 个）：主 Provider 因网络 / 限流失败时按顺序切换；Key 留空 = 沿用全局 Key */
+  fallbackProviders?: FallbackProvider[]
+}
+
+/** 全局默认模型（Agent 没有专属模型配置时运行时用的那一套）；Key 只告知是否已配置 */
+export interface AgentModelDefaults {
+  modelType: string
+  modelName: string
+  baseUrl: string | null
+  apiKeyConfigured: boolean
 }
 
 export interface AgentVO {
@@ -72,7 +90,8 @@ export interface UpdateAgentDTO {
   agentName?: string
   agentType?: string
   description?: string
-  llmConfig?: LlmConfig
+  /** 不传 = 不改；传空对象 = 清掉专属模型配置，改为继承全局默认模型 */
+  llmConfig?: LlmConfig | Record<string, never>
   /** 不传 = 不改；传空数组 = 恢复为全部可用工具 */
   tools?: string[]
   knowledgeBaseIds?: number[]

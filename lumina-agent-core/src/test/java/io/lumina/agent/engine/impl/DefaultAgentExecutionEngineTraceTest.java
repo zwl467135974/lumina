@@ -269,6 +269,25 @@ class DefaultAgentExecutionEngineTraceTest {
     }
 
     @Test
+    void theStartingThreadDoesNotKeepTheTraceOnceTheStreamIsAssembled() {
+        TraceCollector collector = (TraceCollector) ReflectionTestUtils.getField(engine, "traceCollector");
+
+        Flux<StreamChunk> stream = engine.executeStream("biz", "你好", config(), "c-trace-5");
+
+        // 装配阶段从线程上读 Trace；方法返回之后它只走 Reactor Context，启动线程不再持有它——
+        // 否则线程池线程会一直带着这次执行，之后落在它上面、又不在 Reactor Context 里的调用会被记到这次执行名下。
+        // traceUuid 留到收尾：调用方在同一个线程上阻塞订阅时，工具调用 / 审计还靠它关联
+        assertThat(collector.getCurrentContext()).isNull();
+        assertThat(io.lumina.common.core.BaseContext.getTraceUuid()).isNotNull();
+
+        assertThat(stream.collectList().block()).isNotEmpty();
+
+        // 流在启动线程上收尾：只清属于这次 Trace 的绑定
+        assertThat(io.lumina.common.core.BaseContext.getTraceUuid()).isNull();
+        assertThat(collector.getCurrentContext()).isNull();
+    }
+
+    @Test
     void aModelFailureEndsAsFailedNotInterrupted() throws Exception {
         when(chatModelFactory.create(any(), any(), any())).thenReturn(new ScriptedModel(false) {
             @Override

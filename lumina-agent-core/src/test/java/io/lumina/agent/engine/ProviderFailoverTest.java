@@ -109,4 +109,121 @@ class ProviderFailoverTest {
         assertThat(ProviderFailover.isFailoverEligible(new RuntimeException("invalid parameter"))).isFalse();
         assertThat(ProviderFailover.isFailoverEligible(new RuntimeException("401 Unauthorized"))).isFalse();
     }
+
+    // ==================== 流式版 ====================
+
+    private static final List<String> TWO = List.of("primary", "fallback");
+
+    @Test
+    void aStreamThatFailsBeforeEmittingAnythingMovesToTheNextProvider() {
+        List<String> asked = new java.util.ArrayList<>();
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> { asked.add("primary"); return reactor.core.publisher.Flux.error(new java.io.IOException("Connection refused")); },
+                () -> { asked.add("fallback"); return reactor.core.publisher.Flux.just("from-fallback"); }),
+                TWO);
+
+        assertThat(stream.collectList().block()).containsExactly("from-fallback");
+        assertThat(asked).containsExactly("primary", "fallback");
+    }
+
+    @Test
+    void aHealthyFirstProviderMeansTheRestAreNeverAsked() {
+        java.util.concurrent.atomic.AtomicInteger fallbackCalls = new java.util.concurrent.atomic.AtomicInteger();
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> reactor.core.publisher.Flux.just("from-primary"),
+                () -> { fallbackCalls.incrementAndGet(); return reactor.core.publisher.Flux.just("from-fallback"); }),
+                TWO);
+
+        assertThat(stream.collectList().block()).containsExactly("from-primary");
+        assertThat(fallbackCalls).hasValue(0);
+    }
+
+    @Test
+    void aStreamThatFailsAfterItAlreadyAnsweredIsNotSwitched() {
+        // 半截回答之后出错：换一家模型从头作答，接到半截回答后面读不出来——按原错误结束
+        java.util.concurrent.atomic.AtomicInteger fallbackCalls = new java.util.concurrent.atomic.AtomicInteger();
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> reactor.core.publisher.Flux.concat(reactor.core.publisher.Flux.just("partial"),
+                        reactor.core.publisher.Flux.error(new java.io.IOException("Connection refused"))),
+                () -> { fallbackCalls.incrementAndGet(); return reactor.core.publisher.Flux.just("from-fallback"); }),
+                TWO);
+
+        assertThatThrownBy(() -> stream.collectList().block()).hasMessageContaining("Connection refused");
+        assertThat(fallbackCalls).hasValue(0);
+    }
+
+    @Test
+    void anIneligibleErrorEndsTheStreamWithoutSwitching() {
+        // 鉴权 / 参数错误：换 Provider 也没用，与同步版一致直接抛出
+        java.util.concurrent.atomic.AtomicInteger fallbackCalls = new java.util.concurrent.atomic.AtomicInteger();
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> reactor.core.publisher.Flux.error(new RuntimeException("401 Unauthorized")),
+                () -> { fallbackCalls.incrementAndGet(); return reactor.core.publisher.Flux.just("from-fallback"); }),
+                TWO);
+
+        assertThatThrownBy(() -> stream.collectList().block()).hasMessageContaining("401");
+        assertThat(fallbackCalls).hasValue(0);
+    }
+
+    @Test
+    void aProviderThatThrowsWhileBuildingItsStreamCountsAsAFailure() {
+        List<String> asked = new java.util.ArrayList<>();
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> { asked.add("primary"); throw new IllegalStateException("503 Service Unavailable"); },
+                () -> { asked.add("fallback"); return reactor.core.publisher.Flux.just("from-fallback"); }),
+                TWO);
+
+        assertThat(stream.collectList().block()).containsExactly("from-fallback");
+        assertThat(asked).containsExactly("primary", "fallback");
+    }
+
+    @Test
+    void aProviderThatCompletesWithoutEmittingAnythingMovesToTheNextProvider() {
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> reactor.core.publisher.Flux.empty(),
+                () -> reactor.core.publisher.Flux.just("from-fallback")),
+                TWO);
+
+        assertThat(stream.collectList().block()).containsExactly("from-fallback");
+    }
+
+    @Test
+    void whenEveryProviderFailsTheLastErrorIsTheOneRaised() {
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> reactor.core.publisher.Flux.error(new java.io.IOException("502 Bad Gateway")),
+                () -> reactor.core.publisher.Flux.error(new java.io.IOException("504 Gateway Timeout"))),
+                TWO);
+
+        assertThatThrownBy(() -> stream.collectList().block()).hasMessageContaining("504");
+    }
+
+    @Test
+    void theLastProviderIsEmptyTheStreamJustCompletes() {
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> reactor.core.publisher.Flux.empty()),
+                List.of("only"));
+
+        assertThat(stream.collectList().block()).isEmpty();
+    }
+
+    @Test
+    void emittingStateIsPerSubscription() {
+        // 第二次订阅时主 Provider 已恢复：不能因为上一次"发过分片"就跳过它
+        java.util.concurrent.atomic.AtomicBoolean primaryHealthy = new java.util.concurrent.atomic.AtomicBoolean(false);
+        reactor.core.publisher.Flux<String> stream = ProviderFailover.streamWithFailover(List.of(
+                () -> primaryHealthy.get() ? reactor.core.publisher.Flux.just("from-primary")
+                        : reactor.core.publisher.Flux.error(new java.io.IOException("Connection refused")),
+                () -> reactor.core.publisher.Flux.just("from-fallback")),
+                TWO);
+
+        assertThat(stream.collectList().block()).containsExactly("from-fallback");
+        primaryHealthy.set(true);
+        assertThat(stream.collectList().block()).containsExactly("from-primary");
+    }
+
+    @Test
+    void anEmptyStreamChainThrowsIllegalArgument() {
+        assertThatThrownBy(() -> ProviderFailover.streamWithFailover(List.of(), List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

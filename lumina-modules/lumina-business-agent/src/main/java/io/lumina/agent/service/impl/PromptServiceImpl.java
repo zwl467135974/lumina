@@ -186,8 +186,10 @@ public class PromptServiceImpl implements PromptService {
         wrapper.eq(PromptDO::getTenantId, tenantId);
         wrapper.eq(PromptDO::getIsActive, 1);
         wrapper.eq(PromptDO::getStatus, 1);
-        wrapper.last("LIMIT 1");
-        return promptMapper.selectOne(wrapper);
+        // 同名同租户只应有一个生效版本（发布时会把其余的取消激活）：取第一条，多出来时不让执行失败
+        // （每次执行都会走到这里；不用 LIMIT，信创迁移的成本在方言上）
+        List<PromptDO> active = promptMapper.selectList(wrapper);
+        return active.isEmpty() ? null : active.get(0);
     }
 
     @Override

@@ -938,6 +938,77 @@
 - 边界：包内容是虚构样例；技能不按 Agent 绑定且目录注入默认关闭；知识库路径没有验证（模型 Key 下没有向量模型）；安装脚本只在
   单体模式下实测
 
+#### Q4 收尾后的速赢包（A30 / A34 / A31 / A33 / A32 方言 / 流式主备切换 / Trace 线程绑定）
+
+- **范围**：`docs/zh/roadmap/剩余事项与技术债（Q4收尾后）.md` 第四节原第 1、3 条——技术债清单里现在就能做、又不依赖外部条件的几项；
+  另含做 A30 时发现的两处引擎缺陷，与 3.4 节那条"观察到的现象"的定位
+- **A30：Agent 专属模型配置的「Provider 主备切换」不落库**（`lumina-business-agent` + `lumina-frontend`）：请求 DTO
+  `CreateAgentDTO.LlmConfigDTO` 没有 `fallbackProviders` 字段，表单那一节填了也在反序列化时被丢掉（运行时 `AgentConfig.LLMConfig`
+  是支持的）。现在 `LlmConfigDTO.fallbackProviders`（最多 5 个，`@Valid` 级联；协议字段兼容 `provider` / `modelType` / `type`
+  三种写法）；回包逐个脱敏；更新时没重新输入 Key 的备选沿用已保存的——只沿用"同一个协议 + 模型 + 地址"的，换了供应商的旧 Key
+  不带过去。编辑表单补上备选 Provider 的增删与回填
+- **做 A30 时发现的两处引擎缺陷**（`lumina-agent-core`）：
+  - **流式入口不走主备切换**：`ProviderFailover` 只有同步版，聊天 / AG-UI / OpenAI 兼容这些流式入口配了备选 Provider 也从来切不了——
+    主 Provider 不可达时直接报错。新增 `ProviderFailover.streamWithFailover`：与同步版同一个切换条件（连接被拒 / 超时 / 429 /
+    502 / 503 / 504），另加一条流式特有的约束——**只在"一个分片都还没发出去"时切换**（已经发了一半再切，客户端会收到两段拼接的
+    答案；发了一半之后出错仍按原样以 ERROR 分片结束）。空补全（一次输出都没有）同样切下一个，最后一个 Provider 也没内容则正常结束
+  - **主备链上的 Agent 是精简构建的**：`executeWithFailoverChain` 对每个 Provider 调的是单独的 `buildReActAgent`（只有名字 / 系统提示 /
+    模型 / 工具集），与默认路径的 `createReActAgent` 不是一套——不带迭代上限（防死循环烧 Token 的那条限制在主备链上不生效）、不带
+    结构化输出、不接知识库、Agent 名字固定写成 LuminaAgent。现在同步与流式共用同一条链，每个 Provider 都走
+    `createReActAgent(config, llmConfig, systemPrompt)`；备选 Provider 的生成参数从"只继承温度与最大 Token"改为继承全部
+    （topP / frequencyPenalty / presencePenalty），Key 留空 = 沿用全局 Key
+- **A34：表单创建不了「继承全局模型配置」的 Agent**（`lumina-business-agent` + `lumina-frontend`）：创建时 API Key 必填且总是提交
+  表单默认的模型配置——经脚本 / 角色包实例化的 Agent 可以没有专属配置（运行时用全局默认），表单做不到。后端新增
+  `GET /api/v1/agents/model-defaults`（全局默认的协议 / 模型 / 地址、是否已配 Key，不含 Key 本身）；更新接口 `llmConfig` 传空对象
+  `{}` = 清掉专属配置回到继承（null 仍 = 不改）。表单的模型配置一节加「使用全局默认模型配置」开关：配了全局 Key 时**新建默认继承**，
+  开着时只显示一段只读摘要（协议 / 模型 / 地址 / Key 是否已配置），关掉才出现专属配置；没配全局 Key 而开关开着给警示条
+  （这样建出来的 Agent 跑不起来）。编辑时把开关打开 = 提交 `{}` 清掉专属配置。**行为变化**：此前表单新建的 Agent 一律带一份专属
+  配置（全局模型换个名字要逐个 Agent 改），现在默认跟着全局走
+- **A31：评测 Run 不记模型与提示词版本**（`lumina-business-agent` + `lumina-frontend`）：`resolveModelInfo` 只从 Agent 专属配置读
+  模型名，继承全局模型的 Agent 记成空；提示词名称 / 版本只从请求 DTO 读，门禁检查不传 → 空。门禁结论追溯不到当时用的是哪套配置。
+  现在与在线执行（`AgentServiceImpl.buildExecutionConfig`）同一套解析：模型先专属、没有读全局默认；提示词先取请求里指定的版本、
+  没有取该 Agent 类型当前生效的版本。同步执行的 Run 行与异步执行的占位行都在落库前写好；`EvaluationRunVO` 补
+  `promptName` / `promptVersion`。评测页的历史列表副行与报告头显示模型 / 协议 / 提示词版本（老记录没有这些字段时不显示这一段）
+- **A33：评测 Run / 门禁结论没有删除接口**（`lumina-business-agent` + `lumina-frontend` + `scripts/packs/pack.sh`）：评测的接口只有
+  追加，卸载行业包、删评测集之后它们作为孤儿历史留着。新增 `DELETE /api/v1/evaluations/runs/{id}`（`evaluation:delete`，`@Audit`）；
+  删除评测集改为**连带它的评测记录**，删除门禁改为**连带它的结论**。三类情况拒绝（409）并点名：正在执行的记录；被门禁 / 回归规则
+  当作基线（`baseline_run_id`）的记录；被门禁 / 回归规则引用的评测集。被删的记录若曾被别的结论拿来对比过，那些结论的
+  `baseline_run_id` 置空（不删结论）。评测页历史列表的「更多」里加「删除」（有确认）；`pack.sh uninstall` 先删门禁与预算规则，
+  再按逆序删其余。**行为变化**：删除评测集从"只删评测集本身"变为"连同评测记录"
+- **A32 的方言一处**（`lumina-business-agent`）：`SkillServiceImpl.loadContent` / `exportAllAsZip`、`PromptServiceImpl.selectActivePrompt`、
+  `EvaluationServiceImpl.firstEnabledRule` / `latestBaselineRun`、`EvalGateServiceImpl.check` 共 6 处 `.last("LIMIT …")` 改为 Java 侧截断
+  或排序取首条。运行时 `.last("LIMIT …")` 存量 26 → 19 处（剩下的是 D4 存量，进真实信创环境前统一清）
+- **Trace 的线程绑定残留**（`lumina-agent-core`；D7 落地时记下的"观察到的现象"，这次定位了）：流式路径里 `startTrace` 在启动线程上
+  设了 `TraceCollector.CURRENT` 与 `BaseContext.traceUuid`，`finishTrace` 却在流结束的那个线程（Reactor 信号线程）上跑——它无条件清
+  **当前线程**的绑定，于是启动线程上的那一份没人清，线程池里的这个线程一直带着一次已经结束的执行，直到下一次 `startTrace` 覆盖；
+  期间落在这个线程上、又不在 Reactor Context 里的调用（`InternalLlmClient` 这类走 ThreadLocal 兜底的）会被记到那次执行名下。反过来，
+  收尾跑在一个已经属于另一次执行的线程上时，会把别人的绑定清掉。现在：流装配完成（`contextWrite` 之后）就在启动线程上解绑
+  （`TraceCollector.detachFromThread`，只解 `CURRENT`——`BaseContext.traceUuid` 留给在调用线程上阻塞订阅的同步路径）；
+  `finishTrace` 只清"是自己这一次的"绑定（`releaseThreadBinding`）
+- 文档：技术债清单 A30–A34 标记已修；`剩余事项与技术债（Q4收尾后）.md` 新增 3.5 节（原因 / 修复对照）并把已做的两条从"下一步"里
+  拿掉；D7 设计文档补后续变更；信创适配指南更新方言存量；`行业包与数字员工样例.md` 新增第 10 节「收尾后补修」；AGENTS.md 及镜像
+  补检查项
+- 测试（后端 +44）：新增 `EvaluationRunLifecycleTest`（12）、`DefaultAgentExecutionEngineFailoverTest`（4）；
+  `ProviderFailoverTest` 9 → 19、`AgentControllerUpdateTest` 8 → 15、`TraceCollectorContextBindingTest` 4 → 8、
+  `EvaluationServiceIntegrationTest` 5 → 8（真实 MySQL）、`DefaultAgentExecutionEngineTraceTest` 5 → 6、`EvalGateServiceImplTest`
+  10 → 11、`PromptServiceImplTest` / `SkillServiceImplTest` 各 +1、`PermissionEnforcementWiringTest` 补新接口一行；
+  前端 `views/agent/__tests__/formModel.test.ts` 12 → 16、`form.test.ts` 11 → 21、新增 `views/evaluation/__tests__/index.test.ts`（7）
+- 验证（真实进程，真实模型）：`scripts/agent/model_source_smoke.sh` 46 项通过——全局默认查询接口；不带模型配置创建的 Agent 落库为
+  继承（`llm_config` 为 NULL）、执行走全局模型；备选 Provider 落在运行时读取的 `fallbackProviders` 下；Key 回包脱敏、更新不重输时
+  保留、换了协议的旧 Key 不带过去；**主 Provider 指向不可达地址时流式与同步都由备选答出**（日志「流式 Failover 尝试」/「Failover
+  尝试」，推理链有步骤、账本有行）；`llmConfig: {}` 清掉专属配置。`scripts/eval/run_lifecycle_smoke.sh` 47 项通过——评测记录的
+  模型 = 全局默认、协议 openai、提示词 = 当前生效版本；请求显式指定提示词版本时按指定的记；异步占位行同样带模型 / 提示词；删除被
+  门禁当基线的记录 → 409 并点名门禁、删除被门禁引用的评测集 → 409；删除门禁后结论一并消失，之后记录与评测集可删。行业包
+  `install --check` → `uninstall`：评测记录带模型 / 协议 / 提示词版本，卸载删 8 项（含评测记录），门禁结论随门禁消失。
+  浏览器 1440×900 亮 / 暗：新建表单默认"使用全局默认模型配置"并显示全局的协议 / 模型 / 地址，关闭后出现专属配置与备选 Provider；
+  编辑页回填两条备选（Key 不回显）；评测页历史列表的副行、报告头的配置行、「更多」里的「删除」与确认文案；表格在两套主题下都在
+  1064px 内；「更多」里的「删除」用 danger 色与「标记基线」区分（下拉挂在 body 下，scoped 样式要用 `:global`）。数据还原：57 张表与
+  开工前基线一致；Redis 按键清单核对没有本次新增的键（黑名单 / 记忆 / 身份快照键的签发时间或剩余 TTL 都早于本次）
+- 全量回归：后端 `mvn test` 2448 项运行（14 跳过，0 失败；上一基线 2404）；前端 vitest 56 文件 / 541 项通过（上一基线 55 文件 / 520 项），`vue-tsc --noEmit` 与
+  `vite build` 通过
+- 边界：主备切换只对 ReAct 类型生效（PlanAndExecute / MultiAgent 本来就不走这条链）；备选 Provider 的 Key 回包不回显，表单里留空 =
+  沿用；升级前的评测记录没有模型 / 提示词字段；评测记录的删除不可恢复（没有回收站）
+
 ### 工具审批可用化（真实 LLM 全链路验收 + 会话模式传播修复）
 
 - **真实模型全链路验收**：使用 OpenAI 兼容接口（`https://maas-api.antdigital.com/v1`，模型 `deepseek-v4.1-flash-1214`——接口不返回价格，取最便宜的 flash 档）在单体模式 + 前端浏览器里走通：聊天页出现确认卡 → 批准 → 工具执行 → 模型继续回答（截图核验）；拒绝后工具不执行；PLAN 阻断非只读、放行只读；YOLO（持权限）不弹确认；普通用户请求 YOLO 被服务端降级 BUILD 并由管理员批准；审批请求生成带 `refId` 的通知；OpenAI 兼容接口（API Token）不弹确认直接执行且不产生审批通知；会话历史落库

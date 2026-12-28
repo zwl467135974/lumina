@@ -1,6 +1,8 @@
 package io.lumina.agent.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.lumina.agent.api.dto.EvaluationRunDTO;
+import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.engine.AgentExecutionEngine;
 import io.lumina.agent.evaluation.scorer.ContainsScorer;
 import io.lumina.agent.evaluation.scorer.ExactMatchScorer;
@@ -9,11 +11,14 @@ import io.lumina.agent.infrastructure.entity.EvaluationDatasetDO;
 import io.lumina.agent.infrastructure.entity.EvaluationRunDO;
 import io.lumina.agent.infrastructure.entity.PromptDO;
 import io.lumina.agent.infrastructure.mapper.AgentMapper;
+import io.lumina.agent.infrastructure.mapper.EvalGateMapper;
+import io.lumina.agent.infrastructure.mapper.EvalGateVerdictMapper;
 import io.lumina.agent.infrastructure.mapper.EvaluationDatasetMapper;
 import io.lumina.agent.infrastructure.mapper.EvaluationRegressionRuleMapper;
 import io.lumina.agent.infrastructure.mapper.EvaluationRunMapper;
 import io.lumina.agent.infrastructure.mapper.PromptMapper;
 import io.lumina.agent.model.ExecuteResult;
+import io.lumina.agent.service.PromptService;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.exception.BusinessException;
 import io.lumina.notification.event.NotificationEventPublisher;
@@ -59,6 +64,14 @@ class EvaluationRegressionTest {
     private NotificationEventPublisher notificationEventPublisher;
     @Mock
     private EvaluationRegressionRuleMapper regressionRuleMapper;
+    @Mock
+    private EvalGateMapper gateMapper;
+    @Mock
+    private EvalGateVerdictMapper verdictMapper;
+    @Mock
+    private LuminaAgentProperties agentProperties;
+    @Mock
+    private PromptService promptService;
 
     private EvaluationServiceImpl service;
 
@@ -69,7 +82,8 @@ class EvaluationRegressionTest {
         java.util.concurrent.Executor directExecutor = Runnable::run;
         service = new EvaluationServiceImpl(datasetMapper, runMapper, agentMapper, agentExecutionEngine,
                 List.of(new ExactMatchScorer(), new ContainsScorer()), directExecutor, null, new ObjectMapper(),
-                notificationEventPublisher, promptMapper, regressionRuleMapper);
+                notificationEventPublisher, promptMapper, regressionRuleMapper,
+                gateMapper, verdictMapper, agentProperties, promptService);
     }
 
     @AfterEach
@@ -254,9 +268,8 @@ class EvaluationRegressionTest {
             return 1;
         });
         when(runMapper.selectById(60L)).thenReturn(run(60, 1.00, 1, 1));
-        when(regressionRuleMapper.selectOne(any())).thenReturn(null);
-        // 数据集当前标记的基线 run（is_baseline = 1）：通过率 0.50，1/2
-        when(runMapper.selectOne(any())).thenReturn(run(200, 0.50, 1, 2));
+        // 数据集当前标记的基线 run（is_baseline = 1）：通过率 0.50，1/2（没有启用的回归规则 → selectList 默认空）
+        when(runMapper.selectList(any())).thenReturn(List.of(run(200, 0.50, 1, 2)));
         when(runMapper.selectById(200L)).thenReturn(run(200, 0.50, 1, 2));
 
         io.lumina.agent.api.dto.BatchRegressionDTO dto = new io.lumina.agent.api.dto.BatchRegressionDTO();

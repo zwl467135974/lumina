@@ -591,6 +591,9 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
             if (finalTraceCtx != null) {
                 combined = combined.contextWrite(ctx ->
                         ctx.put(io.lumina.agent.tracing.TraceContext.KEY, finalTraceCtx));
+                // 装配阶段（上面的 injectTraceContext）从线程上读 Trace；装配完它就只走 Reactor Context 了，
+                // 启动线程上的绑定在这里解掉——否则这个线程池线程会一直带着这次执行
+                traceCollector.detachFromThread(finalTraceCtx);
             }
 
             return combined
@@ -1212,7 +1215,6 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
      */
     private Msg executeWithFailoverChain(AgentConfig config, List<Msg> messages,
                                          List<AgentConfig.FallbackProvider> fallbacks) {
-        Toolkit toolkit = resolveToolkit(config);
         List<java.util.function.Supplier<Msg>> chain = new java.util.ArrayList<>();
         List<String> names = new java.util.ArrayList<>();
 
@@ -1221,36 +1223,85 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
 
         // 主 Provider
         AgentConfig.LLMConfig primaryConfig = resolveLlmConfig(config);
-        chain.add(() -> {
-            Model model = buildModelFromConfig(primaryConfig);
-            ReActAgent agent = buildReActAgent(model, toolkit, input.systemPrompt());
-            return llmResilience.execute("agent-call",
-                    () -> injectTraceContext(agent.call(input.conversation())).block());
-        });
+        chain.add(() -> llmResilience.execute("agent-call",
+                () -> injectTraceContext(createReActAgent(config, primaryConfig, input.systemPrompt())
+                        .call(input.conversation())).block()));
         names.add(primaryConfig.getModelType() + "/" + primaryConfig.getModelName());
 
-        // Fallback Providers
+        // Fallback Providers：与主 Provider 同一套 Agent 构建（迭代上限 / 结构化输出 / RAG），只换模型
         for (AgentConfig.FallbackProvider fp : fallbacks) {
-            AgentConfig.LLMConfig fbConfig = new AgentConfig.LLMConfig();
-            fbConfig.setModelType(fp.getModelType());
-            fbConfig.setModelName(fp.getModelName());
-            fbConfig.setApiKey(fp.getApiKey());
-            fbConfig.setBaseUrl(fp.getBaseUrl());
-            // 继承主配置的参数
-            fbConfig.setTemperature(primaryConfig.getTemperature());
-            fbConfig.setMaxTokens(primaryConfig.getMaxTokens());
-
+            AgentConfig.LLMConfig fbConfig = fallbackLlmConfig(primaryConfig, fp);
             chain.add(() -> {
-                log.info("Failover 尝试: {}/{}", fp.getModelType(), fp.getModelName());
-                Model model = buildModelFromConfig(fbConfig);
-                ReActAgent agent = buildReActAgent(model, toolkit, input.systemPrompt());
-                return injectTraceContext(agent.call(input.conversation())).block();
+                log.info("Failover 尝试: {}/{}", fbConfig.getModelType(), fbConfig.getModelName());
+                return injectTraceContext(createReActAgent(config, fbConfig, input.systemPrompt())
+                        .call(input.conversation())).block();
             });
-            names.add(fp.getModelType() + "/" + fp.getModelName());
+            names.add(fbConfig.getModelType() + "/" + fbConfig.getModelName());
         }
 
         log.info("启用 Provider Failover 链: {} 个 Provider", chain.size());
         return ProviderFailover.executeWithFailover(chain, names);
+    }
+
+    /** 备选 Provider 的模型配置：模型 / 协议 / Key / 地址取它自己的，生成参数继承主配置；Key 留空 = 沿用全局 Key */
+    private static AgentConfig.LLMConfig fallbackLlmConfig(AgentConfig.LLMConfig primary,
+                                                            AgentConfig.FallbackProvider fp) {
+        AgentConfig.LLMConfig fbConfig = new AgentConfig.LLMConfig();
+        fbConfig.setModelType(fp.getModelType());
+        fbConfig.setModelName(fp.getModelName());
+        fbConfig.setApiKey(fp.getApiKey());
+        fbConfig.setBaseUrl(fp.getBaseUrl());
+        fbConfig.setTemperature(primary.getTemperature());
+        fbConfig.setMaxTokens(primary.getMaxTokens());
+        fbConfig.setTopP(primary.getTopP());
+        fbConfig.setFrequencyPenalty(primary.getFrequencyPenalty());
+        fbConfig.setPresencePenalty(primary.getPresencePenalty());
+        return fbConfig;
+    }
+
+    /**
+     * ReAct 流式：订阅 AgentScope 细粒度事件流（正文 / 思考 / 工具调用 / 工具结果各自独立成事件），
+     * 上下文溢出时紧急压缩后重试一次。模型配置由调用方给——主备链上每个 Provider 各走一遍
+     */
+    private Flux<StreamChunk> reActStream(AgentConfig config, AgentConfig.LLMConfig llmConfig, List<Msg> messages) {
+        boolean overflowRetryEnabled = agentProperties.getMemory().getCompression()
+                .getMaxOverflowRetries() > 0;
+        ModelInput input = ModelInput.of(config, messages);
+        ReActAgent agent = createReActAgent(config, llmConfig, input.systemPrompt());
+        return projectChunks(agent.streamEvents(input.conversation()))
+                .onErrorResume(e -> {
+                    if (overflowRetryEnabled && isContextOverflow(e) && messages.size() > 3) {
+                        log.warn("流式上下文溢出（{}），紧急压缩后重试", e.getMessage());
+                        // 压缩产生的 SYSTEM 摘要段同样折进系统提示
+                        ModelInput retryInput = ModelInput.of(config, emergencyCompact(messages));
+                        ReActAgent retryAgent = createReActAgent(config, llmConfig, retryInput.systemPrompt());
+                        return projectChunks(retryAgent.streamEvents(retryInput.conversation()));
+                    }
+                    return Flux.error(e);
+                });
+    }
+
+    /**
+     * 主备切换的流式版：与同步的 {@link #executeWithFailoverChain} 同一条链、同一个切换条件
+     * （见 {@link ProviderFailover#streamWithFailover}）
+     */
+    private Flux<StreamChunk> streamWithFailoverChain(AgentConfig config, List<Msg> messages,
+                                                      List<AgentConfig.FallbackProvider> fallbacks) {
+        AgentConfig.LLMConfig primaryConfig = resolveLlmConfig(config);
+        List<java.util.function.Supplier<Flux<StreamChunk>>> chain = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        chain.add(() -> reActStream(config, primaryConfig, messages));
+        names.add(primaryConfig.getModelType() + "/" + primaryConfig.getModelName());
+        for (AgentConfig.FallbackProvider fp : fallbacks) {
+            AgentConfig.LLMConfig fbConfig = fallbackLlmConfig(primaryConfig, fp);
+            chain.add(() -> {
+                log.info("流式 Failover 尝试: {}/{}", fbConfig.getModelType(), fbConfig.getModelName());
+                return reActStream(config, fbConfig, messages);
+            });
+            names.add(fbConfig.getModelType() + "/" + fbConfig.getModelName());
+        }
+        log.info("启用 Provider Failover 链（流式）: {} 个 Provider", chain.size());
+        return ProviderFailover.streamWithFailover(chain, names);
     }
 
     /**
@@ -1263,18 +1314,6 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
                     ? llmConfig.getApiKey() : getApiKey();
             return chatModelFactory.create(llmConfig, agentProperties.getLlm(), resolvedApiKey);
         });
-    }
-
-    /**
-     * 从 Model + Toolkit 构建 ReActAgent（Failover 链用；不接状态存储，同 {@link #createReActAgent}）
-     */
-    private ReActAgent buildReActAgent(Model model, Toolkit toolkit, String systemPrompt) {
-        return ReActAgent.builder()
-                .name("LuminaAgent")
-                .sysPrompt(systemOrDefault(systemPrompt))
-                .model(model)
-                .toolkit(toolkit)
-                .build();
     }
 
     /**
@@ -1662,23 +1701,13 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
         @Override
         public Flux<StreamChunk> stream(AgentConfig config, List<Msg> messages, String userPrompt,
                                          AgentRuntime runtime) {
-            // ReAct 流式（上下文溢出时紧急压缩后重试一次）
-            boolean overflowRetryEnabled = agentProperties.getMemory().getCompression()
-                    .getMaxOverflowRetries() > 0;
-            // 订阅 AgentScope 细粒度事件流（streamEvents）：正文/思考/工具调用/工具结果各自独立成事件
-            ModelInput input = ModelInput.of(config, messages);
-            ReActAgent agent = createReActAgent(config, input.systemPrompt());
-            return projectChunks(agent.streamEvents(input.conversation()))
-                    .onErrorResume(e -> {
-                        if (overflowRetryEnabled && isContextOverflow(e) && messages.size() > 3) {
-                            log.warn("流式上下文溢出（{}），紧急压缩后重试", e.getMessage());
-                            // 压缩产生的 SYSTEM 摘要段同样折进系统提示
-                            ModelInput retryInput = ModelInput.of(config, emergencyCompact(messages));
-                            ReActAgent retryAgent = createReActAgent(config, retryInput.systemPrompt());
-                            return projectChunks(retryAgent.streamEvents(retryInput.conversation()));
-                        }
-                        return Flux.error(e);
-                    });
+            // 与同步路径同一条主备链：流式入口（聊天 / AG-UI / OpenAI 兼容）配了备选 Provider 也要能切换
+            List<AgentConfig.FallbackProvider> fallbacks = config.getLlmConfig() != null
+                    ? config.getLlmConfig().getFallbackProviders() : null;
+            if (fallbacks != null && !fallbacks.isEmpty()) {
+                return streamWithFailoverChain(config, messages, fallbacks);
+            }
+            return reActStream(config, resolveLlmConfig(config), messages);
         }
     }
 
@@ -1954,8 +1983,11 @@ public class DefaultAgentExecutionEngine implements AgentExecutionEngine {
      * @param systemPrompt 本次的系统提示（已解析的模板 + 上下文段，见 {@link ModelInput#of}）
      */
     private ReActAgent createReActAgent(AgentConfig config, String systemPrompt) {
-        AgentConfig.LLMConfig llmConfig = resolveLlmConfig(config);
+        return createReActAgent(config, resolveLlmConfig(config), systemPrompt);
+    }
 
+    /** 模型配置由调用方指定（主备链上换 Provider 时用）：其余构建与默认路径完全一致 */
+    private ReActAgent createReActAgent(AgentConfig config, AgentConfig.LLMConfig llmConfig, String systemPrompt) {
         String modelKey = buildModelCacheKey(llmConfig);
         Model model = modelCache.get(modelKey, k -> {
             log.info("ChatModel 缓存未命中，创建模型: type={}, model={}",

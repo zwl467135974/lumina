@@ -5,7 +5,7 @@
     </page-header>
 
     <el-card v-loading="loading">
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="120px">
+      <el-form :model="formData" :rules="formRules" :validate-on-rule-change="false" ref="formRef" label-width="120px">
         <el-divider content-position="left">{{ t('agent.form.basicInfo') }}</el-divider>
 
         <el-form-item :label="t('agent.name')" prop="agentName">
@@ -75,22 +75,52 @@
         </el-form-item>
 
         <el-divider content-position="left">{{ t('agent.form.llmConfig') }}</el-divider>
-        <!-- 没有专属配置的 Agent 运行时用全局默认：这一节显示的是表单默认值，不改就不会提交 -->
-        <div v-if="isEdit && !hasOwnLlmConfig" class="form-tip form-tip--section" data-testid="llm-inherit-tip">
-          {{ t('agent.form.llmInheritGlobal') }}
-        </div>
 
+        <!-- 模型来源：继承全局默认（不保存专属配置，随全局配置一起变）或为这个 Agent 单独配置 -->
+        <el-form-item>
+          <div class="llm-source">
+            <el-switch
+              v-model="inheritGlobalLlm"
+              :active-text="t('agent.form.inheritGlobalLlm')"
+              data-testid="inherit-global-llm"
+            />
+            <div class="form-tip" data-testid="inherit-global-tip">{{ inheritTip }}</div>
+          </div>
+        </el-form-item>
+
+        <el-form-item v-if="inheritGlobalLlm && modelDefaults" data-testid="global-llm-summary">
+          <dl class="llm-summary">
+            <dt>{{ t('agent.form.provider') }}</dt>
+            <dd>{{ providerLabel(modelDefaults.modelType) }}</dd>
+            <dt>{{ t('agent.form.modelName') }}</dt>
+            <dd class="is-mono">{{ modelDefaults.modelName || '—' }}</dd>
+            <dt>{{ t('agent.form.baseUrl') }}</dt>
+            <dd>{{ modelDefaults.baseUrl || t('agent.form.globalDefaultBaseUrl') }}</dd>
+            <dt>{{ t('agent.form.apiKey') }}</dt>
+            <dd>
+              <el-tag size="small" effect="plain" :type="modelDefaults.apiKeyConfigured ? 'success' : 'danger'">
+                {{ modelDefaults.apiKeyConfigured ? t('agent.form.globalKeyConfigured') : t('agent.form.globalKeyMissing') }}
+              </el-tag>
+            </dd>
+          </dl>
+        </el-form-item>
+        <el-alert
+          v-if="inheritGlobalLlm && modelDefaults && !modelDefaults.apiKeyConfigured"
+          class="llm-warning"
+          type="warning"
+          show-icon
+          :closable="false"
+          :title="t('agent.form.globalLlmMissing')"
+        />
+
+        <template v-if="!inheritGlobalLlm">
         <el-form-item :label="t('agent.form.provider')" prop="llmConfig.provider">
           <el-select
             v-model="formData.llmConfig.provider"
             :placeholder="t('agent.form.providerPlaceholder')"
             style="width: 100%"
           >
-            <el-option :label="t('agent.form.providerOpenai')" value="openai" />
-            <el-option :label="t('agent.form.providerAnthropic')" value="anthropic" />
-            <el-option :label="t('agent.form.providerAzure')" value="azure" />
-            <el-option :label="t('agent.form.providerQwen')" value="qwen" />
-            <el-option :label="t('agent.form.providerZhipu')" value="zhipu" />
+            <el-option v-for="option in PROVIDER_OPTIONS" :key="option.value" :label="t(option.labelKey)" :value="option.value" />
           </el-select>
         </el-form-item>
 
@@ -171,20 +201,45 @@
           />
         </el-form-item>
 
-        <!-- Provider Failover 配置 -->
+        <!-- Provider Failover 配置：主 Provider 因网络 / 限流失败时按顺序切换（同步与流式执行都生效） -->
         <el-divider content-position="left">{{ t('agent.form.failoverConfig') }}</el-divider>
-        <div v-for="(fp, i) in formData.llmConfig.fallbackProviders" :key="i" class="fallback-row">
-          <el-input v-model="fp.modelType" :placeholder="t('system.model.providerPlaceholder')" style="width: 140px" />
-          <el-input v-model="fp.modelName" :placeholder="t('system.model.defaultModel')" style="width: 160px" />
-          <el-input v-model="fp.apiKey" placeholder="API Key" style="width: 200px" type="password" show-password />
-          <el-input v-model="fp.baseUrl" :placeholder="t('system.model.baseUrlPlaceholder')" style="flex: 1" />
-          <el-button link type="danger" @click="formData.llmConfig.fallbackProviders.splice(i, 1)">
-            <el-icon><Delete /></el-icon>
-          </el-button>
+        <div class="form-tip form-tip--section">{{ t('agent.form.failoverTip') }}</div>
+        <div v-for="(fp, i) in formData.llmConfig.fallbackProviders" :key="i" class="fallback-item" data-testid="fallback-item">
+          <div class="fallback-item__header">
+            <span class="fallback-item__title">{{ t('agent.form.fallbackTitle', { n: i + 1 }) }}</span>
+            <el-button link type="danger" @click="removeFallbackProvider(i)">
+              <el-icon><Delete /></el-icon>{{ t('common.delete') }}
+            </el-button>
+          </div>
+          <el-form-item :label="t('agent.form.provider')">
+            <el-select v-model="fp.modelType" :placeholder="t('agent.form.providerPlaceholder')" style="width: 100%">
+              <el-option v-for="option in PROVIDER_OPTIONS" :key="option.value" :label="t(option.labelKey)" :value="option.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="t('agent.form.modelName')">
+            <el-input v-model="fp.modelName" :placeholder="t('agent.form.modelNamePlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('agent.form.apiKey')">
+            <el-input v-model="fp.apiKey" type="password" show-password :placeholder="t('agent.form.fallbackKeyPlaceholder')" />
+          </el-form-item>
+          <el-form-item :label="t('agent.form.baseUrl')">
+            <el-input v-model="fp.baseUrl" :placeholder="t('agent.form.baseUrlPlaceholder')" />
+          </el-form-item>
         </div>
-        <el-button text @click="addFallbackProvider">
-          <el-icon><Plus /></el-icon> {{ t('agent.form.addFallback') }}
-        </el-button>
+        <el-form-item>
+          <el-button
+            text
+            data-testid="add-fallback"
+            :disabled="formData.llmConfig.fallbackProviders.length >= MAX_FALLBACK_PROVIDERS"
+            @click="addFallbackProvider"
+          >
+            <el-icon><Plus /></el-icon>{{ t('agent.form.addFallback') }}
+          </el-button>
+          <span v-if="formData.llmConfig.fallbackProviders.length >= MAX_FALLBACK_PROVIDERS" class="form-tip">
+            {{ t('agent.form.fallbackLimit', { max: MAX_FALLBACK_PROVIDERS }) }}
+          </span>
+        </el-form-item>
+        </template>
 
         <el-divider content-position="left">{{ t('agent.form.toolConfig') }}</el-divider>
 
@@ -269,17 +324,25 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, onMounted, computed, watch } from 'vue'
+import { reactive, ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
-import { createAgent, updateAgent, getAgent } from '@/api/modules/agent'
+import { createAgent, updateAgent, getAgent, getAgentModelDefaults } from '@/api/modules/agent'
 import { getActivePrompt, type PromptVO } from '@/api/modules/prompt'
 import { getTools, type ToolDefinitionVO } from '@/api/modules/tools'
 import { listKnowledgeBases } from '@/api/modules/knowledge-base'
-import type { CreateAgentDTO, UpdateAgentDTO } from '@/types/api'
-import { toToolList, toLlmFormValues, toLlmPayload, llmSnapshot, type PersistedLlmValues } from './formModel'
+import type { AgentModelDefaults, CreateAgentDTO, UpdateAgentDTO } from '@/types/api'
+import {
+  toToolList,
+  toLlmFormValues,
+  toLlmPayload,
+  llmSnapshot,
+  MAX_FALLBACK_PROVIDERS,
+  type FallbackProviderValues,
+  type PersistedLlmValues
+} from './formModel'
 import PageHeader from '@/components/common/PageHeader.vue'
 
 const route = useRoute()
@@ -297,6 +360,15 @@ const promptLoading = ref(false)
 const currentPrompt = ref<PromptVO | null>(null)
 
 const availableTools = ref<ToolDefinitionVO[]>([])
+
+/** 模型提供商选项（主配置与备选 Provider 共用） */
+const PROVIDER_OPTIONS = [
+  { value: 'openai', labelKey: 'agent.form.providerOpenai' },
+  { value: 'anthropic', labelKey: 'agent.form.providerAnthropic' },
+  { value: 'azure', labelKey: 'agent.form.providerAzure' },
+  { value: 'qwen', labelKey: 'agent.form.providerQwen' },
+  { value: 'zhipu', labelKey: 'agent.form.providerZhipu' }
+]
 
 /**
  * 工具白名单里的特殊值：只有这一项时表示"一个工具都不注册"——只做知识问答、不碰任何工具的 Agent
@@ -331,7 +403,7 @@ const formData = reactive({
     topP: 0.9,
     frequencyPenalty: 0,
     presencePenalty: 0,
-    fallbackProviders: [] as Array<{ modelType: string; modelName: string; apiKey: string; baseUrl: string }>
+    fallbackProviders: [] as FallbackProviderValues[]
   },
   rateLimit: 0,
   maxConcurrent: 0
@@ -341,10 +413,32 @@ const formData = reactive({
 // 接口回显的 Key 是脱敏值，原样带回等于用空 Key 覆盖；没有专属配置的 Agent 也会因此被写成表单默认值
 const hasOwnLlmConfig = ref(false)
 const loadedLlmSnapshot = ref('')
-const persistedLlmValues = (): PersistedLlmValues => {
-  const { fallbackProviders, ...values } = formData.llmConfig
-  return values
+const persistedLlmValues = (): PersistedLlmValues => ({ ...formData.llmConfig })
+
+// 模型来源：开着 = 不保存专属配置，运行时用系统配置里的全局默认模型、随它一起变化。
+// 没有它的话，建不出"继承全局模型"的 Agent——表单默认就带着一个专属模型，API Key 还是必填
+const inheritGlobalLlm = ref(false)
+const modelDefaults = ref<AgentModelDefaults | null>(null)
+
+const providerLabel = (value?: string | null) => {
+  const option = PROVIDER_OPTIONS.find(item => item.value === value)
+  return option ? t(option.labelKey) : value || '—'
 }
+
+// 说明文字跟着开关的状态走：继承时说清用的是哪个全局模型（取不到详情时如实说明），单独配置时说清不随全局变。
+// 继承但全局 Key 没配的情况另有一条警示，这里不重复
+const inheritTip = computed(() => {
+  if (!inheritGlobalLlm.value) return t('agent.form.ownLlmTip')
+  const defaults = modelDefaults.value
+  if (!defaults) return t('agent.form.globalLlmUnknown')
+  return t('agent.form.inheritGlobalTip', { model: defaults.modelName || defaults.modelType })
+})
+
+// 切换模型来源时规则会变（继承时提供商 / 模型 / Key 不再校验）：把上一种状态留下的红字清掉
+watch(inheritGlobalLlm, async () => {
+  await nextTick()
+  formRef.value?.clearValidate(['llmConfig.provider', 'llmConfig.modelName', 'llmConfig.apiKey'])
+})
 
 const availableKbs = ref<Array<{ id: number; name: string }>>([])
 const selectedKbIds = ref<number[]>([])
@@ -377,7 +471,8 @@ const loadTools = async () => {
   }
 }
 
-// API Key 只在创建时必填：编辑时接口回显的是脱敏值，留空表示沿用已保存的 Key（没有专属配置的沿用全局 Key）
+// API Key 只在创建时必填：编辑时接口回显的是脱敏值，留空表示沿用已保存的 Key（没有专属配置的沿用全局 Key）。
+// 继承全局模型时整节都不校验（字段不显示、也不提交）
 const formRules = computed<FormRules>(() => ({
   agentName: [
     { required: true, message: () => t('agent.form.nameRequired'), trigger: 'blur' }
@@ -385,16 +480,38 @@ const formRules = computed<FormRules>(() => ({
   agentType: [
     { required: true, message: () => t('agent.form.typeRequired'), trigger: 'change' }
   ],
-  'llmConfig.provider': [
-    { required: true, message: () => t('agent.form.providerRequired'), trigger: 'change' }
-  ],
-  'llmConfig.modelName': [
-    { required: true, message: () => t('agent.form.modelNameRequired'), trigger: 'blur' }
-  ],
-  'llmConfig.apiKey': isEdit.value
-    ? []
-    : [{ required: true, message: () => t('agent.form.apiKeyRequired'), trigger: 'blur' }]
+  ...(inheritGlobalLlm.value
+    ? {}
+    : {
+        'llmConfig.provider': [
+          { required: true, message: () => t('agent.form.providerRequired'), trigger: 'change' }
+        ],
+        'llmConfig.modelName': [
+          { required: true, message: () => t('agent.form.modelNameRequired'), trigger: 'blur' }
+        ],
+        'llmConfig.apiKey': isEdit.value
+          ? []
+          : [{ required: true, message: () => t('agent.form.apiKeyRequired'), trigger: 'blur' }]
+      })
 }))
+
+// 全局默认模型（Agent 没有专属配置时运行时用的那一套）。取不到时不替用户做"继承"的决定：开关默认关
+const loadModelDefaults = async () => {
+  try {
+    const res = await getAgentModelDefaults()
+    modelDefaults.value = res.data || null
+  } catch {
+    modelDefaults.value = null
+  }
+  if (!modelDefaults.value || hasOwnLlmConfig.value) return
+  // 新建、或编辑一个沿用全局的 Agent：单独配置时从全局默认出发改，而不是从一个写死的模型名出发
+  if (modelDefaults.value.modelType) formData.llmConfig.provider = modelDefaults.value.modelType
+  if (modelDefaults.value.modelName) formData.llmConfig.modelName = modelDefaults.value.modelName
+  formData.llmConfig.baseUrl = modelDefaults.value.baseUrl || ''
+  if (!isEdit.value) {
+    inheritGlobalLlm.value = modelDefaults.value.apiKeyConfigured
+  }
+}
 
 // 加载 Agent 详情
 const loadAgentDetail = async () => {
@@ -415,6 +532,8 @@ const loadAgentDetail = async () => {
     // 回包的 llmConfig 是 JSON 文本；解析不出来（没有专属配置）时保持表单默认值
     const llmValues = toLlmFormValues(agent.llmConfig)
     hasOwnLlmConfig.value = llmValues !== null
+    // 没有专属配置 = 运行时用全局默认模型：开关默认开着
+    inheritGlobalLlm.value = !hasOwnLlmConfig.value
     if (llmValues) {
       Object.assign(formData.llmConfig, llmValues)
     }
@@ -443,7 +562,7 @@ const handleSubmit = async () => {
       submitting.value = true
       try {
         // 准备提交数据
-        const submitData: CreateAgentDTO | UpdateAgentDTO = {
+        const submitData: UpdateAgentDTO = {
           agentName: formData.agentName,
           agentType: formData.agentType,
           description: formData.description,
@@ -452,8 +571,16 @@ const handleSubmit = async () => {
           rateLimit: formData.rateLimit,
           maxConcurrent: formData.maxConcurrent
         }
-        // 编辑时模型配置这一节没改过就不带
-        if (!isEdit.value || llmSnapshot(persistedLlmValues()) !== loadedLlmSnapshot.value) {
+        // 模型来源决定这一节带什么：
+        //  - 继承全局：新建时不带（后端不保存专属配置）；编辑时原来有专属配置的话带一个空对象把它清掉
+        //  - 单独配置：新建、或原来没有专属配置（现在显示的是从全局默认出发的值）时一定带；
+        //    否则编辑时没改过就不带（带回脱敏后的空 Key 会覆盖已保存的 Key）
+        if (inheritGlobalLlm.value) {
+          if (isEdit.value && hasOwnLlmConfig.value) {
+            submitData.llmConfig = {}
+          }
+        } else if (!isEdit.value || !hasOwnLlmConfig.value
+                || llmSnapshot(persistedLlmValues()) !== loadedLlmSnapshot.value) {
           submitData.llmConfig = toLlmPayload(persistedLlmValues())
         }
 
@@ -484,9 +611,14 @@ const handleBack = () => {
 }
 
 function addFallbackProvider() {
+  if (formData.llmConfig.fallbackProviders.length >= MAX_FALLBACK_PROVIDERS) return
   formData.llmConfig.fallbackProviders.push({
     modelType: '', modelName: '', apiKey: '', baseUrl: ''
   })
+}
+
+function removeFallbackProvider(index: number) {
+  formData.llmConfig.fallbackProviders.splice(index, 1)
 }
 
 const loadKnowledgeBases = async () => {
@@ -501,6 +633,8 @@ const loadKnowledgeBases = async () => {
 onMounted(async () => {
   await loadTools()
   await loadKnowledgeBases()
+  // 全局默认模型先到：单独配置的起始值从它出发；编辑态回填随后覆盖成已保存的配置并定下开关
+  await loadModelDefaults()
   await loadAgentDetail()
   await loadActivePrompt()
 })
@@ -522,11 +656,62 @@ watch(() => formData.agentType, () => {
     margin: 0 0 16px;
     line-height: 1.6;
   }
-  .fallback-row {
+  .llm-source {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
+    flex-direction: column;
+    gap: var(--lumina-spacing-xs);
+    align-items: flex-start;
+  }
+  // 继承全局时的摘要：标签列固定宽度，值左对齐（模型名等宽）
+  .llm-summary {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 16px;
+    margin: 0;
+    padding: 12px 16px;
+    width: 100%;
+    border: 1px solid var(--lumina-border);
+    border-radius: var(--lumina-radius-sm);
+    background: var(--lumina-bg-input);
+    font-size: 13px;
+
+    dt {
+      color: var(--lumina-text-secondary);
+    }
+
+    dd {
+      margin: 0;
+      color: var(--lumina-text-regular);
+      word-break: break-all;
+    }
+
+    .is-mono {
+      font-family: var(--lumina-font-mono);
+    }
+  }
+  .llm-warning {
+    margin: 0 0 16px 120px;
+    width: calc(100% - 120px);
+  }
+  // 一个备选 Provider 一块：标题行（序号 + 删除）+ 四个带标签的字段
+  .fallback-item {
+    margin-bottom: 16px;
+    padding: 12px 16px 0;
+    border: 1px solid var(--lumina-border-light);
+    border-radius: var(--lumina-radius-sm);
+
+    &__header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    &__title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--lumina-text-secondary);
+    }
   }
   max-width: 1000px;
   margin: 0 auto;

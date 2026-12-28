@@ -31,6 +31,9 @@ public class EvaluationRunVO implements Serializable {
     private String agentType;
     private String modelName;
     private String provider;
+    /** 当时生效的提示词与版本（请求指定的，没指定则是该 Agent 类型当前生效的） */
+    private String promptName;
+    private Integer promptVersion;
     private String scoringMethod;
     private BigDecimal thresholdValue;
     private Integer totalCases;
@@ -56,6 +59,8 @@ public class EvaluationRunVO implements Serializable {
                 .agentType(do_.getAgentType())
                 .modelName(do_.getModelName())
                 .provider(do_.getProvider())
+                .promptName(do_.getPromptName())
+                .promptVersion(do_.getPromptVersion())
                 .scoringMethod(do_.getScoringMethod())
                 .thresholdValue(do_.getThresholdValue())
                 .totalCases(do_.getTotalCases())

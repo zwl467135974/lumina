@@ -4,8 +4,10 @@ import io.lumina.common.annotation.RequirePermission;
 import io.lumina.agent.api.dto.CreateAgentDTO;
 import io.lumina.agent.api.dto.AgentTaskRequestDTO;
 import io.lumina.agent.api.dto.MultimodalRequestDTO;
+import io.lumina.agent.api.vo.AgentModelDefaultsVO;
 import io.lumina.agent.api.vo.AgentTaskVO;
 import io.lumina.agent.api.vo.AgentVO;
+import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.domain.model.Agent;
 import io.lumina.agent.infrastructure.entity.AgentTaskDO;
 import io.lumina.agent.infrastructure.entity.ConversationDO;
@@ -45,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
@@ -92,6 +95,9 @@ public class AgentController {
 
     private final IdempotencyGuard idempotencyGuard;
 
+    /** 全局默认模型配置（Agent 没有专属配置时运行时用的那个） */
+    private final LuminaAgentProperties agentProperties;
+
     /** 幂等键请求头：客户端每次发送动作生成一个，同一键在窗口内只执行一次 */
     static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
 
@@ -138,9 +144,17 @@ public class AgentController {
             @Valid @RequestBody CreateAgentDTO dto) {
         log.info("更新 Agent: id={}", id);
 
-        // 先于 toDomain：它会把 llmConfig 序列化成 JSON 文本
-        keepSavedApiKey(id, dto.getLlmConfig());
+        // 空对象 = 清除专属配置、回到全局默认；不带这个字段（null）才是"不改"
+        boolean clearLlmConfig = dto.getLlmConfig() != null && isBlankConfig(dto.getLlmConfig());
+        if (!clearLlmConfig) {
+            // 先于 toDomain：它会把 llmConfig 序列化成 JSON 文本
+            keepSavedApiKeys(id, dto.getLlmConfig());
+        }
         Agent agent = toDomain(dto);
+        if (clearLlmConfig) {
+            // 空串会落库（null 被 Service 当成"不改"跳过）；运行时空配置 = 全局默认
+            agent.setLlmConfig("");
+        }
         // 空数组 = 恢复为全部可用工具（空白名单在后端的含义）：不带这个字段（null）才是不改
         if (dto.getTools() != null && dto.getTools().isEmpty()) {
             agent.setTools("");
@@ -160,13 +174,38 @@ public class AgentController {
     }
 
     /**
-     * 更新时没有重新输入 API Key：沿用已保存的 Key
+     * 全局默认模型配置（Agent 没有专属配置时运行时用的那个）：只给表单判断"能不能直接继承"，不返回 Key
+     */
+    @Operation(summary = "全局默认模型配置")
+    @GetMapping("/model-defaults")
+    public R<AgentModelDefaultsVO> getModelDefaults() {
+        return R.success(toModelDefaults(agentProperties.getLlm()));
+    }
+
+    static AgentModelDefaultsVO toModelDefaults(LuminaAgentProperties.LLMConfig defaults) {
+        AgentModelDefaultsVO vo = new AgentModelDefaultsVO();
+        vo.setModelType(defaults.getType());
+        vo.setModelName(defaults.getModel());
+        vo.setBaseUrl(defaults.getBaseUrl());
+        vo.setApiKeyConfigured(StringUtils.hasText(defaults.getApiKey()));
+        return vo;
+    }
+
+    /**
+     * 更新时没有重新输入 API Key：沿用已保存的 Key（主 Provider 与每个备选 Provider 各自判断）
      *
      * <p>接口回显的 llmConfig 里 Key 是脱敏后的 null，前端不重新输入就原样带回；
      * 这里是整段替换，不补回去的话已保存的 Key 会被清空。
      */
-    private void keepSavedApiKey(Long agentId, CreateAgentDTO.LlmConfigDTO incoming) {
-        if (incoming == null || StringUtils.hasText(incoming.getApiKey())) {
+    private void keepSavedApiKeys(Long agentId, CreateAgentDTO.LlmConfigDTO incoming) {
+        if (incoming == null) {
+            return;
+        }
+        boolean primaryMissing = !StringUtils.hasText(incoming.getApiKey());
+        List<CreateAgentDTO.FallbackProviderDTO> fallbacksMissing = configuredFallbacks(incoming).stream()
+                .filter(fallback -> !StringUtils.hasText(fallback.getApiKey()))
+                .toList();
+        if (!primaryMissing && fallbacksMissing.isEmpty()) {
             return;
         }
         String saved = agentService.getAgentById(agentId).getLlmConfig();
@@ -174,14 +213,72 @@ public class AgentController {
             return;
         }
         try {
-            String savedApiKey = objectMapper.readTree(saved).path("apiKey").asText(null);
-            if (StringUtils.hasText(savedApiKey)) {
-                incoming.setApiKey(savedApiKey);
+            com.fasterxml.jackson.databind.JsonNode savedRoot = objectMapper.readTree(saved);
+            if (primaryMissing) {
+                String savedApiKey = savedRoot.path("apiKey").asText(null);
+                if (StringUtils.hasText(savedApiKey)) {
+                    incoming.setApiKey(savedApiKey);
+                }
+            }
+            for (CreateAgentDTO.FallbackProviderDTO fallback : fallbacksMissing) {
+                String savedApiKey = savedFallbackApiKey(savedRoot.path("fallbackProviders"), fallback);
+                if (StringUtils.hasText(savedApiKey)) {
+                    fallback.setApiKey(savedApiKey);
+                }
             }
         } catch (Exception e) {
             // 已保存的配置不是合法 JSON：按没有 Key 处理（运行时对空 Key 回退到全局 Key）
             log.debug("读取已保存的 API Key 失败，按未保存处理: agentId={}, {}", agentId, e.getMessage());
         }
+    }
+
+    /**
+     * 已保存的备选 Provider 里同一家（协议 + 模型 + 地址都相同）的 Key；没有则返回 null
+     */
+    static String savedFallbackApiKey(com.fasterxml.jackson.databind.JsonNode savedFallbacks,
+                                      CreateAgentDTO.FallbackProviderDTO incoming) {
+        if (savedFallbacks == null || !savedFallbacks.isArray()) {
+            return null;
+        }
+        for (com.fasterxml.jackson.databind.JsonNode saved : savedFallbacks) {
+            if (Objects.equals(normalize(saved.path("modelType").asText(null)), normalize(incoming.getModelType()))
+                    && Objects.equals(normalize(saved.path("modelName").asText(null)), normalize(incoming.getModelName()))
+                    && Objects.equals(normalize(saved.path("baseUrl").asText(null)), normalize(incoming.getBaseUrl()))) {
+                String apiKey = saved.path("apiKey").asText(null);
+                return StringUtils.hasText(apiKey) ? apiKey : null;
+            }
+        }
+        return null;
+    }
+
+    private static String normalize(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    /**
+     * 专属配置里什么都没填（备选 Provider 只算填了模型名的行）
+     */
+    static boolean isBlankConfig(CreateAgentDTO.LlmConfigDTO config) {
+        return !StringUtils.hasText(config.getModelType())
+                && !StringUtils.hasText(config.getModelName())
+                && !StringUtils.hasText(config.getApiKey())
+                && !StringUtils.hasText(config.getBaseUrl())
+                && config.getTemperature() == null
+                && config.getMaxTokens() == null
+                && config.getTopP() == null
+                && config.getFrequencyPenalty() == null
+                && config.getPresencePenalty() == null
+                && configuredFallbacks(config).isEmpty();
+    }
+
+    /** 填了模型名的备选 Provider（前端没填完的空行不落库） */
+    private static List<CreateAgentDTO.FallbackProviderDTO> configuredFallbacks(CreateAgentDTO.LlmConfigDTO config) {
+        if (config.getFallbackProviders() == null) {
+            return List.of();
+        }
+        return config.getFallbackProviders().stream()
+                .filter(fallback -> fallback != null && StringUtils.hasText(fallback.getModelName()))
+                .toList();
     }
 
     /**
@@ -241,10 +338,12 @@ public class AgentController {
             agent.setTools(String.join(",", dto.getTools()));
         }
 
-        // llmConfig: 对象 → JSON 字符串
-        if (dto.getLlmConfig() != null) {
+        // llmConfig: 对象 → JSON 字符串；空对象（什么都没填）= 没有专属配置，运行时用全局默认
+        CreateAgentDTO.LlmConfigDTO llmConfig = dto.getLlmConfig();
+        if (llmConfig != null && !isBlankConfig(llmConfig)) {
+            llmConfig.setFallbackProviders(configuredFallbacks(llmConfig));
             try {
-                agent.setLlmConfig(objectMapper.writeValueAsString(dto.getLlmConfig()));
+                agent.setLlmConfig(objectMapper.writeValueAsString(llmConfig));
             } catch (Exception e) {
                 log.warn("序列化 llmConfig 失败: {}", e.getMessage());
             }
@@ -263,9 +362,9 @@ public class AgentController {
     }
 
     /**
-     * 脱敏 VO 中的 llmConfig JSON(移除 apiKey 明文)
+     * 脱敏 VO 中的 llmConfig JSON(移除 apiKey 明文；备选 Provider 的 Key 逐个脱敏)
      *
-     * <p>前端编辑时如需修改 apiKey 会重新输入; 不输入则保留原值（由 {@link #keepSavedApiKey} 在更新时补回）。
+     * <p>前端编辑时如需修改 apiKey 会重新输入; 不输入则保留原值（由 {@link #keepSavedApiKeys} 在更新时补回）。
      */
     private void maskApiKeyInLlmConfig(AgentVO vo) {
         String llmConfig = vo.getLlmConfig();
@@ -275,8 +374,22 @@ public class AgentController {
         try {
             @SuppressWarnings("unchecked")
             java.util.Map<String, Object> config = objectMapper.readValue(llmConfig, Map.class);
+            boolean masked = false;
             if (config.containsKey("apiKey")) {
                 config.put("apiKey", null); // 返回 null，前端显示空(不回显明文)
+                masked = true;
+            }
+            if (config.get("fallbackProviders") instanceof List<?> fallbacks) {
+                for (Object fallback : fallbacks) {
+                    if (fallback instanceof java.util.Map<?, ?> provider && provider.get("apiKey") != null) {
+                        @SuppressWarnings("unchecked")
+                        java.util.Map<String, Object> mutable = (java.util.Map<String, Object>) provider;
+                        mutable.put("apiKey", null);
+                        masked = true;
+                    }
+                }
+            }
+            if (masked) {
                 vo.setLlmConfig(objectMapper.writeValueAsString(config));
             }
         } catch (Exception e) {

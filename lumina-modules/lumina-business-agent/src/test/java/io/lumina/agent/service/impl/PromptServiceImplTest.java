@@ -45,14 +45,14 @@ class PromptServiceImplTest {
         globalPrompt.setTenantId(0L);
         globalPrompt.setContent("global prompt");
 
-        when(promptMapper.selectOne(any()))
-                .thenReturn(null)
-                .thenReturn(globalPrompt);
+        when(promptMapper.selectList(any()))
+                .thenReturn(java.util.List.of())
+                .thenReturn(java.util.List.of(globalPrompt));
 
         PromptDO result = promptService.getActive("react");
 
         assertThat(result).isSameAs(globalPrompt);
-        verify(promptMapper, times(2)).selectOne(any());
+        verify(promptMapper, times(2)).selectList(any());
     }
 
     @Test
@@ -63,12 +63,23 @@ class PromptServiceImplTest {
         tenantPrompt.setTenantId(1L);
         tenantPrompt.setContent("tenant prompt");
 
-        when(promptMapper.selectOne(any())).thenReturn(tenantPrompt);
+        when(promptMapper.selectList(any())).thenReturn(java.util.List.of(tenantPrompt));
 
         PromptDO result = promptService.getActive("react");
 
         assertThat(result).isSameAs(tenantPrompt);
-        verify(promptMapper, times(1)).selectOne(any());
+        verify(promptMapper, times(1)).selectList(any());
+    }
+
+    @Test
+    void getActiveTakesTheFirstOneWhenDuplicatedInsteadOfFailing() {
+        // 查询不再写 LIMIT 1 + selectOne：生效版本多出一条时取第一条，执行不因此失败
+        BaseContext.setTenantId(1L);
+        PromptDO first = new PromptDO();
+        PromptDO second = new PromptDO();
+        when(promptMapper.selectList(any())).thenReturn(java.util.List.of(first, second));
+
+        assertThat(promptService.getActive("react")).isSameAs(first);
     }
 
     @Test

@@ -1,6 +1,7 @@
 package io.lumina.agent.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -9,6 +10,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.lumina.agent.api.dto.EvaluationDatasetDTO;
 import io.lumina.agent.api.dto.EvaluationRunDTO;
 import io.lumina.agent.api.dto.BatchRegressionDTO;
+import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.engine.AgentExecutionEngine;
 import io.lumina.agent.evaluation.model.CaseResult;
 import io.lumina.agent.evaluation.model.EvaluationDataset;
@@ -18,15 +20,21 @@ import io.lumina.agent.evaluation.model.TestCase;
 import io.lumina.agent.evaluation.scorer.EvaluationScorer;
 import io.lumina.agent.evaluation.scorer.ScoreResult;
 import io.lumina.agent.infrastructure.entity.AgentDO;
+import io.lumina.agent.infrastructure.entity.EvalGateDO;
+import io.lumina.agent.infrastructure.entity.EvalGateVerdictDO;
 import io.lumina.agent.infrastructure.entity.EvaluationDatasetDO;
 import io.lumina.agent.infrastructure.entity.EvaluationRegressionRuleDO;
 import io.lumina.agent.infrastructure.entity.EvaluationRunDO;
+import io.lumina.agent.infrastructure.entity.PromptDO;
 import io.lumina.agent.infrastructure.mapper.AgentMapper;
+import io.lumina.agent.infrastructure.mapper.EvalGateMapper;
+import io.lumina.agent.infrastructure.mapper.EvalGateVerdictMapper;
 import io.lumina.agent.infrastructure.mapper.EvaluationDatasetMapper;
 import io.lumina.agent.infrastructure.mapper.EvaluationRunMapper;
 import io.lumina.agent.model.ExecuteResult;
 import io.lumina.agent.model.AgentConfig;
 import io.lumina.agent.service.EvaluationService;
+import io.lumina.agent.service.PromptService;
 import io.lumina.common.core.BaseContext;
 import io.lumina.common.core.ErrorCode;
 import io.lumina.common.exception.BusinessException;
@@ -77,6 +85,12 @@ public class EvaluationServiceImpl implements EvaluationService {
     private final NotificationEventPublisher notificationEventPublisher;
     private final io.lumina.agent.infrastructure.mapper.PromptMapper promptMapper;
     private final io.lumina.agent.infrastructure.mapper.EvaluationRegressionRuleMapper regressionRuleMapper;
+    /** 删除评测记录时要看它是不是门禁 / 回归规则的基线，并清掉由它产生的门禁结论 */
+    private final EvalGateMapper gateMapper;
+    private final EvalGateVerdictMapper verdictMapper;
+    /** 全局默认模型：被测 Agent 没有专属模型配置时，运行记录上记它 */
+    private final LuminaAgentProperties agentProperties;
+    private final PromptService promptService;
 
     /**
      * 回归告警 webhook 发送器（notification 模块提供，直连 alert_webhook 统一出口）
@@ -100,7 +114,11 @@ public class EvaluationServiceImpl implements EvaluationService {
                                  ObjectMapper jsonMapper,
                                  NotificationEventPublisher notificationEventPublisher,
                                  io.lumina.agent.infrastructure.mapper.PromptMapper promptMapper,
-                                 io.lumina.agent.infrastructure.mapper.EvaluationRegressionRuleMapper regressionRuleMapper) {
+                                 io.lumina.agent.infrastructure.mapper.EvaluationRegressionRuleMapper regressionRuleMapper,
+                                 EvalGateMapper gateMapper,
+                                 EvalGateVerdictMapper verdictMapper,
+                                 LuminaAgentProperties agentProperties,
+                                 PromptService promptService) {
         this.datasetMapper = datasetMapper;
         this.runMapper = runMapper;
         this.agentMapper = agentMapper;
@@ -112,6 +130,10 @@ public class EvaluationServiceImpl implements EvaluationService {
         this.notificationEventPublisher = notificationEventPublisher;
         this.promptMapper = promptMapper;
         this.regressionRuleMapper = regressionRuleMapper;
+        this.gateMapper = gateMapper;
+        this.verdictMapper = verdictMapper;
+        this.agentProperties = agentProperties;
+        this.promptService = promptService;
     }
 
     @Override
@@ -158,7 +180,93 @@ public class EvaluationServiceImpl implements EvaluationService {
     @Transactional(rollbackFor = Exception.class)
     public void deleteDataset(Long id) {
         getDatasetDO(id);
+        // 引用它的门禁 / 回归规则要先删：留着会指向一个已删除的数据集
+        List<String> referrers = datasetReferrers(id);
+        if (!referrers.isEmpty()) {
+            throw new BusinessException(ErrorCode.CONFLICT, "数据集还在被使用，先删除引用它的规则: " + String.join("、", referrers));
+        }
+        // 它的评测记录一并删掉，不留孤儿（其中被别处当作基线的记录会拦下整次删除）
+        deleteRuns(runMapper.selectList(new LambdaQueryWrapper<EvaluationRunDO>()
+                .eq(EvaluationRunDO::getDatasetId, id)));
         datasetMapper.deleteById(id);
+        log.info("评估数据集已删除（连同它的评测记录）: id={}, by={}", id, BaseContext.getUserId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteRun(Long runId) {
+        deleteRuns(List.of(requireRun(runId)));
+        log.info("评估运行记录已删除: runId={}, by={}", runId, BaseContext.getUserId());
+    }
+
+    /**
+     * 删一组评测记录（删除数据集时是它的全部记录）。执行中的先拦下；被门禁 / 回归规则显式当作基线的也拦下——
+     * 基线是配置，删掉记录会让门禁悄悄换一个对比对象。由它们产生的门禁结论一并删除，
+     * 拿它们做过对比基线的历史结论只断开引用（结论本身保留）
+     */
+    private void deleteRuns(List<EvaluationRunDO> runs) {
+        for (EvaluationRunDO run : runs) {
+            if ("RUNNING".equals(run.getStatus())) {
+                throw new BusinessException(ErrorCode.CONFLICT, "评测正在执行，等它结束再删除: run #" + run.getId());
+            }
+        }
+        if (runs.isEmpty()) {
+            return;
+        }
+        List<Long> runIds = runs.stream().map(EvaluationRunDO::getId).toList();
+        List<String> referrers = baselineReferrers(runIds);
+        if (!referrers.isEmpty()) {
+            throw new BusinessException(ErrorCode.CONFLICT,
+                    "有评测记录被当作基线，先解除引用再删除（" + runLabels(runIds) + "）: " + String.join("、", referrers));
+        }
+        verdictMapper.delete(new LambdaQueryWrapper<EvalGateVerdictDO>().in(EvalGateVerdictDO::getRunId, runIds));
+        verdictMapper.update(null, new LambdaUpdateWrapper<EvalGateVerdictDO>()
+                .set(EvalGateVerdictDO::getBaselineRunId, null)
+                .in(EvalGateVerdictDO::getBaselineRunId, runIds));
+        runMapper.delete(new LambdaQueryWrapper<EvaluationRunDO>().in(EvaluationRunDO::getId, runIds));
+    }
+
+    private EvaluationRunDO requireRun(Long runId) {
+        EvaluationRunDO run = Optional.ofNullable(runMapper.selectById(runId))
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (!currentTenantId().equals(run.getTenantId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        return run;
+    }
+
+    private static String runLabels(List<Long> runIds) {
+        return runIds.stream().map(id -> "run #" + id).collect(Collectors.joining("、"));
+    }
+
+    /** 把这些评测记录当作基线的门禁（已删除的门禁由逻辑删除过滤掉）与回归规则 */
+    private List<String> baselineReferrers(List<Long> runIds) {
+        List<String> referrers = new ArrayList<>();
+        for (EvalGateDO gate : gateMapper.selectList(new LambdaQueryWrapper<EvalGateDO>()
+                .in(EvalGateDO::getBaselineRunId, runIds))) {
+            referrers.add("评测门禁「" + gate.getName() + "」");
+        }
+        for (EvaluationRegressionRuleDO rule : regressionRuleMapper.selectList(
+                new LambdaQueryWrapper<EvaluationRegressionRuleDO>()
+                        .in(EvaluationRegressionRuleDO::getBaselineRunId, runIds))) {
+            referrers.add("回归规则「" + rule.getName() + "」");
+        }
+        return referrers;
+    }
+
+    /** 引用这个数据集的门禁（已删除的不算）与回归规则 */
+    private List<String> datasetReferrers(Long datasetId) {
+        List<String> referrers = new ArrayList<>();
+        for (EvalGateDO gate : gateMapper.selectList(new LambdaQueryWrapper<EvalGateDO>()
+                .eq(EvalGateDO::getDatasetId, datasetId))) {
+            referrers.add("评测门禁「" + gate.getName() + "」");
+        }
+        for (EvaluationRegressionRuleDO rule : regressionRuleMapper.selectList(
+                new LambdaQueryWrapper<EvaluationRegressionRuleDO>()
+                        .eq(EvaluationRegressionRuleDO::getDatasetId, datasetId))) {
+            referrers.add("回归规则「" + rule.getName() + "」");
+        }
+        return referrers;
     }
 
     @Override
@@ -206,11 +314,8 @@ public class EvaluationServiceImpl implements EvaluationService {
         run.setStatus("COMPLETED");
         run.setTenantId(currentTenantId());
         run.setCreateBy(BaseContext.getUserId());
-        String[] modelInfo = resolveModelInfo(agent);
-        run.setModelName(modelInfo[0]);
-        run.setProvider(modelInfo[1]);
-        run.setPromptName(dto.getPromptName());
-        run.setPromptVersion(dto.getPromptVersion());
+        // 当时生效的模型与提示词：门禁结论要能追溯到"测的是哪套配置"
+        fillRunContext(run, agent, dto);
         run.setIsBaseline(0);
         try {
             run.setResultsJson(jsonMapper.writeValueAsString(results));
@@ -247,6 +352,7 @@ public class EvaluationServiceImpl implements EvaluationService {
         placeholder.setStatus("RUNNING");
         placeholder.setTenantId(currentTenantId());
         placeholder.setCreateBy(BaseContext.getUserId());
+        fillRunContext(placeholder, agent, dto);
         runMapper.insert(placeholder);
 
         Long runId = placeholder.getId();
@@ -322,11 +428,7 @@ public class EvaluationServiceImpl implements EvaluationService {
 
     @Override
     public RunReport getRunReport(Long runId) {
-        EvaluationRunDO run = Optional.ofNullable(runMapper.selectById(runId))
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-        if (!currentTenantId().equals(run.getTenantId())) {
-            throw new BusinessException(ErrorCode.FORBIDDEN);
-        }
+        EvaluationRunDO run = requireRun(runId);
         RunReport report = new RunReport();
         report.setRunId(run.getId());
         report.setDatasetId(run.getDatasetId());
@@ -590,16 +692,63 @@ public class EvaluationServiceImpl implements EvaluationService {
         return BaseContext.getTenantId() != null ? BaseContext.getTenantId() : 0L;
     }
 
+    /** 数据集启用的回归规则取第一条：不用 LIMIT（方言），规则重复配置时也不让回归失败 */
+    private EvaluationRegressionRuleDO firstEnabledRule(Long datasetId) {
+        List<EvaluationRegressionRuleDO> rules = regressionRuleMapper.selectList(
+                new LambdaQueryWrapper<EvaluationRegressionRuleDO>()
+                        .eq(EvaluationRegressionRuleDO::getDatasetId, datasetId)
+                        .eq(EvaluationRegressionRuleDO::getEnabled, 1));
+        return rules.isEmpty() ? null : rules.get(0);
+    }
+
+    /**
+     * 数据集当前标记为基线的 run（多条时取最新一条）。门禁检查与批量回归共用；
+     * 不用 LIMIT（方言），create_time 只到秒——同一秒标记的追加 id 定序
+     */
+    static EvaluationRunDO latestBaselineRun(EvaluationRunMapper runMapper, Long datasetId) {
+        List<EvaluationRunDO> baselines = runMapper.selectList(new LambdaQueryWrapper<EvaluationRunDO>()
+                .eq(EvaluationRunDO::getDatasetId, datasetId)
+                .eq(EvaluationRunDO::getIsBaseline, 1)
+                .orderByDesc(EvaluationRunDO::getCreateTime)
+                .orderByDesc(EvaluationRunDO::getId));
+        return baselines.isEmpty() ? null : baselines.get(0);
+    }
+
+    /**
+     * 运行记录上的"当时生效的是什么"：模型取 Agent 专属配置，没有则取全局默认；
+     * 提示词取请求里指定的，没指定则取该 Agent 类型当前生效的
+     */
+    private void fillRunContext(EvaluationRunDO run, AgentDO agent, EvaluationRunDTO dto) {
+        String[] modelInfo = resolveModelInfo(agent);
+        run.setModelName(modelInfo[0]);
+        run.setProvider(modelInfo[1]);
+        String promptName = dto.getPromptName();
+        Integer promptVersion = dto.getPromptVersion();
+        if (!StringUtils.hasText(promptName) && StringUtils.hasText(agent.getAgentType())) {
+            PromptDO active = promptService.getActive(agent.getAgentType().toLowerCase());
+            if (active != null) {
+                promptName = active.getName();
+                promptVersion = active.getVersion();
+            }
+        }
+        run.setPromptName(promptName);
+        run.setPromptVersion(promptVersion);
+    }
+
+    /** [模型名, 协议]：Agent 专属配置里写了就用它；没写（运行时用全局默认）就记全局默认 */
     private String[] resolveModelInfo(AgentDO agent) {
-        if (agent.getLlmConfig() != null && !agent.getLlmConfig().isBlank()) {
+        if (StringUtils.hasText(agent.getLlmConfig())) {
             try {
-                var config = jsonMapper.readTree(agent.getLlmConfig());
-                String modelName = config.has("modelName") ? config.get("modelName").asText() : null;
-                String modelType = config.has("modelType") ? config.get("modelType").asText() : null;
-                if (modelName != null) return new String[]{modelName, modelType != null ? modelType : "default"};
+                JsonNode config = jsonMapper.readTree(agent.getLlmConfig());
+                String modelName = config.path("modelName").asText(null);
+                if (StringUtils.hasText(modelName)) {
+                    String modelType = config.path("modelType").asText(null);
+                    return new String[]{modelName, StringUtils.hasText(modelType) ? modelType : "default"};
+                }
             } catch (Exception ignored) {}
         }
-        return new String[]{null, null};
+        LuminaAgentProperties.LLMConfig defaults = agentProperties.getLlm();
+        return defaults != null ? new String[]{defaults.getModel(), defaults.getType()} : new String[]{null, null};
     }
 
     // ==================== 评估回归（3.3.0 新增） ====================
@@ -661,19 +810,12 @@ public class EvaluationServiceImpl implements EvaluationService {
                 dsResult.put("status", "COMPLETED");
 
                 // 与基线对比（优先用 DTO 指定的基线，否则回退到回归规则配置的基线）
-                EvaluationRegressionRuleDO rule = regressionRuleMapper.selectOne(
-                        new LambdaQueryWrapper<EvaluationRegressionRuleDO>()
-                                .eq(EvaluationRegressionRuleDO::getDatasetId, datasetId)
-                                .eq(EvaluationRegressionRuleDO::getEnabled, 1)
-                                .last("LIMIT 1"));
+                EvaluationRegressionRuleDO rule = firstEnabledRule(datasetId);
                 Long baselineRunId = dto.getBaselineRunId() != null ? dto.getBaselineRunId()
                         : (rule != null ? rule.getBaselineRunId() : null);
                 if (baselineRunId == null) {
                     // 再回退到数据集当前标记的基线 run（没有基线就不算回归）
-                    EvaluationRunDO datasetBaseline = runMapper.selectOne(new LambdaQueryWrapper<EvaluationRunDO>()
-                            .eq(EvaluationRunDO::getDatasetId, datasetId)
-                            .eq(EvaluationRunDO::getIsBaseline, 1)
-                            .orderByDesc(EvaluationRunDO::getCreateTime).last("LIMIT 1"));
+                    EvaluationRunDO datasetBaseline = latestBaselineRun(runMapper, datasetId);
                     baselineRunId = datasetBaseline != null ? datasetBaseline.getId() : null;
                 }
                 dsResult.put("baselineRunId", baselineRunId);

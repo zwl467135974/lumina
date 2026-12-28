@@ -136,6 +136,15 @@ public class EvaluationController {
         return R.success(RunReportVO.from(evaluationService.getRunReport(id)));
     }
 
+    @Audit(module = "evaluation", action = "DELETE", description = "删除评估运行记录")
+    @Operation(summary = "删除一次评估运行记录")
+    @DeleteMapping("/runs/{id}")
+    @RequirePermission("evaluation:delete")
+    public R<Void> deleteRun(@PathVariable Long id) {
+        evaluationService.deleteRun(id);
+        return R.success();
+    }
+
     /**
      * 查询同一数据集的历史评估趋势（按时间正序，用于折线图）
      */

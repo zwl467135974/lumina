@@ -66,6 +66,11 @@ export interface EvaluationRunRecord {
   datasetName: string
   agentId: number
   agentType?: string
+  /** 当时生效的模型 / 协议与提示词版本（记录这一项之前的历史数据里为空） */
+  modelName?: string | null
+  provider?: string | null
+  promptName?: string | null
+  promptVersion?: number | null
   scoringMethod: ScoringMethod
   thresholdValue: number
   totalCases: number
@@ -86,8 +91,18 @@ export function listEvaluationDatasets(params?: { name?: string }) {
   return request.get<R<EvaluationDataset[]>>('/api/v1/evaluations/datasets', { params })
 }
 
+/**
+ * 删除数据集（连同它的评估记录）。还被评测门禁 / 回归规则引用、或有正在执行的评估时，后端拒绝并说明原因
+ */
 export function deleteEvaluationDataset(id: number) {
   return request.delete<R<void>>(`/api/v1/evaluations/datasets/${id}`)
+}
+
+/**
+ * 删除一次评估记录（连同它产生的门禁结论）。正在执行的、被门禁 / 回归规则当作基线的记录，后端拒绝并说明原因
+ */
+export function deleteEvaluationRun(id: number) {
+  return request.delete<R<void>>(`/api/v1/evaluations/runs/${id}`)
 }
 
 export function runEvaluation(id: number, data: { agentId: number; scoringMethod: ScoringMethod; threshold: number }) {

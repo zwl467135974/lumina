@@ -1,6 +1,7 @@
 package io.lumina.agent.api.dto;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -44,7 +45,10 @@ public class CreateAgentDTO implements Serializable {
 
     /**
      * LLM 配置（结构化对象，前端直接传 JSON 对象）
+     *
+     * <p>不传 / 空对象 = 没有专属配置，运行时使用全局默认模型；备选 Provider 只在专属配置里有。
      */
+    @Valid
     private LlmConfigDTO llmConfig;
 
     /**
@@ -96,5 +100,30 @@ public class CreateAgentDTO implements Serializable {
         private Double topP;
         private Double frequencyPenalty;
         private Double presencePenalty;
+
+        /**
+         * 备选 Provider：主 Provider 调用失败时按顺序尝试
+         */
+        @Size(max = 5, message = "备选 Provider 不能超过 5 个")
+        private List<FallbackProviderDTO> fallbackProviders;
+    }
+
+    /**
+     * 备选 Provider（字段与运行时的 AgentConfig.FallbackProvider 同名，落库后原样解析）
+     */
+    @Data
+    public static class FallbackProviderDTO implements Serializable {
+
+        private static final long serialVersionUID = 1L;
+
+        /**
+         * 模型提供商（前端字段名 provider，后端 AgentConfig 用 modelType）
+         */
+        @JsonAlias({"provider", "modelType", "type"})
+        private String modelType;
+
+        private String modelName;
+        private String apiKey;
+        private String baseUrl;
     }
 }

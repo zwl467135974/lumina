@@ -2,6 +2,7 @@ package io.lumina.agent.service.impl;
 
 import io.lumina.agent.api.dto.EvaluationDatasetDTO;
 import io.lumina.agent.api.dto.EvaluationRunDTO;
+import io.lumina.agent.config.LuminaAgentProperties;
 import io.lumina.agent.engine.AgentExecutionEngine;
 import io.lumina.agent.evaluation.model.EvaluationDataset;
 import io.lumina.agent.evaluation.model.RunReport;
@@ -11,11 +12,14 @@ import io.lumina.agent.evaluation.scorer.ExactMatchScorer;
 import io.lumina.agent.infrastructure.entity.AgentDO;
 import io.lumina.agent.infrastructure.entity.EvaluationDatasetDO;
 import io.lumina.agent.infrastructure.mapper.AgentMapper;
+import io.lumina.agent.infrastructure.mapper.EvalGateMapper;
+import io.lumina.agent.infrastructure.mapper.EvalGateVerdictMapper;
 import io.lumina.agent.infrastructure.mapper.EvaluationDatasetMapper;
 import io.lumina.agent.infrastructure.mapper.EvaluationRegressionRuleMapper;
 import io.lumina.agent.infrastructure.mapper.EvaluationRunMapper;
 import io.lumina.agent.infrastructure.mapper.PromptMapper;
 import io.lumina.agent.model.ExecuteResult;
+import io.lumina.agent.service.PromptService;
 import io.lumina.common.core.BaseContext;
 import io.lumina.notification.event.NotificationEventPublisher;
 import org.junit.jupiter.api.AfterEach;
@@ -60,6 +64,14 @@ class EvaluationServiceImplTest {
     private PromptMapper promptMapper;
     @Mock
     private EvaluationRegressionRuleMapper regressionRuleMapper;
+    @Mock
+    private EvalGateMapper gateMapper;
+    @Mock
+    private EvalGateVerdictMapper verdictMapper;
+    @Mock
+    private LuminaAgentProperties agentProperties;
+    @Mock
+    private PromptService promptService;
 
     private EvaluationServiceImpl evaluationService;
 
@@ -70,7 +82,8 @@ class EvaluationServiceImplTest {
         java.util.concurrent.Executor directExecutor = Runnable::run;
         evaluationService = new EvaluationServiceImpl(datasetMapper, runMapper, agentMapper, agentExecutionEngine,
                 List.of(new ExactMatchScorer(), new ContainsScorer()), directExecutor, null, new com.fasterxml.jackson.databind.ObjectMapper(),
-                notificationEventPublisher, promptMapper, regressionRuleMapper);
+                notificationEventPublisher, promptMapper, regressionRuleMapper,
+                gateMapper, verdictMapper, agentProperties, promptService);
     }
 
     @AfterEach

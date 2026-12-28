@@ -180,11 +180,12 @@ public class SkillServiceImpl implements SkillService, SkillCatalogProvider {
 
     @Override
     public byte[] exportAllAsZip() {
+        // 条数上限在 Java 侧截断：分页插件绑定 MySQL 方言且单页封顶 100，不用它；也不写 LIMIT（信创迁移的成本在方言上）
         List<SkillDO> skills = skillMapper.selectList(new LambdaQueryWrapper<SkillDO>()
-                .eq(SkillDO::getTenantId, currentTenant())
-                .eq(SkillDO::getIsDeleted, 0)
-                .orderByAsc(SkillDO::getName)
-                .last("LIMIT " + MAX_EXPORT_COUNT));
+                        .eq(SkillDO::getTenantId, currentTenant())
+                        .eq(SkillDO::getIsDeleted, 0)
+                        .orderByAsc(SkillDO::getName))
+                .stream().limit(MAX_EXPORT_COUNT).toList();
         try (ByteArrayOutputStream buffer = new ByteArrayOutputStream();
              ZipOutputStream zip = new ZipOutputStream(buffer)) {
             for (SkillDO skill : skills) {
@@ -535,15 +536,16 @@ public class SkillServiceImpl implements SkillService, SkillCatalogProvider {
 
     @Override
     public String loadContent(String name) {
-        SkillDO skill = skillMapper.selectOne(new LambdaQueryWrapper<SkillDO>()
+        // 同名同租户的启用技能只应有一条：取第一条，多出来时不让执行失败（不用 LIMIT，信创迁移的成本在方言上）
+        List<SkillDO> skills = skillMapper.selectList(new LambdaQueryWrapper<SkillDO>()
                 .eq(SkillDO::getTenantId, currentTenant())
                 .eq(SkillDO::getName, name)
                 .eq(SkillDO::getIsDeleted, 0)
-                .eq(SkillDO::getEnabled, 1)
-                .last("LIMIT 1"));
-        if (skill == null) {
+                .eq(SkillDO::getEnabled, 1));
+        if (skills.isEmpty()) {
             return null;
         }
+        SkillDO skill = skills.get(0);
         // fail-closed：技能内容被篡改（直连 DB 写入等）时按不可访问处理
         try {
             promptInjectionFilter.check(skill.getContent());

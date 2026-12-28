@@ -188,3 +188,20 @@
 - Observation: 与一组多选框互斥的"都不选"选项（`none`）要与具体工具互斥——勾选组一次交上来的是整个新数组，勾上"都不选"后数组里同时有它和原来的具体工具，要用 watcher 按上一次的状态决定留哪边；回填时只有它一项不能被归一化成空数组（空数组在后端是"全部工具"）
 - Action: `watch(selectedTools, (now, previous))` 里按 `previous` 是否含 `none` 决定结果；选项下写清两种"空"的语义。暗色主题下分隔线标题（`el-divider` 的文字）带一块深色底，属既有样式
 - Confidence: high
+
+## 2026-12-28 — Agent 表单「使用全局默认模型配置」开关 + 备选 Provider；评测历史的副行与「更多」（Q4 收尾速赢包）
+- Observation: 评测历史的副行带模型名（`deepseek-v4.1-flash-1214`，没有空格），样式写成 `overflow-wrap: anywhere`——Chromium 为了填满一行会优先把模型名从中间断开，列窄时 `break-word` 也一样；单测断言的是拼接后的文本，看不出折行
+- Action: 按内容给列宽——评测集列设成 min-width 240（1064px 容器里实际约 278px），折行落在 ` · ` 的空格上；时间列 132px 会把日期与时间拆成两行，回到 146px（从通过率 / 平均分各借 4px），总账仍 ≤ 1064px
+- Observation: `evaluation/index.vue` 的 `<style scoped>` 是纯 CSS，加了一行 `//` 注释——vitest 不编译样式、全过，Vite dev server 起来后页面报 "Unknown word word-break"、整页起不来；`form.vue` 用的是 `lang="scss"`，同样的写法没问题
+- Action: 纯 CSS 块只用 `/* */`；样式改动后要在真实进程（dev server）里打开页面看一眼，不能只跑单测
+- Observation: 开关（`inheritGlobalLlm`）控制一段带必填规则的输入框显隐——一打开开关，被隐藏的 `el-form-item` 的规则立即触发，满屏红字；`shallowMount` 里 `el-form` 的桩没有 `validate` / `clearValidate`，提交与 watcher 都抛 "is not a function"
+- Action: `el-form` 加 `:validate-on-rule-change="false"`，`watch(inheritGlobalLlm)` 后 `clearValidate()`；测试里把 `el-form` 换成带 `validate(cb)` / `clearValidate()` 的桩
+- Observation: `el-switch` 渲染出的 role=switch 元素是隐藏的 input——Playwright 的 `click()` 一直等到超时
+- Action: 给 `el-switch` 加 `data-testid`，用 `getByTestId(...).evaluate(el => el.click())` 点根元素
+- Observation: `ElMessageBox.confirm` 的取消走 reject——删除处理的 catch 如果统一提示"删除失败"，用户点取消也会看到红条
+- Action: catch 里不提示（请求拦截器已经提示过后端的拒绝原因），只有成功才 toast；「删除」在下拉里用 danger 色（`.dark` 下 `-light`）与「标记基线」区分
+- Observation: 给 `el-dropdown-item` 加的类名在元素上，页面里写的 scoped 样式却不生效——下拉菜单挂在 body 下，传送过去的菜单项拿不到本组件的 `data-v` 属性（编译出的 `.eval-actions__danger[data-v-…]` 匹配不上）；计算色读出来「删除」和「标记基线」一样，单测不管样式
+- Action: 这类选择器写成 `:global(.el-dropdown-menu__item.eval-actions__danger)`（不要求 scoped 属性），再用 `getComputedStyle` 读出两项的颜色对比 + 截图核对亮 / 暗
+- Observation: 环境还原时对 Redis 做的"前后快照 diff 为空"是空转的 PASS——两份快照都是 `redis-cli` 的一行报错（`KEYS` 被吃成 `KES`）
+- Action: 快照先看内容再 diff；改为按键清单核对（前缀 / TTL / 类型，黑名单键解码出签发时间），确认没有本次新增的键
+- Confidence: high

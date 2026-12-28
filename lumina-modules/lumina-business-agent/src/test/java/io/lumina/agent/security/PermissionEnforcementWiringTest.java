@@ -152,6 +152,7 @@ class PermissionEnforcementWiringTest {
                 {"DELETE", "/api/v1/knowledge/documents/x", "knowledge:list"},
                 {"POST", "/api/v1/knowledge-bases", "knowledge-base:list"},
                 {"DELETE", "/api/v1/evaluations/datasets/1", "evaluation:list"},
+                {"DELETE", "/api/v1/evaluations/runs/1", "evaluation:list"},
                 {"DELETE", "/api/v1/budget/rules/1", "budget:list"},
                 {"POST", "/api/v1/ab-tests", "ab-test:view"},
                 {"POST", "/api/v1/mcp/servers", "monitor:mcp"}
