@@ -61,7 +61,7 @@ class WorkflowExecutionLogCollectorTest {
                 .containsExactly("autonomy", "autonomy");
         WorkflowExecutionLogDO planRow = rows.get(1);
         assertThat(planRow.getNodeName()).isEqualTo("执行计划");
-        assertThat(planRow.getOutput()).contains("检索资料", "汇总产出", "查一下");
+        assertThat(planRow.getOutputData()).contains("检索资料", "汇总产出", "查一下");
     }
 
     @Test
@@ -109,7 +109,7 @@ class WorkflowExecutionLogCollectorTest {
         assertThat(row.getStatus()).isEqualTo("REPORT:metrics#2");
         assertThat(row.getNodeType()).isEqualTo("autonomy");
         assertThat(row.getNodeName()).isEqualTo("核心指标");
-        assertThat(row.getOutput()).contains("qps");
+        assertThat(row.getOutputData()).contains("qps");
         assertThat(row.getNodeId()).isEqualTo("auto1");
     }
 
@@ -130,7 +130,7 @@ class WorkflowExecutionLogCollectorTest {
         // RUNNING 行被正确回填为 COMPLETED（PHASE/REPORT 行不干扰 findPending 匹配）
         assertThat(captor.getAllValues()).extracting(WorkflowExecutionLogDO::getStatus)
                 .containsExactly("COMPLETED", "PHASE", "REPORT:table#1");
-        assertThat(captor.getAllValues().get(0).getOutput()).contains("完成");
+        assertThat(captor.getAllValues().get(0).getOutputData()).contains("完成");
     }
 
     @Test

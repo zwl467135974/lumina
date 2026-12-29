@@ -26,7 +26,10 @@ public class WorkflowExecutionLogDO {
     private String nodeName;
     private String status;
     private String input;
-    private String output;
+    /**
+     * 字段名与列名都不能叫 output：OUTPUT 是 JSqlParser 的保留字，租户拦截器解析不了带这一列（或这一别名）的 SQL（V76 改名）
+     */
+    private String outputData;
     private Integer durationMs;
     private String errorMessage;
     private LocalDateTime createTime;

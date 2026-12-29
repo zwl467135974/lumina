@@ -102,7 +102,7 @@ public class RunWorkflowTool implements LuminaMcpTool {
                 "definitionName", instance.getDefinitionName(),
                 "definitionVersion", instance.getDefinitionVersion(),
                 "status", instance.getStatus(),
-                "output", instance.getOutput(),
+                "output", instance.getOutputData(),
                 "errorMessage", instance.getErrorMessage(),
                 "success", !"FAILED".equals(instance.getStatus()));
     }

@@ -344,7 +344,7 @@ public class WorkflowServiceImpl implements WorkflowService {
         try {
             @SuppressWarnings("unchecked")
             java.util.Map<String, Object> savedVars = objectMapper.readValue(
-                    instance.getOutput() != null ? instance.getOutput() : "{}",
+                    instance.getOutputData() != null ? instance.getOutputData() : "{}",
                     java.util.Map.class
             );
             ctx.getVariables().putAll(savedVars);
@@ -367,9 +367,9 @@ public class WorkflowServiceImpl implements WorkflowService {
 
             if (resultCtx.getStatus() == WorkflowStatus.COMPLETED) {
                 try {
-                    instance.setOutput(objectMapper.writeValueAsString(resultCtx.getVariables()));
+                    instance.setOutputData(objectMapper.writeValueAsString(resultCtx.getVariables()));
                 } catch (Exception e) {
-                    instance.setOutput("{}");
+                    instance.setOutputData("{}");
                 }
             } else if (resultCtx.getStatus() == WorkflowStatus.FAILED) {
                 instance.setErrorMessage(resultCtx.getErrorMessage());
@@ -470,17 +470,17 @@ public class WorkflowServiceImpl implements WorkflowService {
 
             if (ctx.getStatus() == WorkflowStatus.COMPLETED) {
                 try {
-                    instance.setOutput(objectMapper.writeValueAsString(ctx.getVariables()));
+                    instance.setOutputData(objectMapper.writeValueAsString(ctx.getVariables()));
                 } catch (Exception e) {
-                    instance.setOutput("{}");
+                    instance.setOutputData("{}");
                 }
                 sendWorkflowNotification(instance, "WORKFLOW", "工作流执行完成", "INFO");
             } else if (ctx.getStatus() == WorkflowStatus.PAUSED) {
                 // PAUSED 状态也需持久化上下文变量，否则 resume 时丢失全部中间结果
                 try {
-                    instance.setOutput(objectMapper.writeValueAsString(ctx.getVariables()));
+                    instance.setOutputData(objectMapper.writeValueAsString(ctx.getVariables()));
                 } catch (Exception e) {
-                    instance.setOutput("{}");
+                    instance.setOutputData("{}");
                 }
             } else if (ctx.getStatus() == WorkflowStatus.FAILED) {
                 instance.setErrorMessage(ctx.getErrorMessage());
@@ -739,7 +739,7 @@ public class WorkflowServiceImpl implements WorkflowService {
                 planRow.setNodeName("执行计划");
                 planRow.setNodeType("autonomy");
                 planRow.setStatus("PLAN");
-                planRow.setOutput(objectMapper.writeValueAsString(
+                planRow.setOutputData(objectMapper.writeValueAsString(
                         java.util.Map.of("stages", plan.stages(), "agents", plan.agents())));
                 planRow.setCreateTime(LocalDateTime.now());
                 pending.add(planRow);
@@ -755,9 +755,9 @@ public class WorkflowServiceImpl implements WorkflowService {
                 logDO.setStatus("COMPLETED");
                 logDO.setDurationMs((int) durationMs);
                 try {
-                    logDO.setOutput(objectMapper.writeValueAsString(result));
+                    logDO.setOutputData(objectMapper.writeValueAsString(result));
                 } catch (Exception e) {
-                    logDO.setOutput(result != null ? result.toString() : "null");
+                    logDO.setOutputData(result != null ? result.toString() : "null");
                 }
             }
         }
@@ -781,7 +781,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             logDO.setNodeName("阶段 #" + event.seq());
             logDO.setNodeType("autonomy");
             logDO.setStatus("PHASE");
-            logDO.setOutput(event.title());
+            logDO.setOutputData(event.title());
             logDO.setCreateTime(LocalDateTime.now());
             pending.add(logDO);
         }
@@ -796,7 +796,7 @@ public class WorkflowServiceImpl implements WorkflowService {
             logDO.setNodeName(event.title());
             logDO.setNodeType("autonomy");
             logDO.setStatus("REPORT:" + event.type() + "#" + event.seq());
-            logDO.setOutput(event.json());
+            logDO.setOutputData(event.json());
             logDO.setCreateTime(LocalDateTime.now());
             pending.add(logDO);
         }

@@ -47,7 +47,7 @@ public class WorkflowInstanceVO implements Serializable {
                 .definitionVersion(do_.getDefinitionVersion())
                 .status(do_.getStatus())
                 .input(do_.getInput())
-                .output(do_.getOutput())
+                .output(do_.getOutputData())
                 .errorMessage(do_.getErrorMessage())
                 .currentNodeId(do_.getCurrentNodeId())
                 .createBy(do_.getCreateBy())

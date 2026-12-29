@@ -47,7 +47,7 @@ public class WorkflowExecutionLogVO implements Serializable {
                 .nodeName(do_.getNodeName())
                 .status(do_.getStatus())
                 .input(do_.getInput())
-                .output(do_.getOutput())
+                .output(do_.getOutputData())
                 .durationMs(do_.getDurationMs())
                 .errorMessage(do_.getErrorMessage())
                 .createTime(do_.getCreateTime())

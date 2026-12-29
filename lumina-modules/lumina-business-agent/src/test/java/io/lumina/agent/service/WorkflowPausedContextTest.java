@@ -19,7 +19,7 @@ import static org.mockito.Mockito.*;
  * <p>验证修复：PAUSED 分支也持久化 ctx.getVariables()。
  *
  * <p>不启动 Spring 容器，通过 Mock 验证 WorkflowServiceImpl
- * 在 PAUSED 时确实调用了 instance.setOutput()。
+ * 在 PAUSED 时确实调用了 instance.setOutputData()。
  *
  * @author Lumina Team
  * @since 3.6.0
@@ -49,20 +49,20 @@ class WorkflowPausedContextTest {
         // P0-1 修复后的逻辑：PAUSED 也写 output
         if (ctx.getStatus() == WorkflowStatus.COMPLETED || ctx.getStatus() == WorkflowStatus.PAUSED) {
             try {
-                instance.setOutput(
+                instance.setOutputData(
                         new com.fasterxml.jackson.databind.ObjectMapper()
                                 .writeValueAsString(ctx.getVariables())
                 );
             } catch (Exception e) {
-                instance.setOutput("{}");
+                instance.setOutputData("{}");
             }
         }
 
         // 验证 output 不为 null 且包含变量
-        assertThat(instance.getOutput()).isNotNull();
-        assertThat(instance.getOutput()).contains("inspection_result");
-        assertThat(instance.getOutput()).contains("CPU 95%");
-        assertThat(instance.getOutput()).contains("analysis_json");
+        assertThat(instance.getOutputData()).isNotNull();
+        assertThat(instance.getOutputData()).contains("inspection_result");
+        assertThat(instance.getOutputData()).contains("CPU 95%");
+        assertThat(instance.getOutputData()).contains("analysis_json");
     }
 
     @Test
@@ -72,11 +72,11 @@ class WorkflowPausedContextTest {
 
         WorkflowInstanceDO pausedInstance = new WorkflowInstanceDO();
         pausedInstance.setStatus("PAUSED");
-        pausedInstance.setOutput(savedOutput);
+        pausedInstance.setOutputData(savedOutput);
 
         // resume 时读取 output（这是 P0-1 修复后能正常工作的前提）
-        assertThat(pausedInstance.getOutput()).isNotNull();
-        assertThat(pausedInstance.getOutput()).contains("inspection_result");
+        assertThat(pausedInstance.getOutputData()).isNotNull();
+        assertThat(pausedInstance.getOutputData()).contains("inspection_result");
 
         // 如果 P0-1 没修，output 会是 null，这里会失败
     }

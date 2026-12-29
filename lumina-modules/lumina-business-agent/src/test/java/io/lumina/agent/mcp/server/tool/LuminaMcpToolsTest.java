@@ -397,7 +397,7 @@ class LuminaMcpToolsTest {
         instance.setDefinitionName("日报");
         instance.setDefinitionVersion(3);
         instance.setStatus(status);
-        instance.setOutput("{\"summary\":\"ok\"}");
+        instance.setOutputData("{\"summary\":\"ok\"}");
         return instance;
     }
 }
