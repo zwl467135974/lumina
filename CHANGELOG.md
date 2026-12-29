@@ -45,6 +45,11 @@
   评测图表的 tooltip 把分类名拼进 HTML（存储型 XSS，补 `escapeHtml`）
 - **CI**（`.github/workflows/ci.yml`）：前端 job 改为 Lint → Stylelint → Build → Test，Node 22（ESLint 10 与 postcss-html 2 的下限）；
   `engines.node` 提到 `>=22.12.0`，README / 快速开始 / 教程里的 Node 版本同步
+- **Security Scan 的定时任务一直是红的**（`schedule` 触发、扫全量历史；push 触发只扫新提交，所以之前看不出来）：Gitleaks 对 28 处
+  报了泄漏——逐条看过，全部是单测里的假密钥 / 假 appSecret、测试 profile 的固定 `secret-key`、`docker-compose.yml` 里 Nacos 文档的
+  公开示例 token、教程占位符（`sk-…-lumina-token`），以及已删除文档（`docs/guides`、`TESTING.md` 旧版本）里开发期登录拿到的
+  admin JWT（旧格式没有 `exp`，当前的 `validateToken` 直接判无效）。加 `.gitleaksignore` 逐条豁免（指纹原样取自日志，按类别注释），
+  定时任务恢复为绿，新提交里的真密钥仍会被拦。真实密钥泄漏的处理是轮换 + 清理历史，不是加豁免
 - **验证**：`pnpm lint` 0、`pnpm stylelint` 0、`vue-tsc` 0、`pnpm test` 61 个文件 / 571 个用例、`pnpm build` 通过、
   `pnpm audit` 无漏洞、`pnpm install --frozen-lockfile` 通过（与 CI 同步骤）
 - **行为变化**：Node 下限 22.12；`LumTablePanel` 的 `searchModel` / `pagination` 改为 `v-model` 绑定（10 个列表页随之调整）；

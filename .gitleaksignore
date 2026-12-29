@@ -1,0 +1,43 @@
+# Gitleaks 的逐条豁免（指纹 = 提交:文件:规则:行，原样取自 Security Scan 的日志）
+#
+# 为什么要这个文件：Security Scan 的定时任务扫全量历史（fetch-depth: 0），push 触发只扫新提交——
+# 下面这些历史提交里的测试夹具 / 占位符让定时任务每天都红，新提交里再出现真密钥反而没人看。
+# 每一条都逐个看过：全部是假值或已经失效的开发期凭据，没有真实密钥。
+# 新增豁免前先确认那一行确实不是真密钥；真实密钥泄漏要轮换密钥并清理历史，不是加豁免。
+#
+# 测试夹具：单测里的假密钥 / 假 appSecret（test-secret-key…、sec_0123…、encrypt-key-0123…）
+116ea8091281b537ecb2b7b3f19c0c67c9d979b9:lumina-modules/lumina-business-agent/src/test/java/io/lumina/agent/service/impl/WebhookTriggerServiceImplTest.java:generic-api-key:53
+2a4e7509ed13613887818a0d8cec18cb3728e867:lumina-common/src/test/java/io/lumina/common/util/JwtUtilTest.java:generic-api-key:23
+42527378bc07fd227cbb793faeb192e4f6e3a365:lumina-frontend/src/views/cost/__tests__/index.test.ts:generic-api-key:129
+5e9f4d0a9b99a2ae51d2b33e12211e584b518fa2:lumina-modules/lumina-business-notification/src/test/resources/application-test.yml:generic-api-key:77
+854ea31fd4a9fbae850e24f4fde65cc268f6873a:lumina-modules/lumina-business-base/src/test/resources/application-test.yml:generic-api-key:26
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-frontend/src/views/channel/__tests__/channel-form.test.ts:generic-api-key:63
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-frontend/src/views/channel/__tests__/channel-form.test.ts:generic-api-key:73
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-frontend/src/views/channel/__tests__/channel-form.test.ts:generic-api-key:75
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-frontend/src/views/channel/__tests__/index.test.ts:generic-api-key:187
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-frontend/src/views/channel/__tests__/index.test.ts:generic-api-key:229
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-frontend/src/views/channel/__tests__/index.test.ts:generic-api-key:235
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-modules/lumina-business-agent/src/test/java/io/lumina/agent/channel/ChannelCryptoTest.java:generic-api-key:30
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-modules/lumina-business-agent/src/test/java/io/lumina/agent/channel/DingTalkChannelTest.java:generic-api-key:46
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-modules/lumina-business-agent/src/test/java/io/lumina/agent/channel/FeishuChannelTest.java:generic-api-key:50
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-modules/lumina-business-agent/src/test/java/io/lumina/agent/service/impl/InboundChannelServiceImplTest.java:generic-api-key:246
+8a57f021aa329a88c609733320a36dc1f7c72ead:lumina-modules/lumina-business-agent/src/test/java/io/lumina/agent/service/impl/InboundChannelServiceImplTest.java:generic-api-key:67
+d506e18ab9631f329ccfcf177e408002bba5e254:lumina-modules/lumina-business-base/src/test/resources/application-test.yml:generic-api-key:52
+ec2764f3d7431fc4c542df9431a079d096689fe5:lumina-modules/lumina-business-agent/src/test/resources/application-test.yml:generic-api-key:75
+
+# docker-compose.yml：NACOS_AUTH_TOKEN 的默认值是 Nacos 文档里的公开示例值
+60bc95a0d599f76529c3d0d1dab8aa5c874edc94:docker-compose.yml:generic-api-key:66
+
+# 教程里的占位符（sk-…-lumina-token）与 curl 示例
+0e7a5b997dfddfcc8917fa84d23d0185781b0996:tutorials/stage-4-ai-agent/F03-openai-compat.md:curl-auth-header:100
+
+# 已删除的文档（docs/guides、TESTING.md 旧版本）：开发期登录拿到的 admin JWT——旧格式没有 exp，当前的 validateToken 直接判无效；
+2d36d1d2d1c56fcb598bc6a379cbe803334b9c7e:TESTING.md:generic-api-key:147
+35251f1733acf796d666a8e40492ef8fa5a12b7b:docs/guides/核心功能实施总结.md:curl-auth-header:448
+35251f1733acf796d666a8e40492ef8fa5a12b7b:docs/guides/核心功能实施总结.md:curl-auth-header:452
+35251f1733acf796d666a8e40492ef8fa5a12b7b:docs/guides/核心功能实施总结.md:curl-auth-header:456
+35251f1733acf796d666a8e40492ef8fa5a12b7b:docs/guides/核心功能实施总结.md:curl-auth-header:473
+35251f1733acf796d666a8e40492ef8fa5a12b7b:docs/guides/核心功能实施总结.md:generic-api-key:439
+35251f1733acf796d666a8e40492ef8fa5a12b7b:docs/guides/问题修复总结.md:generic-api-key:239
+35251f1733acf796d666a8e40492ef8fa5a12b7b:docs/guides/问题修复总结.md:generic-api-key:253
+
