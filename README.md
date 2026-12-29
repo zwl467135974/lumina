@@ -277,7 +277,7 @@ docker compose -f docker-compose-standalone.yml up
 
 ##### 前端环境
 
-- **Node.js 20+** - [下载](https://nodejs.org/)
+- **Node.js 22.12+（或 24）** - [下载](https://nodejs.org/)
 - **pnpm 8+** (推荐) 或 npm 9+ / yarn 1.22+ - [下载](https://pnpm.io/)
 
 #### 安装步骤

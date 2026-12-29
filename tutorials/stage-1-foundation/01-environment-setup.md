@@ -22,7 +22,7 @@
 |------|----------|-----------|
 | **JDK 21+** | 必须 ≥ 21 | 后端是 Java 21 写的，低版本编译不了 |
 | **Maven 3.9+** | 必须 ≥ 3.9 | Java 项目的依赖管理和构建工具 |
-| **Node.js 20+** | 必须 ≥ 18（推荐 20+） | 前端项目运行环境 |
+| **Node.js 22.12+** | 必须 ≥ 22.12（推荐 22 LTS 或 24） | 前端项目运行环境 |
 | **pnpm 8+** | 必须 ≥ 8 | 前端包管理器（比 npm 快） |
 | **Docker** | 推荐 | 一键起 MySQL + Redis，省去手动装数据库 |
 | **IntelliJ IDEA** | 推荐（Community 免费） | Java 开发最好用的 IDE |
@@ -132,7 +132,7 @@ sudo apt install maven  # Ubuntu
 
 ---
 
-### 3. Node.js 20+ 和 pnpm（前端必备）
+### 3. Node.js 22.12+ 和 pnpm（前端必备）
 
 #### 为什么前端要装 Node？
 
@@ -140,11 +140,11 @@ sudo apt install maven  # Ubuntu
 
 #### 安装 Node.js
 
-去 [Node.js 官网](https://nodejs.org/) 下载 LTS 版（≥ 20），安装即可。
+去 [Node.js 官网](https://nodejs.org/) 下载 LTS 版（22.12 及以上，或 24），安装即可。
 
 验证：
 ```bash
-node -v   # v20.x.x
+node -v   # v22.x.x（≥ 22.12）
 npm -v    # 10.x.x
 ```
 
@@ -269,7 +269,7 @@ Lumina 是 AI 平台，要调大模型 API，所以你需要一个 API Key。
 ```bash
 java -version          # 21.x.x ✓
 mvn -version           # 3.9.x  ✓
-node -v                # 20.x.x ✓
+node -v                # 22.x.x ✓（≥ 22.12）
 pnpm -v                # 8.x.x  ✓
 docker --version       # 任何版本 ✓
 git --version          # 任何版本 ✓

@@ -6,7 +6,7 @@
 - **MySQL 8.0+** (running on localhost:3306)
 - **Redis 7.0+** (running on localhost:6379)
 - **Maven 3.9+**
-- **Node.js 20+** with **pnpm**
+- **Node.js 22.12+ (or 24)** with **pnpm**
 
 ## 1. Database Setup
 

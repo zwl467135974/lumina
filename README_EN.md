@@ -170,7 +170,7 @@ See [Standalone Deployment Guide](docs/zh/deployment/standalone部署.md).
 
 - **JDK 21+** + **Maven 3.9+** + **MySQL 8.0+** + **Redis 7.0+**
 - **Nacos 3.1.1+** (**required**: service discovery + config center)
-- **Node.js 20+** + **pnpm** (frontend)
+- **Node.js 22.12+ (or 24)** + **pnpm** (frontend)
 
 #### Steps
 

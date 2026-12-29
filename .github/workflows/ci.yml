@@ -1,4 +1,4 @@
-# Lumina CI - 编译 + 测试 + 前端构建
+# Lumina CI - 编译 + 测试 + 前端（ESLint / Stylelint / 构建 / 单测）
 # 触发：Push 到 master / PR
 name: CI
 
@@ -77,15 +77,16 @@ jobs:
 
   # ========== 前端：TypeScript 类型检查 + Vite 构建 ==========
   frontend:
-    name: Frontend Build
+    name: Frontend Lint, Build & Test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
+      # 22 LTS：ESLint 10 与 postcss-html 2 的下限（22.12 / 22.13），Node 20 已停止维护
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install pnpm
         run: npm install -g pnpm@10
@@ -93,6 +94,14 @@ jobs:
       - name: Install Dependencies
         working-directory: lumina-frontend
         run: pnpm install --frozen-lockfile
+
+      - name: ESLint
+        working-directory: lumina-frontend
+        run: pnpm lint
+
+      - name: Stylelint
+        working-directory: lumina-frontend
+        run: pnpm stylelint
 
       - name: Type Check & Build
         working-directory: lumina-frontend
