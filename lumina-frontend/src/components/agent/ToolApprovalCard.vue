@@ -225,6 +225,7 @@ defineExpose({ state })
 
   .is-approved & { color: var(--lumina-success); }
   .is-rejected & { color: var(--lumina-danger); }
+
   .is-timeout &,
   .is-unavailable &,
   .is-expired &,

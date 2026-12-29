@@ -417,11 +417,27 @@ onMounted(() => {
 
 <style scoped>
 .trigger-page { padding: 0; }
-.mono-text { font-family: var(--lumina-font-mono); color: var(--lumina-text-secondary); }
-.form-tip { font-size: 12px; color: var(--lumina-text-secondary); line-height: 1.5; margin-top: 4px; }
-.pagination-wrapper { margin-top: 16px; display: flex; justify-content: flex-end; }
+
+.mono-text {
+  font-family: var(--lumina-font-mono);
+  color: var(--lumina-text-secondary);
+}
+
+.form-tip {
+  font-size: 12px;
+  color: var(--lumina-text-secondary);
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
+.pagination-wrapper {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
 
 .credential-alert { margin-bottom: 16px; }
+
 .credential-row {
   display: flex;
   align-items: center;
@@ -431,7 +447,13 @@ onMounted(() => {
   background: var(--lumina-bg-elevated);
   border-radius: 6px;
 }
-.credential-label { flex-shrink: 0; color: var(--lumina-text-secondary); font-size: 12px; }
+
+.credential-label {
+  flex-shrink: 0;
+  color: var(--lumina-text-secondary);
+  font-size: 12px;
+}
+
 .credential-value {
   flex: 1;
   min-width: 0;
@@ -441,6 +463,7 @@ onMounted(() => {
   color: var(--lumina-text-primary);
 }
 .signature-hint { margin-top: 8px; }
+
 .signing-example {
   margin: 8px 0 0;
   padding: 10px 12px;
@@ -459,6 +482,7 @@ onMounted(() => {
   :deep(.el-table) {
     font-size: 12px;
   }
+
   .credential-row {
     flex-wrap: wrap;
   }

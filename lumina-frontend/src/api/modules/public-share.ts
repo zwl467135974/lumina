@@ -5,6 +5,7 @@
  * 所有错误以 PublicShareHttpError 返回给页面展示（链接失效/停用/过期/限频）。
  */
 import { fetchEventSource } from '@microsoft/fetch-event-source'
+import { t } from '@/utils/i18n'
 
 export interface PublicShareInfo {
   name: string
@@ -41,15 +42,15 @@ const baseURL = () => import.meta.env.VITE_API_BASE_URL || ''
 async function readErrorMessage(response: Response): Promise<string> {
   try {
     const text = await response.text()
-    if (!text) return `请求失败（${response.status}）`
+    if (!text) return t('publicShare.requestFailed', { status: response.status })
     try {
       const body = JSON.parse(text) as { msg?: string; message?: string }
-      return body.msg || body.message || `请求失败（${response.status}）`
+      return body.msg || body.message || t('publicShare.requestFailed', { status: response.status })
     } catch {
       return text
     }
   } catch {
-    return `请求失败（${response.status}）`
+    return t('publicShare.requestFailed', { status: response.status })
   }
 }
 
@@ -64,14 +65,14 @@ export async function getPublicShareInfo(token: string): Promise<PublicShareInfo
       headers: { Accept: 'application/json' }
     })
   } catch {
-    throw new PublicShareHttpError(0, '网络连接失败，请稍后重试')
+    throw new PublicShareHttpError(0, t('publicShare.networkError'))
   }
   if (!response.ok) {
     throw new PublicShareHttpError(response.status, await readErrorMessage(response))
   }
   const body = (await response.json()) as { code?: number; msg?: string; data?: PublicShareInfo }
   if (body.code !== 200) {
-    throw new PublicShareHttpError(body.code || 500, body.msg || '请求失败')
+    throw new PublicShareHttpError(body.code || 500, body.msg || t('common.requestFailed'))
   }
   return body.data as PublicShareInfo
 }

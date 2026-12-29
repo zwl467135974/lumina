@@ -3,7 +3,7 @@
     <PageHeader :title="t('system.menu.title')" :description="t('system.menu.description')" />
 
     <el-card shadow="never">
-      <div style="margin-bottom: 16px; display: flex; gap: 8px">
+      <div class="menu-toolbar">
         <el-button v-permission="'system:permission:create'" type="primary" @click="handleCreate(null)">
           <el-icon><Plus /></el-icon>
           {{ t('system.menu.addTop') }}
@@ -13,12 +13,11 @@
       </div>
 
       <el-table
-        :data="menuTree"
         v-loading="loading"
+        :data="menuTree"
         row-key="permissionId"
         :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
         :default-expand-all="false"
-        ref="tableRef"
         stripe
       >
         <el-table-column prop="permissionName" :label="t('system.menu.name')" width="200" />
@@ -28,12 +27,19 @@
             <span v-else>-</span>
           </template>
         </el-table-column>
-        <el-table-column prop="resourcePath" :label="t('system.menu.path')" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="path" :label="t('system.menu.path')" min-width="180" show-overflow-tooltip />
         <el-table-column prop="sortOrder" :label="t('system.menu.sort')" width="80" />
-        <el-table-column prop="status" :label="t('common.status')" width="80">
+        <el-table-column prop="visible" :label="t('system.menu.visible')" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.visible === 1 ? 'success' : 'info'" size="small">
+              {{ row.visible === 1 ? t('system.menu.shown') : t('system.menu.hidden') }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="status" :label="t('common.status')" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
-              {{ row.status === 1 ? t('common.enable') : t('common.disable') }}
+              {{ row.status === 1 ? t('common.enabled') : t('common.disabled') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -49,24 +55,28 @@
 
     <!-- 创建/编辑对话框 -->
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="600px" @close="handleDialogClose">
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="100px">
+      <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
         <el-form-item :label="t('system.menu.parentMenu')">
-          <el-input :model-value="formData.parentName" disabled />
+          <el-input :model-value="parentName" disabled />
         </el-form-item>
         <el-form-item :label="t('system.menu.name')" prop="permissionName" required>
           <el-input v-model="formData.permissionName" :placeholder="t('system.menu.namePlaceholder')" />
         </el-form-item>
+        <el-form-item :label="t('system.menu.code')" prop="permissionCode" required>
+          <!-- 后端更新接口不改编码：编辑时只读 -->
+          <el-input v-model="formData.permissionCode" :placeholder="t('system.menu.permissionPlaceholder')" :disabled="isEdit" />
+        </el-form-item>
         <el-form-item :label="t('system.menu.icon')" prop="icon">
           <el-input v-model="formData.icon" :placeholder="t('system.menu.iconPlaceholder')" />
         </el-form-item>
-        <el-form-item :label="t('system.menu.path')" prop="resourcePath">
-          <el-input v-model="formData.resourcePath" :placeholder="t('system.menu.pathPlaceholder')" />
-        </el-form-item>
-        <el-form-item :label="t('system.menu.code')" prop="permissionCode" required>
-          <el-input v-model="formData.permissionCode" :placeholder="t('system.menu.permissionPlaceholder')" />
+        <el-form-item :label="t('system.menu.path')" prop="path">
+          <el-input v-model="formData.path" :placeholder="t('system.menu.pathPlaceholder')" />
         </el-form-item>
         <el-form-item :label="t('system.menu.sort')" prop="sortOrder">
           <el-input-number v-model="formData.sortOrder" :min="0" :max="999" />
+        </el-form-item>
+        <el-form-item :label="t('system.menu.visible')">
+          <el-switch v-model="formData.visible" :active-value="1" :inactive-value="0" />
         </el-form-item>
         <el-form-item :label="t('common.status')">
           <el-switch v-model="formData.status" :active-value="1" :inactive-value="0" />
@@ -74,7 +84,7 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="handleSubmit" :loading="saving">{{ t('common.ok') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSubmit">{{ t('common.ok') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -98,19 +108,18 @@ const loading = ref(false)
 const tableRef = ref()
 const menuTree = ref<PermissionVO[]>([])
 
+/** 菜类型的权限（后端 permission_type：1-菜单，2-按钮，3-接口） */
+const PERMISSION_TYPE_MENU = 1
+
 const loadData = async () => {
   loading.value = true
   try {
     const res = await getPermissionTree()
-    const filterMenu = (items: PermissionVO[]): PermissionVO[] => {
-      return items
-        .filter(item => item.type === 1)
-        .map(item => ({
-          ...item,
-          children: item.children ? filterMenu(item.children) : []
-        }))
-    }
-    menuTree.value = filterMenu(res.data || [])
+    const filterMenus = (items: PermissionVO[]): PermissionVO[] =>
+      items
+        .filter(item => item.permissionType === PERMISSION_TYPE_MENU)
+        .map(item => ({ ...item, children: item.children ? filterMenus(item.children) : [] }))
+    menuTree.value = filterMenus(res.data || [])
   } catch {
     menuTree.value = []
   } finally {
@@ -118,12 +127,6 @@ const loadData = async () => {
   }
 }
 
-const expandAll = () => {
-  toggleAll(true)
-}
-const collapseAll = () => {
-  toggleAll(false)
-}
 const toggleAll = (expand: boolean) => {
   const toggle = (data: PermissionVO[]) => {
     data.forEach(item => {
@@ -133,26 +136,55 @@ const toggleAll = (expand: boolean) => {
   }
   toggle(menuTree.value)
 }
+const expandAll = () => toggleAll(true)
+const collapseAll = () => toggleAll(false)
 
 // Dialog
 const dialogVisible = ref(false)
 const dialogTitle = ref('')
 const isEdit = ref(false)
 const editingId = ref<number | null>(null)
+const parentId = ref(0)
+const parentName = ref('')
 const formRef = ref<FormInstance>()
 const saving = ref(false)
 
-const formData = reactive({
-  parentId: 0,
-  parentName: '',
+interface MenuFormData {
+  permissionName: string
+  permissionCode: string
+  icon: string
+  path: string
+  sortOrder: number
+  /** 0-隐藏，1-可见（侧边栏是否显示） */
+  visible: number
+  /** 0-禁用，1-启用 */
+  status: number
+}
+
+const emptyForm = (): MenuFormData => ({
   permissionName: '',
   permissionCode: '',
   icon: '',
-  resourcePath: '',
+  path: '',
   sortOrder: 99,
-  status: 1,
-  type: 1
+  visible: 1,
+  status: 1
 })
+
+/** 按权限 ID 找菜单名（编辑框里显示"上级菜单是谁"） */
+const findMenuName = (id?: number): string => {
+  const walk = (nodes: PermissionVO[]): string => {
+    for (const node of nodes) {
+      if (node.permissionId === id) return node.permissionName
+      const hit = node.children ? walk(node.children) : ''
+      if (hit) return hit
+    }
+    return ''
+  }
+  return id ? walk(menuTree.value) : ''
+}
+
+const formData = reactive<MenuFormData>(emptyForm())
 
 const formRules: FormRules = {
   permissionName: [{ required: true, message: t('system.menu.nameRequired'), trigger: 'blur' }],
@@ -163,15 +195,9 @@ const handleCreate = (parent: PermissionVO | null) => {
   dialogTitle.value = t('system.menu.create')
   isEdit.value = false
   editingId.value = null
-  formData.parentId = parent?.permissionId || 0
-  formData.parentName = parent?.permissionName || t('system.menu.topLevel')
-  formData.permissionName = ''
-  formData.permissionCode = ''
-  formData.icon = ''
-  formData.resourcePath = ''
-  formData.sortOrder = 99
-  formData.status = 1
-  formData.type = 1
+  parentId.value = parent?.permissionId || 0
+  parentName.value = parent?.permissionName || t('system.menu.topLevel')
+  Object.assign(formData, emptyForm())
   dialogVisible.value = true
 }
 
@@ -179,15 +205,17 @@ const handleEdit = (row: PermissionVO) => {
   dialogTitle.value = t('system.menu.edit')
   isEdit.value = true
   editingId.value = row.permissionId
-  formData.parentId = row.parentId || 0
-  formData.parentName = t('system.menu.topLevel')
-  formData.permissionName = row.permissionName
-  formData.permissionCode = row.permissionCode
-  formData.icon = row.icon || ''
-  formData.resourcePath = row.resourcePath || ''
-  formData.sortOrder = row.sortOrder || 99
-  formData.status = row.status ?? 1
-  formData.type = 1
+  parentId.value = row.parentId || 0
+  parentName.value = findMenuName(row.parentId) || t('system.menu.topLevel')
+  Object.assign(formData, emptyForm(), {
+    permissionName: row.permissionName,
+    permissionCode: row.permissionCode,
+    icon: row.icon || '',
+    path: row.path || '',
+    sortOrder: row.sortOrder ?? 99,
+    visible: row.visible ?? 1,
+    status: row.status ?? 1
+  })
   dialogVisible.value = true
 }
 
@@ -198,10 +226,26 @@ const handleSubmit = async () => {
     saving.value = true
     try {
       if (isEdit.value && editingId.value) {
-        await updatePermission(editingId.value, formData as any)
+        await updatePermission(editingId.value, {
+          permissionName: formData.permissionName,
+          path: formData.path || undefined,
+          icon: formData.icon || undefined,
+          sortOrder: formData.sortOrder,
+          visible: formData.visible,
+          status: formData.status
+        })
         ElMessage.success(t('common.updateSuccess'))
       } else {
-        await createPermission(formData as any)
+        await createPermission({
+          parentId: parentId.value,
+          permissionCode: formData.permissionCode,
+          permissionName: formData.permissionName,
+          permissionType: PERMISSION_TYPE_MENU,
+          path: formData.path || undefined,
+          icon: formData.icon || undefined,
+          sortOrder: formData.sortOrder,
+          visible: formData.visible
+        })
         ElMessage.success(t('common.createSuccess'))
       }
       dialogVisible.value = false
@@ -236,3 +280,11 @@ const handleDelete = async (row: PermissionVO) => {
 
 onMounted(() => loadData())
 </script>
+
+<style scoped>
+.menu-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+</style>

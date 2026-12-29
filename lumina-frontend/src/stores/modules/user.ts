@@ -27,7 +27,7 @@ export const useUserStore = defineStore('user', () => {
     token.value = res.data.token
     setToken(res.data.token)
     // 后端 LoginVO 是扁平结构（roles/permissions 在顶层），直接作为 userInfo
-    userInfo.value = res.data as any
+    userInfo.value = res.data
     await loadMenus()
   }
 

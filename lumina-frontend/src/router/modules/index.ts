@@ -7,7 +7,7 @@ import type { AppRouteRecordRaw } from '@/types/router'
 export const basicRoutes: AppRouteRecordRaw[] = [
   {
     path: '/login',
-    name: 'Login',
+    name: 'LoginPage',
     component: () => import('@/views/login/index.vue'),
     meta: {
       title: '登录',
@@ -34,7 +34,7 @@ export const basicRoutes: AppRouteRecordRaw[] = [
   },
   {
     path: '/401',
-    name: 'Unauthorized',
+    name: 'UnauthorizedPage',
     component: () => import('@/views/error/401.vue'),
     meta: {
       title: '未授权',
@@ -69,7 +69,7 @@ export const basicRoutes: AppRouteRecordRaw[] = [
 export const agentRoutes: AppRouteRecordRaw[] = [
   {
     path: '/',
-    name: 'Dashboard',
+    name: 'DashboardOverview',
     component: () => import('@/views/dashboard/index.vue'),
     meta: {
       title: '仪表盘',
@@ -184,7 +184,7 @@ export const agentRoutes: AppRouteRecordRaw[] = [
 export const systemRoutes: AppRouteRecordRaw[] = [
   {
     path: '/profile',
-    name: 'Profile',
+    name: 'UserProfile',
     component: () => import('@/views/profile/index.vue'),
     meta: {
       title: '个人中心',
@@ -329,7 +329,7 @@ export const systemRoutes: AppRouteRecordRaw[] = [
 export const knowledgeRoutes: AppRouteRecordRaw[] = [
   {
     path: '/knowledge',
-    name: 'Knowledge',
+    name: 'KnowledgeBase',
     component: () => import('@/views/knowledge/index.vue'),
     meta: {
       title: '知识库',
@@ -446,7 +446,7 @@ export const workflowRoutes: AppRouteRecordRaw[] = [
 export const promptRoutes: AppRouteRecordRaw[] = [
   {
     path: '/prompt',
-    name: 'Prompt',
+    name: 'PromptManagement',
     component: () => import('@/views/prompt/index.vue'),
     meta: {
       title: 'Prompt 管理',
@@ -462,7 +462,7 @@ export const promptRoutes: AppRouteRecordRaw[] = [
 export const skillRoutes: AppRouteRecordRaw[] = [
   {
     path: '/skill',
-    name: 'Skill',
+    name: 'SkillManagement',
     component: () => import('@/views/skill/index.vue'),
     meta: {
       title: '技能管理',
@@ -478,7 +478,7 @@ export const skillRoutes: AppRouteRecordRaw[] = [
 export const shareRoutes: AppRouteRecordRaw[] = [
   {
     path: '/share',
-    name: 'Share',
+    name: 'ShareCenter',
     component: () => import('@/views/share/index.vue'),
     meta: {
       title: '分享中心',
@@ -494,7 +494,7 @@ export const shareRoutes: AppRouteRecordRaw[] = [
 export const costRoutes: AppRouteRecordRaw[] = [
   {
     path: '/cost',
-    name: 'Cost',
+    name: 'CostDashboard',
     component: () => import('@/views/cost/index.vue'),
     meta: {
       title: '成本仪表盘',
@@ -510,7 +510,7 @@ export const costRoutes: AppRouteRecordRaw[] = [
 export const budgetRoutes: AppRouteRecordRaw[] = [
   {
     path: '/budget',
-    name: 'Budget',
+    name: 'BudgetManagement',
     component: () => import('@/views/budget/index.vue'),
     meta: {
       title: '预算管理',
@@ -526,7 +526,7 @@ export const budgetRoutes: AppRouteRecordRaw[] = [
 export const evaluationRoutes: AppRouteRecordRaw[] = [
   {
     path: '/evaluation',
-    name: 'Evaluation',
+    name: 'EvaluationCenter',
     component: () => import('@/views/evaluation/index.vue'),
     meta: {
       title: 'Agent 评估',

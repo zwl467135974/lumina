@@ -12,7 +12,7 @@
     />
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
       :data="list"
       :loading="loading"
       :search-fields="searchFields"
@@ -90,7 +90,7 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="handleSave" :loading="saving">{{ t('common.save') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSave">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
 
@@ -142,6 +142,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'SkillManagement' })
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -161,6 +163,8 @@ import {
   type SkillDTO,
   type SkillImportResult
 } from '@/api/modules/skill'
+import { errorMessage, serverMessage } from '@/utils/error'
+import { formatDate as formatDateTime } from '@/utils/format'
 
 const { t } = useI18n()
 
@@ -188,7 +192,7 @@ const searchFields = computed<SearchField[]>(() => [
 
 const dialogTitle = computed(() => (editingId.value ? t('skill.edit') : t('skill.create')))
 
-const formatDate = (val?: string) => (val ? new Date(val).toLocaleString() : '-')
+const formatDate = (val?: string) => (val ? formatDateTime(val) : '-')
 
 const scanTagType = (s?: string) =>
   ({ PASSED: 'success', FLAGGED: 'warning', REJECTED: 'danger', NONE: 'info' }[s ?? 'NONE'] || 'info')
@@ -220,7 +224,7 @@ async function loadList() {
   try {
     const res = await listSkills({ name: queryForm.name || undefined, pageSize: 100 })
     list.value = res.data || []
-  } catch (e) {
+  } catch {
     ElMessage.error(t('common.loadFailed'))
   } finally {
     loading.value = false
@@ -265,8 +269,8 @@ async function handleSave() {
     ElMessage.success(t('common.saveSuccess'))
     dialogVisible.value = false
     loadList()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   } finally {
     saving.value = false
   }
@@ -277,8 +281,8 @@ async function handleToggle(row: SkillVO) {
     await setSkillEnabled(row.id, !row.enabled)
     ElMessage.success(t('common.saveSuccess'))
     loadList()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   }
 }
 
@@ -305,8 +309,8 @@ async function handleImport(option: { file: File }) {
     const bad = res.data?.rejected?.length ?? 0
     ElMessage.success(t('skill.importDone', { ok, bad }))
     loadList()
-  } catch (e: any) {
-    ElMessage.error(e?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) ?? t('common.saveFailed'))
   }
 }
 
@@ -326,20 +330,20 @@ function triggerDownload(blob: Blob, filename: string) {
 
 async function handleExport(row: SkillVO) {
   try {
-    const res: any = await exportSkill(row.id)
-    triggerDownload(res.data as Blob, `${row.name}.SKILL.md`)
-  } catch (e: any) {
-    ElMessage.error(e?.message ?? t('common.saveFailed'))
+    const res = await exportSkill(row.id)
+    triggerDownload(res.data, `${row.name}.SKILL.md`)
+  } catch (e) {
+    ElMessage.error(errorMessage(e) ?? t('common.saveFailed'))
   }
 }
 
 async function handleExportAll() {
   exportingAll.value = true
   try {
-    const res: any = await exportAllSkills()
-    triggerDownload(res.data as Blob, 'lumina-skills.zip')
-  } catch (e: any) {
-    ElMessage.error(e?.message ?? t('common.saveFailed'))
+    const res = await exportAllSkills()
+    triggerDownload(res.data, 'lumina-skills.zip')
+  } catch (e) {
+    ElMessage.error(errorMessage(e) ?? t('common.saveFailed'))
   } finally {
     exportingAll.value = false
   }
@@ -351,8 +355,8 @@ async function handleRescan(row: SkillVO) {
     const status = res.data?.scanStatus ?? 'NONE'
     ElMessage.success(`${t('skill.rescanDone')}: ${scanText(status)}`)
     loadList()
-  } catch (e: any) {
-    ElMessage.error(e?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) ?? t('common.saveFailed'))
   }
 }
 

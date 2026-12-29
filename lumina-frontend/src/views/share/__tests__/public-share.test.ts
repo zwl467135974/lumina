@@ -3,7 +3,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const stream = vi.hoisted(() => ({ callbacks: null as unknown, abort: vi.fn() }))
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
+  useI18n: () => ({ t: (key: string) => key }) }))
 
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { token: 'tok-1' } })

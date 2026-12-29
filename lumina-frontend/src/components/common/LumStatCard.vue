@@ -26,7 +26,9 @@ interface Props {
 }
 
 withDefaults(defineProps<Props>(), {
+  icon: '',
   color: 'primary',
+  suffix: '',
   clickable: false
 })
 

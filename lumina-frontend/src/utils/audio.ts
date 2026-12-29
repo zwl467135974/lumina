@@ -7,12 +7,12 @@
 
 /** AudioContext 类型兼容（Safari 前缀） */
 function createAudioContext(sampleRate: number): AudioContext {
-  const Ctor = window.AudioContext || (window as any).webkitAudioContext
+  const Ctor = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
   return new Ctor({ sampleRate })
 }
 
 function createOfflineContext(channels: number, length: number, sampleRate: number): OfflineAudioContext {
-  const Ctor = window.OfflineAudioContext || (window as any).webkitOfflineAudioContext
+  const Ctor = window.OfflineAudioContext || (window as Window & { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext
   return new Ctor(channels, length, sampleRate)
 }
 

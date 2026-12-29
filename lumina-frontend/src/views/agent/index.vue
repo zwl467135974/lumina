@@ -3,10 +3,10 @@
     <PageHeader :title="t('agent.list')" />
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
+      v-model:pagination="pagination"
       :data="tableData"
       :loading="loading"
-      :pagination="pagination"
       :search-fields="searchFields"
       @search="reloadSearch"
       @reset="handleReset"
@@ -21,10 +21,10 @@
         </el-button>
       </template>
 
-      <el-table-column prop="agentId" label="ID" width="80" />
-      <el-table-column prop="agentName" :label="t('agent.name')" />
+      <el-table-column prop="agentId" label="ID" width="60" />
+      <el-table-column prop="agentName" :label="t('agent.name')" min-width="120" />
       <el-table-column prop="agentType" :label="t('agent.type')" width="130" />
-      <el-table-column :label="t('agent.runtimePrompt')" min-width="220">
+      <el-table-column :label="t('agent.runtimePrompt')" min-width="180">
         <template #default="{ row }">
           <div class="prompt-cell">
             <template v-if="activePromptMap[getPromptKey(row.agentType)]">
@@ -41,8 +41,8 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column prop="description" :label="t('agent.description')" show-overflow-tooltip />
-      <el-table-column prop="status" :label="t('common.status')" width="90">
+      <el-table-column prop="description" :label="t('agent.description')" min-width="134" show-overflow-tooltip />
+      <el-table-column prop="status" :label="t('common.status')" width="80">
         <template #default="{ row }">
           <el-switch
             :model-value="row.status === 1"
@@ -52,7 +52,9 @@
           />
         </template>
       </el-table-column>
-      <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
+      <el-table-column prop="createTime" :label="t('common.createTime')" width="146">
+        <template #default="{ row }">{{ row.createTime ? formatDate(row.createTime, 'YYYY-MM-DD HH:mm') : '-' }}</template>
+      </el-table-column>
       <el-table-column :label="t('common.actions')" width="210" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="handleView(row)">{{ t('common.view') }}</el-button>
@@ -80,6 +82,8 @@ import type { AgentVO, QueryAgentDTO } from '@/types/api'
 import { useTable } from '@/composables/useTable'
 import { usePermissionStore } from '@/stores'
 import { PageHeader, LumTablePanel, type SearchField } from '@/components/common'
+import { serverMessage } from '@/utils/error'
+import { formatDate } from '@/utils/format'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -156,15 +160,15 @@ const handleEdit = (row: AgentVO) => router.push(`/agent/edit/${row.agentId}`)
 
 const handleExportBundle = async (row: AgentVO) => {
   try {
-    const res: any = await exportBundle(row.agentId)
-    const url = URL.createObjectURL(res.data as Blob)
+    const res = await exportBundle(row.agentId)
+    const url = URL.createObjectURL(res.data)
     const link = document.createElement('a')
     link.href = url
     link.download = `lumina-bundle-${row.agentName}.zip`
     link.click()
     URL.revokeObjectURL(url)
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   }
 }
 
@@ -188,7 +192,7 @@ const handleReset = () => {
   reloadSearch()
 }
 
-const handleStatusToggle = async (row: any, val: boolean) => {
+const handleStatusToggle = async (row: AgentVO & { _switching?: boolean }, val: boolean) => {
   row._switching = true
   try {
     await updateAgent(row.agentId, { status: val ? 1 : 0 })

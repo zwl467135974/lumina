@@ -7,7 +7,7 @@
           <el-button :type="mode === 'visual' ? 'primary' : ''" @click="mode = 'visual'">{{ t('workflow.visual') }}</el-button>
           <el-button :type="mode === 'yaml' ? 'primary' : ''" @click="switchToYaml">YAML</el-button>
         </el-button-group>
-        <el-button type="success" @click="handleSave" :loading="saving">{{ t('common.save') }}</el-button>
+        <el-button type="success" :loading="saving" @click="handleSave">{{ t('common.save') }}</el-button>
       </template>
     </PageHeader>
 
@@ -21,18 +21,18 @@
             :key="nt.type"
             class="palette-item"
             draggable="true"
-            @dragstart="onDragStart($event, nt)"
             :style="{ borderColor: nt.color, background: nt.bgColor }"
+            @dragstart="onDragStart($event, nt)"
           >
             <span class="palette-icon">{{ nt.icon }}</span>
-            <span class="palette-label">{{ nt.label }}</span>
+            <span class="palette-label">{{ nodeTypeLabel(nt.type, t) }}</span>
           </div>
         </div>
         <div class="palette-hint">{{ t('workflow.dragNodeHint') }}</div>
       </div>
 
       <!-- 中间：画布 / YAML 编辑 -->
-      <div class="canvas-area" v-loading="loading">
+      <div v-loading="loading" class="canvas-area">
         <div v-if="mode === 'visual'" class="flow-container" @drop="onDrop" @dragover.prevent>
           <VueFlow
             v-model:nodes="nodes"
@@ -186,7 +186,7 @@
             </template>
           </el-form>
 
-          <el-button type="danger" size="small" @click="deleteNode(selectedNode.id)" style="width: 100%">
+          <el-button type="danger" size="small" style="width: 100%" @click="deleteNode(selectedNode.id)">
             {{ t('workflow.deleteNode') }}
           </el-button>
         </template>
@@ -212,6 +212,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'WorkflowDesigner' })
 import { ref, reactive, computed, markRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -220,13 +222,15 @@ import { VueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
-import type { Node, Edge, Connection } from '@vue-flow/core'
+import type { Node, Connection } from '@vue-flow/core'
+import type { Component } from 'vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import WorkflowNode from './WorkflowNode.vue'
-import { NODE_TYPES, PALETTE_NODES, type NodeTypeConfig } from './node-types'
-import { graphToYaml, yamlToGraph } from './yaml-sync'
+import { NODE_TYPES, PALETTE_NODES, nodeTypeLabel, type NodeTypeConfig } from './node-types'
+import { graphToYaml, yamlToGraph, type FlowNode, type FlowEdge } from './yaml-sync'
 import { getWorkflow, createWorkflow, updateWorkflow } from '@/api/modules/workflow'
 import { useAppStore } from '@/stores'
+import { errorMessage } from '@/utils/error'
 
 const route = useRoute()
 const router = useRouter()
@@ -241,15 +245,16 @@ const bgPatternColor = computed(() => appStore.theme === 'dark' ? '#475569' : '#
 const mode = ref<'visual' | 'yaml'>('visual')
 const loading = ref(false)
 const saving = ref(false)
-const nodes = ref<Node[]>([])
-const edges = ref<Edge[]>([])
-const selectedNode = ref<Node | null>(null)
+const nodes = ref<FlowNode[]>([])
+const edges = ref<FlowEdge[]>([])
+const selectedNode = ref<FlowNode | null>(null)
 const yamlText = ref('')
 const workflowMeta = reactive({ name: '', description: '' })
 
-const nodeTypes = computed(() => ({
+// Vue Flow 按节点 type 字符串找渲染组件；组件对象用 markRaw，不让它被代理成响应式对象
+const nodeTypes = computed<Record<string, Component>>(() => ({
   workflowNode: markRaw(WorkflowNode)
-}) as any)
+}))
 
 let nodeCounter = 0
 
@@ -263,10 +268,10 @@ const loadWorkflow = async () => {
     workflowMeta.name = wf.name
     workflowMeta.description = wf.description || ''
     const { nodes: parsedNodes, edges: parsedEdges } = yamlToGraph(wf.definitionYaml)
-    nodes.value = parsedNodes as any
-    edges.value = parsedEdges as any
-  } catch (e: any) {
-    ElMessage.error(e.message || t('monitor.loadFailed'))
+    nodes.value = parsedNodes
+    edges.value = parsedEdges
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('workflow.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -292,12 +297,12 @@ const onDrop = (e: DragEvent) => {
   const y = e.clientY - rect.top - 30
 
   nodeCounter++
-  const newNode: Node = {
+  const newNode: FlowNode = {
     id: `${type}-${Date.now()}`,
     type: 'workflowNode',
     position: { x, y },
     data: {
-      label: `${config.label} ${nodeCounter}`,
+      label: `${nodeTypeLabel(type, t)} ${nodeCounter}`,
       nodeType: type,
       properties: { ...config.defaultProperties }
     }
@@ -307,7 +312,8 @@ const onDrop = (e: DragEvent) => {
 
 // 节点交互
 const onNodeClick = ({ node }: { node: Node }) => {
-  selectedNode.value = node
+  // Vue Flow 的回调类型里 data 是可选的；设计器的节点一律带 data（见 FlowNode），带上才能进属性面板
+  if (node.data) selectedNode.value = node as FlowNode
 }
 
 const onPaneClick = () => {
@@ -315,13 +321,13 @@ const onPaneClick = () => {
 }
 
 const onConnect = (params: Connection) => {
-  const newEdge: Edge = {
+  const newEdge: FlowEdge = {
     id: `edge-${Date.now()}`,
     source: params.source,
     target: params.target,
     sourceHandle: params.sourceHandle
   }
-  edges.value = [...edges.value, newEdge as any]
+  edges.value = [...edges.value, newEdge]
 }
 
 const deleteNode = (id: string) => {
@@ -332,21 +338,21 @@ const deleteNode = (id: string) => {
 
 // YAML 同步
 const switchToYaml = () => {
-  yamlText.value = graphToYaml(nodes.value as any, edges.value as any, workflowMeta)
+  yamlText.value = graphToYaml(nodes.value, edges.value, workflowMeta)
   mode.value = 'yaml'
 }
 
 const syncYamlToGraph = () => {
   try {
     const { nodes: parsedNodes, edges: parsedEdges, meta } = yamlToGraph(yamlText.value)
-    nodes.value = parsedNodes as any
-    edges.value = parsedEdges as any
+    nodes.value = parsedNodes
+    edges.value = parsedEdges
     workflowMeta.name = meta.name
     workflowMeta.description = meta.description || ''
     mode.value = 'visual'
     ElMessage.success(t('workflow.syncedToCanvas'))
-  } catch (e: any) {
-    ElMessage.error(t('workflow.yamlParseFailed', { msg: e.message }))
+  } catch (e) {
+    ElMessage.error(t('workflow.yamlParseFailed', { msg: errorMessage(e) }))
   }
 }
 
@@ -363,7 +369,7 @@ const handleSave = async () => {
 
   saving.value = true
   try {
-    const yaml = mode.value === 'yaml' ? yamlText.value : graphToYaml(nodes.value as any, edges.value as any, workflowMeta)
+    const yaml = mode.value === 'yaml' ? yamlText.value : graphToYaml(nodes.value, edges.value, workflowMeta)
     const data = { name: workflowMeta.name, description: workflowMeta.description, definitionYaml: yaml }
 
     if (workflowId.value) {
@@ -374,8 +380,8 @@ const handleSave = async () => {
       ElMessage.success(t('common.createSuccess'))
       router.push('/workflow/list')
     }
-  } catch (e: any) {
-    ElMessage.error(e.message || t('workflow.saveFailed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('workflow.saveFailed'))
   } finally {
     saving.value = false
   }
@@ -393,7 +399,11 @@ if (workflowId.value) {
 @import '@vue-flow/controls/dist/style.css';
 @import '@vue-flow/minimap/dist/style.css';
 
-.designer-page { height: calc(100vh - 60px); display: flex; flex-direction: column; }
+.designer-page {
+  height: calc(100vh - 60px);
+  display: flex;
+  flex-direction: column;
+}
 
 .designer-body {
   flex: 1;
@@ -414,8 +424,20 @@ if (workflowId.value) {
   padding: 12px;
   overflow-y: auto;
 }
-.palette-title { font-size: 13px; font-weight: 600; margin-bottom: 10px; color: var(--el-text-color-secondary); }
-.palette-list { display: flex; flex-direction: column; gap: 8px; }
+
+.palette-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 10px;
+  color: var(--el-text-color-secondary);
+}
+
+.palette-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .palette-item {
   display: flex;
   align-items: center;
@@ -431,11 +453,26 @@ if (workflowId.value) {
 .palette-item:hover { transform: scale(1.03); }
 .palette-item:active { cursor: grabbing; }
 .palette-icon { font-size: 16px; }
-.palette-hint { margin-top: 12px; font-size: 11px; color: var(--el-text-color-placeholder); text-align: center; }
+
+.palette-hint {
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+  text-align: center;
+}
 
 /* 中间画布 */
-.canvas-area { flex: 1; position: relative; overflow: hidden; }
-.flow-container { width: 100%; height: 100%; }
+.canvas-area {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+
+.flow-container {
+  width: 100%;
+  height: 100%;
+}
+
 .canvas-empty {
   position: absolute;
   top: 50%;
@@ -450,13 +487,24 @@ if (workflowId.value) {
 }
 
 /* YAML 编辑 */
-.yaml-editor-area { padding: 12px; height: 100%; display: flex; flex-direction: column; gap: 8px; }
+.yaml-editor-area {
+  padding: 12px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .yaml-textarea :deep(.el-textarea__inner) {
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: Consolas, Monaco, monospace;
   font-size: 13px;
   flex: 1;
 }
-.yaml-actions { display: flex; gap: 8px; }
+
+.yaml-actions {
+  display: flex;
+  gap: 8px;
+}
 
 /* 右侧属性面板 */
 .property-panel {
@@ -467,6 +515,7 @@ if (workflowId.value) {
   padding: 12px;
   overflow-y: auto;
 }
+
 .property-title {
   font-size: 14px;
   font-weight: 600;
@@ -475,6 +524,7 @@ if (workflowId.value) {
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .property-stats { margin-top: 16px; }
+
 .stat-row {
   display: flex;
   justify-content: space-between;
@@ -491,10 +541,17 @@ if (workflowId.value) {
     z-index: 30;
     box-shadow: var(--lumina-shadow-lg);
   }
-  .palette-panel { left: 0; top: 0; height: 100%; }
-  .property-panel { right: 0; top: 0; height: 100%; }
-  .yaml-textarea :deep(textarea) {
-    rows: 16;
+
+  .palette-panel {
+    left: 0;
+    top: 0;
+    height: 100%;
+  }
+
+  .property-panel {
+    right: 0;
+    top: 0;
+    height: 100%;
   }
 }
 </style>

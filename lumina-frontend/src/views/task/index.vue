@@ -3,10 +3,10 @@
     <PageHeader :title="t('task.title')" :description="t('task.description')" />
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
+      v-model:pagination="pagination"
       :data="tasks"
       :loading="loading"
-      :pagination="pagination"
       :search-fields="searchFields"
       :page-sizes="[10, 20, 50]"
       @search="loadTasks"
@@ -142,7 +142,7 @@
 
     <!-- 知识沉淀对话框（任务产物 → 审核 → 入知识库） -->
     <el-dialog v-model="depositVisible" :title="t('knowledge.depositAction')" width="720px" :close-on-click-modal="false">
-      <el-form label-width="100px">
+      <el-form label-width="auto">
         <el-form-item :label="t('knowledge.depositTitle')" required>
           <el-input v-model="depositForm.title" maxlength="200" show-word-limit />
         </el-form-item>
@@ -180,6 +180,7 @@ import { createKnowledgeDeposit } from '@/api/modules/knowledge'
 import { listKnowledgeBases, type KnowledgeBaseVO } from '@/api/modules/knowledge-base'
 import { usePermissionStore } from '@/stores'
 import TaskResumeDialog from '@/components/agent/TaskResumeDialog.vue'
+import { serverMessage } from '@/utils/error'
 
 const { t } = useI18n()
 // 沉淀入口要 knowledge:deposit（与后端注解一致），没有权限的用户不显示按钮
@@ -332,8 +333,8 @@ const submitBatch = async () => {
     batchVisible.value = false
     pagination.pageNum = 1
     loadTasks()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   } finally {
     batchSubmitting.value = false
   }
@@ -349,7 +350,7 @@ const handleCancelBatch = async (taskUuid: string) => {
 const handleCancel = async (taskUuid: string) => {
   await ElMessageBox.confirm(t('task.cancelConfirm'), t('common.tip'), { type: 'warning' })
   await cancelAgentTask(taskUuid)
-  ElMessage.success('已发送取消请求')
+  ElMessage.success(t('task.cancelRequested'))
   await loadTasks()
 }
 
@@ -397,8 +398,8 @@ const submitDeposit = async () => {
     })
     ElMessage.success(t('knowledge.depositSubmitted'))
     depositVisible.value = false
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   } finally {
     depositing.value = false
   }
@@ -424,8 +425,18 @@ onUnmounted(() => {
 <style scoped>
 .task-page { padding: 0; }
 .filter-form { margin-bottom: 16px; }
-.uuid-text { font-family: Consolas, Monaco, monospace; color: var(--lumina-text-secondary); }
-.pagination-wrapper { margin-top: 16px; display: flex; justify-content: flex-end; }
+
+.uuid-text {
+  font-family: Consolas, Monaco, monospace;
+  color: var(--lumina-text-secondary);
+}
+
+.pagination-wrapper {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
 .task-result {
   max-height: 200px;
   overflow-y: auto;
@@ -435,17 +446,24 @@ onUnmounted(() => {
   line-height: 1.6;
 }
 .error-text { color: var(--lumina-danger); }
-.batch-hint { margin-left: 8px; color: var(--lumina-text-secondary); font-size: 12px; }
+
+.batch-hint {
+  margin-left: 8px;
+  color: var(--lumina-text-secondary);
+  font-size: 12px;
+}
 
 @media (max-width: 768px) {
   :deep(.el-col) {
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

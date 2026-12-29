@@ -52,8 +52,8 @@
 
     <!-- 表格 -->
     <el-table
-      :data="data"
       v-loading="loading"
+      :data="data"
       stripe
       v-bind="$attrs"
     >
@@ -101,20 +101,28 @@ export interface Pagination {
   total: number
 }
 
+/** 查询条件里一个字段的取值：输入框 / 下拉能绑定的基本类型 */
+export type SearchValue = string | number | boolean | null | undefined
+
 interface Props {
-  data: readonly any[]
+  data: readonly unknown[]
   loading?: boolean
-  searchModel?: Record<string, any>
   searchFields?: SearchField[]
-  pagination?: Pagination
   pageSizes?: number[]
 }
 
 withDefaults(defineProps<Props>(), {
   loading: false,
-  searchModel: () => ({}),
+  searchFields: () => [],
   pageSizes: () => [10, 20, 50, 100]
 })
+
+/**
+ * 查询条件与分页是父页面的 reactive 对象，面板原地编辑（父页面用 v-model:search-model / v-model:pagination 传入）；
+ * 没有搜索区、不带分页的页面可以不传
+ */
+const searchModel = defineModel<Record<string, SearchValue>>('searchModel', { default: () => ({}) })
+const pagination = defineModel<Pagination>('pagination')
 
 defineEmits<{
   search: []
@@ -165,11 +173,14 @@ defineOptions({ inheritAttrs: false })
   .lum-table-panel__toolbar {
     flex-wrap: wrap;
   }
+
   .lum-table-panel__pagination {
     justify-content: center;
   }
+
   .lum-table-panel__pagination :deep(.el-pagination) {
     --el-pagination-button-width: 28px;
+
     font-size: 12px;
   }
 }

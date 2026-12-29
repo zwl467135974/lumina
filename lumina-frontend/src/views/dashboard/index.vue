@@ -11,7 +11,7 @@
         :label="stat.label"
         :value="stat.value"
         :icon="stat.icon"
-        :color="stat.colorKey === 'accent' ? 'info' : stat.colorKey"
+        :color="stat.color"
         :clickable="stat.clickable"
         :style="{ animationDelay: `${0.1 + idx * 0.08}s` }"
         @click="stat.clickable && stat.route ? router.push(stat.route) : undefined"
@@ -34,21 +34,27 @@
           :header-cell-class-name="() => 'lumina-table__header'"
           size="small"
         >
-          <el-table-column prop="taskUuid" :label="t('dashboard.taskUuid') || 'UUID'" width="110">
+          <el-table-column prop="taskUuid" :label="t('dashboard.taskUuid')" width="110">
             <template #default="{ row }">
               <span class="table-uuid">{{ row.taskUuid?.substring(0, 8) }}…</span>
             </template>
           </el-table-column>
-          <el-table-column prop="agentId" :label="t('dashboard.agent') || 'Agent'" width="72" />
-          <el-table-column prop="inputText" :label="t('dashboard.input') || 'Input'" min-width="200" show-overflow-tooltip />
-          <el-table-column :label="t('dashboard.status') || 'Status'" width="96">
+          <el-table-column :label="t('dashboard.agent')" width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.agentName ?? row.agentId }}</template>
+          </el-table-column>
+          <el-table-column prop="inputText" :label="t('dashboard.input')" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.inputText || '-' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('dashboard.status')" width="96">
             <template #default="{ row }">
               <span class="status-tag" :class="`status-tag--${taskStatusType(row.status)}`">
                 {{ taskStatusLabel(row.status) }}
               </span>
             </template>
           </el-table-column>
-          <el-table-column prop="createTime" :label="t('dashboard.time') || 'Time'" width="154" />
+          <el-table-column prop="createTime" :label="t('dashboard.time')" width="146">
+            <template #default="{ row }">{{ row.createTime ? formatDate(row.createTime, 'YYYY-MM-DD HH:mm') : '-' }}</template>
+          </el-table-column>
         </el-table>
 
         <div v-if="!loading && recentTasks.length === 0" class="empty-state">
@@ -71,7 +77,7 @@
             </div>
             <div class="action-tile__text">
               <span class="action-tile__title">{{ t('dashboard.createAgent') }}</span>
-              <span class="action-tile__desc">{{ t('dashboard.createAgentDesc') || 'Build a new AI agent' }}</span>
+              <span class="action-tile__desc">{{ t('dashboard.createAgentDesc') }}</span>
             </div>
           </div>
           <div class="action-tile" @click="router.push('/knowledge')">
@@ -80,7 +86,7 @@
             </div>
             <div class="action-tile__text">
               <span class="action-tile__title">{{ t('dashboard.uploadDoc') }}</span>
-              <span class="action-tile__desc">{{ t('dashboard.uploadDocDesc') || 'Add documents to knowledge base' }}</span>
+              <span class="action-tile__desc">{{ t('dashboard.uploadDocDesc') }}</span>
             </div>
           </div>
           <div class="action-tile" @click="router.push('/evaluation')">
@@ -89,7 +95,7 @@
             </div>
             <div class="action-tile__text">
               <span class="action-tile__title">{{ t('dashboard.newEvaluation') }}</span>
-              <span class="action-tile__desc">{{ t('dashboard.newEvaluationDesc') || 'Run a new evaluation suite' }}</span>
+              <span class="action-tile__desc">{{ t('dashboard.newEvaluationDesc') }}</span>
             </div>
           </div>
         </div>
@@ -98,36 +104,49 @@
   </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
+
+defineOptions({ name: 'DashboardOverview' })
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Plus, Upload, DataAnalysis, Document } from '@element-plus/icons-vue'
-import { getStats, getRecentTasks } from '@/api/dashboard'
+import { getStats, getRecentTasks, type DashboardStats, type RecentTaskVO } from '@/api/dashboard'
 import { PageHeader, LumStatCard } from '@/components/common'
+import { formatDate } from '@/utils/format'
 
 const { t } = useI18n()
 const router = useRouter()
 const loading = ref(false)
 const statsLoading = ref(false)
 
-const stats = reactive({
+const stats = reactive<DashboardStats>({
   agentCount: 0,
-  todayTasks: 0,
+  totalTasks: 0,
   totalTokens: 0,
   totalCost: 0,
 })
 
-const recentTasks = ref([])
+const recentTasks = ref<RecentTaskVO[]>([])
+
+interface StatCard {
+  key: string
+  color: 'primary' | 'success' | 'info' | 'danger'
+  icon: string
+  label: string
+  value: string | number
+  clickable: boolean
+  route?: string
+}
 
 // Stat card definitions for template rendering
-const statCards = computed(() => {
+const statCards = computed<StatCard[]>(() => {
   const placeholder = '—'
   const tokens = stats.totalTokens
   return [
     {
       key: 'agents',
-      colorKey: 'primary',
+      color: 'primary',
       icon: 'Monitor',
       label: t('dashboard.agentCount'),
       value: statsLoading.value ? placeholder : stats.agentCount,
@@ -136,26 +155,24 @@ const statCards = computed(() => {
     },
     {
       key: 'tasks',
-      colorKey: 'success',
+      color: 'success',
       icon: 'List',
-      label: t('dashboard.todayTasks'),
-      value: statsLoading.value ? placeholder : stats.todayTasks,
+      label: t('dashboard.totalTasks'),
+      value: statsLoading.value ? placeholder : stats.totalTasks,
       clickable: true,
       route: '/agent/tasks',
     },
     {
       key: 'tokens',
-      colorKey: 'accent',
+      color: 'info',
       icon: 'DataLine',
       label: t('dashboard.totalTokens'),
-      value: statsLoading.value
-        ? placeholder
-        : tokens?.toLocaleString?.() ?? tokens,
+      value: statsLoading.value ? placeholder : tokens.toLocaleString(),
       clickable: false,
     },
     {
       key: 'cost',
-      colorKey: 'danger',
+      color: 'danger',
       icon: 'Money',
       label: t('dashboard.totalCost'),
       value: statsLoading.value ? placeholder : `¥ ${(stats.totalCost ?? 0).toFixed(4)}`,
@@ -164,34 +181,41 @@ const statCards = computed(() => {
   ]
 })
 
-function taskStatusLabel(status) {
-  const map = {
-    pending: t('task.pending') || 'Pending',
-    running: t('task.running') || 'Running',
-    completed: t('task.completed') || 'Completed',
-    failed: t('task.failed') || 'Failed',
-  }
-  return map[status] || status
+// 与任务列表页（views/task）的键一致：接口回的状态是大写的 QUEUED / RUNNING / COMPLETED …
+const TASK_STATUS_LABELS: Record<string, string> = {
+  QUEUED: 'task.queued',
+  RUNNING: 'task.running',
+  COMPLETED: 'task.completed',
+  FAILED: 'task.failed',
+  CANCELLED: 'task.cancelled',
+  INTERRUPTED: 'task.interrupted',
+}
+const TASK_STATUS_TYPES: Record<string, 'info' | 'success' | 'danger' | 'warning'> = {
+  QUEUED: 'info',
+  RUNNING: 'warning',
+  COMPLETED: 'success',
+  FAILED: 'danger',
+  CANCELLED: 'info',
+  INTERRUPTED: 'warning',
 }
 
-function taskStatusType(status) {
-  const map = {
-    running: 'info',
-    completed: 'success',
-    failure: 'danger',
-    failed: 'danger',
-    pending: 'warning',
-  }
-  return map[status] || 'info'
+/** 任务状态文案：认识的状态走语言包，其它的原样显示 */
+function taskStatusLabel(status: string): string {
+  const key = TASK_STATUS_LABELS[status]
+  return key ? t(key) : status
+}
+
+function taskStatusType(status: string): 'info' | 'success' | 'danger' | 'warning' {
+  return TASK_STATUS_TYPES[status] || 'info'
 }
 
 async function loadDashboard() {
   loading.value = true
   statsLoading.value = true
   try {
-    const [statsRes, tasksRes] = await Promise.all([getStats(), getRecentTasks()])
-    Object.assign(stats, statsRes.data ?? statsRes)
-    recentTasks.value = tasksRes?.data ?? tasksRes ?? []
+    const [statsData, tasks] = await Promise.all([getStats(), getRecentTasks()])
+    Object.assign(stats, statsData)
+    recentTasks.value = tasks
   } catch {
     // keep defaults; user can retry
   } finally {
@@ -223,15 +247,16 @@ onMounted(() => {
 
 /* ---- Page Header ----------------------------------------------------- */
 .dashboard-header {
-  animation: fadeInUp 0.5s ease both;
+  animation: fade-in-up 0.5s ease both;
 }
 
 /* ---- Animations ------------------------------------------------------ */
-@keyframes fadeInUp {
+@keyframes fade-in-up {
   from {
     opacity: 0;
     transform: translateY(16px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -250,7 +275,7 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 2fr 1fr;
   gap: 24px;
-  animation: fadeInUp 0.5s ease 0.3s both;
+  animation: fade-in-up 0.5s ease 0.3s both;
 }
 
 /* ---- Shared Content Card --------------------------------------------- */
@@ -455,6 +480,7 @@ onMounted(() => {
   .stat-cards-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+
   .content-grid {
     grid-template-columns: 1fr;
   }
@@ -465,12 +491,15 @@ onMounted(() => {
     padding: 16px;
     gap: 16px;
   }
+
   .stat-cards-grid {
     grid-template-columns: 1fr;
   }
+
   .stat-card {
     padding: 20px;
   }
+
   .stat-card__value {
     font-size: 26px;
   }

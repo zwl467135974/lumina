@@ -23,7 +23,7 @@
     />
     <el-button :disabled="disabled || uploading" size="small" @click="pickFiles">
       <el-icon><Paperclip /></el-icon>
-      <span>{{ uploading ? '上传中…' : buttonText }}</span>
+      <span>{{ uploading ? t('common.uploading') : buttonText || t('uploader.button') }}</span>
     </el-button>
     <span v-if="items.length > 0" class="count-hint">{{ items.length }}/{{ maxCount }}</span>
   </div>
@@ -31,6 +31,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Document, Paperclip } from '@element-plus/icons-vue'
 import { uploadFile } from '@/api/modules/file'
@@ -42,6 +43,8 @@ interface UploadedItem {
   isImage: boolean
 }
 
+const { t } = useI18n()
+
 const props = withDefaults(
   defineProps<{
     /** 接受的文件类型（MIME 或扩展名，逗号分隔） */
@@ -52,7 +55,7 @@ const props = withDefaults(
     maxSize?: number
     /** 文件业务类型 */
     bizType?: string
-    /** 按钮文字 */
+    /** 按钮文字；不传用语言包里的「附件」 */
     buttonText?: string
     /** 禁用 */
     disabled?: boolean
@@ -62,7 +65,7 @@ const props = withDefaults(
     maxCount: 5,
     maxSize: 10 * 1024 * 1024,
     bizType: 'chat_image',
-    buttonText: '附件',
+    buttonText: '',
     disabled: false
   }
 )
@@ -124,15 +127,15 @@ async function onFilesSelected(e: Event) {
   const filesToAdd: File[] = []
   for (const f of Array.from(target.files)) {
     if (items.value.length + filesToAdd.length >= props.maxCount) {
-      ElMessage.warning(`最多 ${props.maxCount} 个文件`)
+      ElMessage.warning(t('uploader.maxCount', { count: props.maxCount }))
       break
     }
     if (!isAllowed(f)) {
-      ElMessage.warning(`${f.name} 格式不支持`)
+      ElMessage.warning(t('uploader.unsupportedFormat', { name: f.name }))
       continue
     }
     if (f.size > props.maxSize) {
-      ElMessage.warning(`${f.name} 超过 ${Math.round(props.maxSize / 1024 / 1024)}MB`)
+      ElMessage.warning(t('uploader.tooLarge', { name: f.name, size: Math.round(props.maxSize / 1024 / 1024) }))
       continue
     }
     filesToAdd.push(f)
@@ -153,7 +156,7 @@ async function onFilesSelected(e: Event) {
         })
       }
     } catch {
-      ElMessage.error(`${f.name} 上传失败`)
+      ElMessage.error(t('uploader.uploadFailed', { name: f.name }))
     }
   }
   uploading.value = false
@@ -184,12 +187,14 @@ defineExpose({ clear, items })
   align-items: center;
   gap: 8px;
 }
+
 .preview-area {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-right: 4px;
 }
+
 .preview-item {
   position: relative;
   width: 56px;
@@ -198,11 +203,13 @@ defineExpose({ clear, items })
   border-radius: 6px;
   overflow: hidden;
 }
+
 .preview-thumb {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
+
 .preview-file {
   width: 100%;
   height: 100%;
@@ -213,6 +220,7 @@ defineExpose({ clear, items })
   gap: 2px;
   background: var(--el-fill-color-light);
 }
+
 .file-name {
   font-size: 10px;
   max-width: 52px;
@@ -221,13 +229,14 @@ defineExpose({ clear, items })
   white-space: nowrap;
   color: var(--el-text-color-secondary);
 }
+
 .preview-remove {
   position: absolute;
   top: -2px;
   right: -2px;
   width: 18px;
   height: 18px;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgb(0 0 0 / 60%);
   color: #fff;
   border-radius: 50%;
   display: flex;
@@ -237,12 +246,15 @@ defineExpose({ clear, items })
   font-size: 14px;
   line-height: 1;
 }
+
 .preview-remove:hover {
-  background: rgba(0, 0, 0, 0.8);
+  background: rgb(0 0 0 / 80%);
 }
+
 .hidden-input {
   display: none;
 }
+
 .count-hint {
   font-size: 12px;
   color: var(--el-text-color-secondary);

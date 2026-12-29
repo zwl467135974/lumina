@@ -18,7 +18,7 @@
         <el-tag type="info" style="margin-left: auto">{{ list.length }} {{ t('system.online.count') }}</el-tag>
       </div>
 
-      <el-table :data="list" v-loading="loading" stripe>
+      <el-table v-loading="loading" :data="list" stripe>
         <el-table-column prop="userId" label="ID" width="80" />
         <el-table-column prop="username" :label="t('system.user.username')" min-width="150" />
         <el-table-column prop="loginTime" :label="t('system.online.loginTime')" width="200">

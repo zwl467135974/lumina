@@ -5,7 +5,7 @@
     </page-header>
 
     <el-card v-loading="loading">
-      <el-form :model="formData" :rules="formRules" :validate-on-rule-change="false" ref="formRef" label-width="120px">
+      <el-form ref="formRef" :model="formData" :rules="formRules" :validate-on-rule-change="false" label-width="120px">
         <el-divider content-position="left">{{ t('agent.form.basicInfo') }}</el-divider>
 
         <el-form-item :label="t('agent.name')" prop="agentName">
@@ -42,7 +42,7 @@
         </el-form-item>
 
         <el-form-item :label="t('agent.runtimePrompt')">
-          <div class="prompt-preview" v-loading="promptLoading">
+          <div v-loading="promptLoading" class="prompt-preview">
             <template v-if="currentPrompt">
               <div class="prompt-preview__header">
                 <el-tag type="success" size="small">{{ t('agent.promptActive') }}</el-tag>
@@ -313,7 +313,7 @@
         </el-form-item>
 
         <el-form-item>
-          <el-button type="primary" @click="handleSubmit" :loading="submitting">
+          <el-button type="primary" :loading="submitting" @click="handleSubmit">
             {{ isEdit ? t('agent.form.updateBtn') : t('agent.form.createBtn') }}
           </el-button>
           <el-button @click="handleBack">{{ t('common.cancel') }}</el-button>
@@ -324,6 +324,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'AgentForm' })
 import { reactive, ref, onMounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -624,7 +626,7 @@ function removeFallbackProvider(index: number) {
 const loadKnowledgeBases = async () => {
   try {
     const res = await listKnowledgeBases()
-    availableKbs.value = (res.data || []).map((kb: any) => ({ id: kb.id, name: kb.name }))
+    availableKbs.value = (res.data || []).map(({ id, name }) => ({ id, name }))
   } catch {
     availableKbs.value = []
   }
@@ -651,17 +653,20 @@ watch(() => formData.agentType, () => {
     color: var(--lumina-text-muted);
     margin-top: 4px;
   }
+
   // 整节的说明（不挂在某个字段下面）
   .form-tip--section {
     margin: 0 0 16px;
     line-height: 1.6;
   }
+
   .llm-source {
     display: flex;
     flex-direction: column;
     gap: var(--lumina-spacing-xs);
     align-items: flex-start;
   }
+
   // 继承全局时的摘要：标签列固定宽度，值左对齐（模型名等宽）
   .llm-summary {
     display: grid;
@@ -689,10 +694,12 @@ watch(() => formData.agentType, () => {
       font-family: var(--lumina-font-mono);
     }
   }
+
   .llm-warning {
     margin: 0 0 16px 120px;
     width: calc(100% - 120px);
   }
+
   // 一个备选 Provider 一块：标题行（序号 + 删除）+ 四个带标签的字段
   .fallback-item {
     margin-bottom: 16px;
@@ -713,6 +720,7 @@ watch(() => formData.agentType, () => {
       color: var(--lumina-text-secondary);
     }
   }
+
   max-width: 1000px;
   margin: 0 auto;
 
@@ -768,10 +776,12 @@ watch(() => formData.agentType, () => {
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

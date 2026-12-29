@@ -9,7 +9,9 @@ const { pushMock, heldPermissions } = await vi.hoisted(async () => {
   return { pushMock: vi.fn(), heldPermissions: reactive(new Set<string>()) }
 })
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key }) }))
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
+  useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key }) }))
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: pushMock }) }))
 

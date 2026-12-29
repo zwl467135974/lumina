@@ -165,8 +165,7 @@ const menuList = computed<MenuVO[]>(() => {
 .sidebar-menu {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden auto;
   border-right: none !important;
   background: transparent !important;
   padding: var(--lumina-spacing-sm);
@@ -293,7 +292,7 @@ const menuList = computed<MenuVO[]>(() => {
   position: fixed;
   inset: 0;
   z-index: calc(var(--lumina-z-fixed) - 1);
-  background: rgba(0, 0, 0, 0.45);
+  background: rgb(0 0 0 / 45%);
   backdrop-filter: blur(1px);
 }
 

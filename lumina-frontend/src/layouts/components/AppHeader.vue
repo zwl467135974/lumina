@@ -2,7 +2,7 @@
   <header class="app-header">
     <!-- Left: Collapse Toggle + Breadcrumb -->
     <div class="header-left">
-      <button class="collapse-btn" @click="appStore.toggleSidebar()" :title="collapseTitle">
+      <button class="collapse-btn" :title="collapseTitle" @click="appStore.toggleSidebar()">
         <el-icon :size="20">
           <Fold v-if="!appStore.sidebarCollapsed" />
           <Expand v-else />
@@ -36,7 +36,7 @@
       </div>
 
       <!-- Theme Toggle：提示写的是"点了会切到哪一套"，与图标同步（暗色下显示太阳） -->
-      <button class="theme-toggle" @click="toggleTheme" :title="isDark ? t('header.lightMode') : t('header.darkMode')">
+      <button class="theme-toggle" :title="isDark ? t('header.lightMode') : t('header.darkMode')" @click="toggleTheme">
         <el-icon :size="18" class="theme-icon">
           <Sunny v-if="isDark" />
           <Moon v-else />
@@ -90,7 +90,7 @@
               />
             </div>
           </div>
-          <p class="notif-empty" v-else>{{ t('header.noNotifications') }}</p>
+          <p v-else class="notif-empty">{{ t('header.noNotifications') }}</p>
           <!-- View all link -->
           <div class="notif-panel-footer">
             <el-button link type="primary" size="small" @click="goToNotificationPage">

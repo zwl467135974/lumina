@@ -3,7 +3,7 @@
     <PageHeader :title="t('system.model.title')" :description="t('system.model.description')" />
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
       :data="list"
       :loading="loading"
       :search-fields="searchFields"
@@ -11,7 +11,7 @@
       @reset="handleReset"
     >
       <template #toolbar-left>
-        <el-button type="primary" v-permission="'model:create'" @click="handleCreate">
+        <el-button v-permission="'model:create'" type="primary" @click="handleCreate">
           <el-icon><Plus /></el-icon>
           {{ t('common.create') }}
         </el-button>
@@ -47,7 +47,7 @@
       </el-table-column>
       <el-table-column :label="t('common.actions')" width="180" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" v-permission="'model:test'" @click="handleTest(row)" :loading="row._testing">
+          <el-button v-permission="'model:test'" link type="primary" :loading="row._testing" @click="handleTest(row)">
             {{ t('system.model.testConnection') }}
           </el-button>
           <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
@@ -65,7 +65,7 @@
 
     <!-- 创建/编辑对话框 -->
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="600px" @close="handleDialogClose">
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="120px">
+      <el-form ref="formRef" :model="formData" :rules="formRules" label-width="120px">
         <el-form-item :label="t('system.model.name')" prop="name" required>
           <el-input v-model="formData.name" :placeholder="t('system.model.namePlaceholder')" />
         </el-form-item>
@@ -112,7 +112,7 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="handleSubmit" :loading="saving">{{ t('common.ok') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSubmit">{{ t('common.ok') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -130,6 +130,7 @@ import {
   type LlmProviderVO, type CreateLlmProviderDTO
 } from '@/api/modules/llm-provider'
 import { PageHeader, LumTablePanel, type SearchField } from '@/components/common'
+import { errorMessage } from '@/utils/error'
 
 const { t } = useI18n()
 
@@ -260,8 +261,8 @@ const handleTest = async (row: LlmProviderVO) => {
   try {
     await testLlmProvider(row.id)
     ElMessage.success(t('system.model.testSuccess'))
-  } catch (err: any) {
-    ElMessage.error(t('system.model.testFailed') + ': ' + (err?.message || ''))
+  } catch (err) {
+    ElMessage.error(t('system.model.testFailed') + ': ' + (errorMessage(err) || ''))
   } finally {
     row._testing = false
   }

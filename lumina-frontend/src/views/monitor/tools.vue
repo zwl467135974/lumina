@@ -3,7 +3,7 @@
     <div class="page-header">
       <h2>{{ t('monitor.title') }}</h2>
       <div class="actions">
-        <el-button @click="loadAll" :loading="loading">{{ t('common.refresh') }}</el-button>
+        <el-button :loading="loading" @click="loadAll">{{ t('common.refresh') }}</el-button>
         <el-button v-permission="'monitor:tools:clear'" type="danger" plain @click="handleClear">{{ t('monitor.clearRecords') }}</el-button>
       </div>
     </div>
@@ -11,7 +11,7 @@
     <!-- 调用统计 -->
     <el-card shadow="never" class="section-card">
       <template #header><span>{{ t('monitor.callStats') }}</span></template>
-      <el-table :data="statsList" v-loading="loading" stripe size="small">
+      <el-table v-loading="loading" :data="statsList" stripe size="small">
         <el-table-column prop="toolName" :label="t('monitor.toolName')" min-width="140" />
         <el-table-column prop="totalInvocations" :label="t('monitor.callCount')" width="100" sortable />
         <el-table-column :label="t('monitor.successRate')" width="110">
@@ -77,6 +77,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'MonitorTools' })
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -89,6 +91,7 @@ import {
   type ToolInvocation,
   type BreakerState
 } from '@/api/modules/tools'
+import { errorMessage } from '@/utils/error'
 
 const { t } = useI18n()
 
@@ -119,8 +122,8 @@ const loadAll = async () => {
     statsMap.value = s.data || {}
     invocations.value = i.data || []
     breakers.value = b.data || {}
-  } catch (e: any) {
-    ElMessage.error(e.message || t('monitor.loadFailed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('monitor.loadFailed'))
   } finally {
     loading.value = false
   }
@@ -171,10 +174,12 @@ onMounted(loadAll)
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

@@ -21,7 +21,7 @@
             </div>
           </template>
 
-          <el-table :data="templates" v-loading="loading" stripe size="small">
+          <el-table v-loading="loading" :data="templates" stripe size="small">
             <el-table-column prop="name" :label="t('share.templateName')" min-width="140">
               <template #default="{ row }">
                 <span class="tpl-name">{{ row.name }}</span>
@@ -110,6 +110,7 @@ import {
   type AgentTemplateVO
 } from '@/api/modules/share'
 import type { SkillImportResult } from '@/api/modules/skill'
+import { serverMessage } from '@/utils/error'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -143,8 +144,8 @@ async function handleImportBundle(option: { file: File }) {
     const res = await importBundle(option.file)
     ElMessage.success(t('share.bundleImported', { name: res.data?.name || '' }))
     loadTemplates()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   }
 }
 
@@ -162,8 +163,8 @@ async function handleInstantiate() {
     ElMessage.success(t('share.instantiated', { name: res.data?.agentName || '' }))
     instantiateVisible.value = false
     router.push(`/agent/detail/${res.data?.agentId}`)
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   } finally {
     instantiating.value = false
   }
@@ -187,8 +188,8 @@ async function handleImportUrl() {
     const res = await importSkillFromUrl(skillUrl.value.trim())
     urlResult.value = res.data || null
     ElMessage.success(t('share.urlDone'))
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   } finally {
     importing.value = false
   }

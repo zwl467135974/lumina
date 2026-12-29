@@ -11,16 +11,16 @@
 
     <el-card v-loading="loading">
       <el-table :data="list" stripe>
-        <el-table-column prop="name" :label="t('webhook.name')" min-width="140" show-overflow-tooltip />
-        <el-table-column prop="channel" :label="t('webhook.channel')" min-width="140">
+        <el-table-column prop="name" :label="t('webhook.name')" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="channel" :label="t('webhook.channel')" min-width="120">
           <template #default="{ row }">
             <el-tag :type="channelTagType(row.channel)" size="small">
               {{ channelLabel(row.channel) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="url" :label="t('webhook.url')" min-width="220" show-overflow-tooltip />
-        <el-table-column prop="events" :label="t('webhook.events')" min-width="150">
+        <el-table-column prop="url" :label="t('webhook.url')" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="events" :label="t('webhook.events')" min-width="120">
           <template #default="{ row }">
             <el-tag v-if="row.events === '*'" size="small" type="info">{{ t('webhook.allEvents') }}</el-tag>
             <el-tag v-for="evt in row.events === '*' ? [] : row.events.split(',')" :key="evt" size="small" class="event-tag">
@@ -31,7 +31,7 @@
         <el-table-column prop="enabled" :label="t('common.status')" width="90">
           <template #default="{ row }">
             <el-tag :type="row.enabled === 1 ? 'success' : 'danger'" size="small">
-              {{ row.enabled === 1 ? t('common.enable') : t('common.disable') }}
+              {{ row.enabled === 1 ? t('common.enabled') : t('common.disabled') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -44,8 +44,8 @@
             <span v-else>-</span>
           </template>
         </el-table-column>
-        <el-table-column prop="lastTriggeredAt" :label="t('webhook.lastTriggeredAt')" width="170">
-          <template #default="{ row }">{{ row.lastTriggeredAt || '-' }}</template>
+        <el-table-column prop="lastTriggeredAt" :label="t('webhook.lastTriggeredAt')" width="156">
+          <template #default="{ row }">{{ row.lastTriggeredAt ? formatDate(row.lastTriggeredAt, 'YYYY-MM-DD HH:mm') : '-' }}</template>
         </el-table-column>
         <el-table-column :label="t('common.actions')" width="140" fixed="right">
           <template #default="{ row }">
@@ -63,7 +63,7 @@
 
     <!-- 创建对话框 -->
     <el-dialog v-model="createDialogVisible" :title="t('webhook.create')" width="560px" @close="handleCreateDialogClose">
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="100px">
+      <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
         <el-form-item :label="t('webhook.name')" prop="name">
           <el-input v-model="formData.name" :placeholder="t('webhook.namePlaceholder')" maxlength="64" />
         </el-form-item>
@@ -128,11 +128,14 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'NotificationWebhooks' })
 import { reactive, ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { Plus, CopyDocument } from '@element-plus/icons-vue'
 import { copyText } from '@/utils/clipboard'
+import { formatDate } from '@/utils/format'
 import {
   listWebhooks, createWebhook, deleteWebhook, testWebhook,
   type WebhookVO, type WebhookChannel
@@ -351,6 +354,7 @@ onMounted(() => loadData())
 .event-tag { margin-right: 4px; }
 .wecom-tip { margin: 0 0 18px 100px; }
 .secret-alert { margin-bottom: 16px; }
+
 .secret-display {
   display: flex;
   align-items: center;
@@ -359,6 +363,7 @@ onMounted(() => loadData())
   background: var(--lumina-bg-elevated);
   border-radius: 6px;
 }
+
 .secret-text {
   flex: 1;
   word-break: break-all;

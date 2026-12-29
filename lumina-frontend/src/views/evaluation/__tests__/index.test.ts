@@ -3,7 +3,8 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 
 // 文案里的插值要看得见：带参数的 key 连参数一起返回
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
   useI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) =>
       params ? `${key}:${JSON.stringify(params)}` : key
@@ -94,6 +95,18 @@ describe('评测页：评估记录的"测的是哪套配置"与删除', () => {
       .toBe('Agent #12 · glm-4')
     expect(vm.runMeta(run({ modelName: null, provider: null, promptName: null, promptVersion: null })))
       .toBe('Agent #12')
+  })
+
+  it('分类图表的 tooltip 是按 HTML 插入的：分类名来自评测集，要先转义', async () => {
+    const w = await mountPage()
+    const vm = w.vm as any
+    const category = '<img src=x onerror=alert(1)>'
+    vm.currentReport = { runId: 55, categoryStats: { [category]: { passedCases: 1, totalCases: 2 } } }
+    await flushPromises()
+
+    const html = vm.categoryChartOption.tooltip.formatter([{ name: category, value: 0.5 }]) as string
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+    expect(html).not.toContain('<img')
   })
 
   it('确认后删除评估记录并刷新列表；被删的正是打开着的报告时收起报告', async () => {

@@ -15,7 +15,14 @@ import { createPinia, setActivePinia } from 'pinia'
 const { push, panelRefresh } = vi.hoisted(() => ({ push: vi.fn(), panelRefresh: vi.fn() }))
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+// 页面文案都在语言包里：用真实的中文语言包渲染，断言落在用户看得到的文字上（key => key 的替身只能看到键名）。
+// 局部 mock：组件之外的翻译（请求拦截器等）经 @/utils/i18n 在模块加载时用真实的 createI18n 建全局实例，整体 mock 会让这个文件加载失败
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  const { default: zhCN } = await import('@/locales/zh-CN')
+  const i18n = actual.createI18n({ legacy: false, locale: 'zh-CN', messages: { 'zh-CN': zhCN } })
+  return { ...actual, useI18n: () => ({ t: i18n.global.t }) }
+})
 vi.mock('@/api/modules/agent-trace', () => ({
   listAgentTraces: vi.fn(),
   getAgentTraceDetail: vi.fn(),
@@ -32,9 +39,11 @@ import { usePermissionStore } from '@/stores'
 import { listAgentTraces, getAgentTraceDetail, listSessionRuns } from '@/api/modules/agent-trace'
 import { listAgents } from '@/api/modules/agent'
 import { getCostSpans } from '@/api/modules/cost'
-import { TRACE_STATUS_TAG } from '@/types/agent-trace'
+import { TRACE_STATUS_COLOR, STEP_TYPE_COLOR } from '@/types/agent-trace'
+import zhCN from '@/locales/zh-CN'
+import en from '@/locales/en'
 import type { R, PageResult, AgentVO } from '@/types/api'
-import type { AgentTraceVO, TraceStep } from '@/types/agent-trace'
+import type { AgentTraceVO, AgentTraceDetailVO, TraceStep } from '@/types/agent-trace'
 import type { CostSpan } from '@/api/modules/cost'
 
 function ok<T>(data: T): R<T> {
@@ -169,8 +178,16 @@ function mountPage() {
   return wrapper
 }
 
+/**
+ * 详情接口的真实回包：steps 是 JSON 字符串（见 AgentTraceDetailVO）。
+ * 用例里的数据按数组写（可读），在这里按线上形态序列化——mock 成数组时页面的解析路径根本没被测到
+ */
+function detailResponse(data: AgentTraceVO): R<AgentTraceDetailVO> {
+  return ok({ ...data, steps: data.steps ? JSON.stringify(data.steps) : null })
+}
+
 async function openDetail(data: AgentTraceVO) {
-  ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(data))
+  ;(getAgentTraceDetail as Mock).mockResolvedValue(detailResponse(data))
   const wrapper = mountPage()
   await flushPromises()
   await page(wrapper).showDetail({ traceUuid: data.traceUuid })
@@ -180,7 +197,7 @@ async function openDetail(data: AgentTraceVO) {
 
 /** 假定时器下 flushPromises 自己也挂在定时器上：改用推进 0 毫秒把微任务冲干净 */
 async function openDetailFake(data: AgentTraceVO) {
-  ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(data))
+  ;(getAgentTraceDetail as Mock).mockResolvedValue(detailResponse(data))
   const wrapper = mountPage()
   await vi.advanceTimersByTimeAsync(0)
   await page(wrapper).showDetail({ traceUuid: data.traceUuid })
@@ -241,10 +258,23 @@ describe('推理链详情页的事件轨迹', () => {
 })
 
 describe('已中断的推理链', () => {
-  it('状态映射里有「已中断」，与执行中、失败区分开', () => {
-    expect(TRACE_STATUS_TAG.INTERRUPTED).toEqual({ label: '已中断', color: 'warning' })
-    expect(TRACE_STATUS_TAG.RUNNING.label).toBe('执行中')
-    expect(TRACE_STATUS_TAG.FAILED.label).toBe('失败')
+  it('状态与步骤类型的文案都在中英文语言包里（键 = 枚举值），颜色表兼作"认不认得这个值"', () => {
+    expect(TRACE_STATUS_COLOR).toEqual({ SUCCESS: 'success', RUNNING: 'warning', FAILED: 'danger', INTERRUPTED: 'warning' })
+    const zhStatus = zhCN.trace.status as Record<string, string>
+    const enStatus = en.trace.status as Record<string, string>
+    for (const status of Object.keys(TRACE_STATUS_COLOR)) {
+      expect(zhStatus[status], status).toBeTruthy()
+      expect(enStatus[status], status).toBeTruthy()
+    }
+    expect(zhStatus.INTERRUPTED).toBe('已中断')
+    expect(zhStatus.RUNNING).toBe('执行中')
+    expect(zhStatus.FAILED).toBe('失败')
+    const zhStep = zhCN.trace.stepType as Record<string, string>
+    const enStep = en.trace.stepType as Record<string, string>
+    for (const type of Object.keys(STEP_TYPE_COLOR)) {
+      expect(zhStep[type], type).toBeTruthy()
+      expect(enStep[type], type).toBeTruthy()
+    }
   })
 
   it('讲清楚"结果未知"，不用一个 "-" 把中断原因吞掉', async () => {
@@ -337,7 +367,7 @@ describe('执行中的推理链', () => {
     vi.useFakeTimers()
     const wrapper = await openDetailFake(trace({ status: 'RUNNING', outputText: null, steps: null }))
 
-    ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(trace({
+    ;(getAgentTraceDetail as Mock).mockResolvedValue(detailResponse(trace({
       status: 'SUCCESS',
       outputText: '完成了',
       steps: [{ seq: 1, type: 'REASONING', name: 'LLM 推理', input: null, output: null, promptTokens: 20, completionTokens: 5, durationMs: 1500 }]
@@ -361,7 +391,7 @@ describe('执行中的推理链', () => {
     expect(page(wrapper).selectedTrace?.status).toBe('RUNNING')
     expect(wrapper.find('.stub-empty').text()).toBe('执行中，等待第一步…')
 
-    ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(trace({ status: 'SUCCESS', outputText: '完成了' })))
+    ;(getAgentTraceDetail as Mock).mockResolvedValue(detailResponse(trace({ status: 'SUCCESS', outputText: '完成了' })))
     await vi.advanceTimersByTimeAsync(3000)
     expect(page(wrapper).selectedTrace?.status).toBe('SUCCESS')
   })
@@ -374,12 +404,12 @@ describe('执行中的推理链', () => {
     await vi.advanceTimersByTimeAsync(9000)
     expect(getAgentTraceDetail).toHaveBeenCalledTimes(1)
 
-    let resolveLate: (value: R<AgentTraceVO>) => void = () => {}
+    let resolveLate: (value: R<AgentTraceDetailVO>) => void = () => {}
     ;(getAgentTraceDetail as Mock).mockImplementationOnce(
-      () => new Promise<R<AgentTraceVO>>(resolve => { resolveLate = resolve }))
+      () => new Promise<R<AgentTraceDetailVO>>(resolve => { resolveLate = resolve }))
     const opening = page(wrapper).showDetail({ traceUuid: 'trace-late' })
     page(wrapper).backToList()
-    resolveLate(ok(trace({ traceUuid: 'trace-late', status: 'RUNNING' })))
+    resolveLate(detailResponse(trace({ traceUuid: 'trace-late', status: 'RUNNING' })))
     await opening
     await vi.advanceTimersByTimeAsync(9000)
     expect(page(wrapper).selectedTrace).toBeNull()
@@ -531,7 +561,7 @@ describe('推理链详情页的费用与归因', () => {
     expect(statCards(wrapper)[2].text()).toBe('费用: -')
 
     page(wrapper).backToList()
-    ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(trace({ traceUuid: 'trace-2' })))
+    ;(getAgentTraceDetail as Mock).mockResolvedValue(detailResponse(trace({ traceUuid: 'trace-2' })))
     ;(getCostSpans as Mock).mockResolvedValue(ok([span({ traceUuid: 'trace-2', cost: 0.25 })]))
     await page(wrapper).showDetail({ traceUuid: 'trace-2' })
     await flushPromises()
@@ -548,7 +578,7 @@ describe('推理链详情页的费用与归因', () => {
     expect(statCards(wrapper)[2].text()).toBe('费用: ¥0.5000')
 
     page(wrapper).backToList()
-    ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(trace({ traceUuid: 'trace-2' })))
+    ;(getAgentTraceDetail as Mock).mockResolvedValue(detailResponse(trace({ traceUuid: 'trace-2' })))
     ;(getCostSpans as Mock).mockResolvedValue(ok([]))
     await page(wrapper).showDetail({ traceUuid: 'trace-2' })
     await flushPromises()
@@ -598,7 +628,7 @@ describe('推理链列表', () => {
     ;(listAgentTraces as Mock).mockResolvedValue(ok<PageResult<AgentTraceVO>>({
       list: [trace({ status: 'RUNNING' })], total: 1, pageNum: 1, pageSize: 20, pages: 1
     }))
-    ;(getAgentTraceDetail as Mock).mockResolvedValue(ok(trace({ status: 'SUCCESS' })))
+    ;(getAgentTraceDetail as Mock).mockResolvedValue(detailResponse(trace({ status: 'SUCCESS' })))
     const wrapper = mountPage()
     await vi.advanceTimersByTimeAsync(0)
     await page(wrapper).showDetail({ traceUuid: 'trace-1' })

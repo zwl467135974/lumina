@@ -3,10 +3,10 @@
     <PageHeader :title="t('system.tenant.title')" />
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
+      v-model:pagination="pagination"
       :data="tableData"
       :loading="loading"
-      :pagination="pagination"
       :search-fields="searchFields"
       @search="search"
       @reset="handleReset"
@@ -14,7 +14,7 @@
       @size-change="handleSizeChange"
     >
       <template #toolbar-left>
-        <el-button type="primary" v-permission="'system:tenant:create'" @click="handleCreate">
+        <el-button v-permission="'system:tenant:create'" type="primary" @click="handleCreate">
           <el-icon><Plus /></el-icon>
           {{ t('common.create') }}
         </el-button>
@@ -29,7 +29,7 @@
       <el-table-column prop="status" :label="t('common.status')" width="100">
         <template #default="{ row }">
           <el-tag :type="row.status === 1 ? 'success' : 'info'">
-            {{ row.status === 1 ? t('common.enable') : t('common.disable') }}
+            {{ row.status === 1 ? t('common.enabled') : t('common.disabled') }}
           </el-tag>
         </template>
       </el-table-column>
@@ -42,11 +42,11 @@
       <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
       <el-table-column :label="t('common.actions')" width="200" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" v-permission="'system:tenant:update'" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
-          <el-button link type="primary" v-permission="'system:tenant:update'" @click="handleToggleStatus(row)">
+          <el-button v-permission="'system:tenant:update'" link type="primary" @click="handleEdit(row)">{{ t('common.edit') }}</el-button>
+          <el-button v-permission="'system:tenant:update'" link type="primary" @click="handleToggleStatus(row)">
             {{ row.status === 1 ? t('common.disable') : t('common.enable') }}
           </el-button>
-          <el-button link type="danger" v-permission="'system:tenant:delete'" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
+          <el-button v-permission="'system:tenant:delete'" link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
         </template>
       </el-table-column>
     </LumTablePanel>
@@ -58,7 +58,7 @@
       width="600px"
       @close="handleDialogClose"
     >
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="100px">
+      <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
         <el-form-item :label="t('system.tenant.tenantName')" prop="tenantName">
           <el-input v-model="formData.tenantName" :placeholder="t('system.tenant.tenantNamePlaceholder')" />
         </el-form-item>
@@ -134,8 +134,8 @@ const searchFields = computed<SearchField[]>(() => [
     type: 'select',
     placeholder: t('common.pleaseSelect'),
     options: [
-      { label: t('common.enable'), value: 1 },
-      { label: t('common.disable'), value: 0 }
+      { label: t('common.enabled'), value: 1 },
+      { label: t('common.disabled'), value: 0 }
     ]
   }
 ])

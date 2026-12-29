@@ -15,10 +15,10 @@
     </PageHeader>
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
+      v-model:pagination="pagination"
       :data="tableData"
       :loading="loading"
-      :pagination="pagination"
       :search-fields="searchFields"
       @search="loadData"
       @reset="handleReset"

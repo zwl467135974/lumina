@@ -3,7 +3,7 @@
     <PageHeader :title="t('workflow.title')" :description="t('workflow.description')" />
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
       :data="list"
       :loading="loading"
       :search-fields="searchFields"
@@ -18,7 +18,7 @@
 
       <el-table-column prop="name" :label="t('workflow.name')" min-width="150" />
         <el-table-column prop="description" :label="t('common.description')" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="version" :label="t('prompt.version')" width="80" />
+        <el-table-column prop="version" :label="t('prompt.version')" width="90" />
         <el-table-column :label="t('common.status')" width="100">
           <template #default="{ row }">
             <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
@@ -37,8 +37,8 @@
               <el-button size="small" link>{{ t('common.more') }}</el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item v-permission="'workflow:publish'" v-if="row.status === 0" command="publish">{{ t('prompt.publish') }}</el-dropdown-item>
-                  <el-dropdown-item v-permission="'workflow:execute'" v-if="row.status === 1" command="execute">{{ t('workflow.execute') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="row.status === 0" v-permission="'workflow:publish'" command="publish">{{ t('prompt.publish') }}</el-dropdown-item>
+                  <el-dropdown-item v-if="row.status === 1" v-permission="'workflow:execute'" command="execute">{{ t('workflow.execute') }}</el-dropdown-item>
                   <el-dropdown-item v-permission="'workflow:update'" command="edit">{{ t('common.edit') }}</el-dropdown-item>
                   <el-dropdown-item v-permission="'workflow:delete'" command="delete" divided>{{ t('common.delete') }}</el-dropdown-item>
                 </el-dropdown-menu>
@@ -50,7 +50,7 @@
 
     <!-- 新建/编辑对话框 -->
     <el-dialog v-model="dialogVisible" :title="editingId ? t('workflow.edit') : t('workflow.create')" width="800px" :close-on-click-modal="false">
-      <el-form :model="formData" label-width="100px">
+      <el-form :model="formData" label-width="auto">
         <el-form-item :label="t('common.description')" required>
           <el-input v-model="formData.name" :placeholder="t('workflow.namePlaceholder')" />
         </el-form-item>
@@ -63,7 +63,7 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="handleSave" :loading="saving">{{ t('common.save') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSave">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
 
@@ -93,7 +93,7 @@
 
     <!-- 从模板一键创建对话框 -->
     <el-dialog v-model="fromTemplateDialogVisible" :title="t('workflow.createFromTemplate')" width="500px">
-      <el-form :model="fromTemplateForm" label-width="100px">
+      <el-form :model="fromTemplateForm" label-width="auto">
         <el-form-item :label="t('workflow.name')">
           <el-input v-model="fromTemplateForm.workflowName" :placeholder="t('workflow.namePlaceholder')" />
         </el-form-item>
@@ -161,18 +161,18 @@
 
       <template #footer>
         <el-button @click="executeDialogVisible = false">{{ t('workflow.close') }}</el-button>
-        <el-button v-permission="'workflow:execute'" v-if="!streaming && streamEvents.length === 0" type="primary" @click="handleExecute" :loading="executing">{{ t('workflow.execute') }}</el-button>
+        <el-button v-if="!streaming && streamEvents.length === 0" v-permission="'workflow:execute'" type="primary" :loading="executing" @click="handleExecute">{{ t('workflow.execute') }}</el-button>
         <el-button v-if="!streaming && streamEvents.length > 0" type="primary" @click="viewResult">{{ t('workflow.viewResult') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 实例列表抽屉 -->
     <el-drawer v-model="instanceDrawerVisible" :title="t('workflow.instanceExecTitle', { name: instanceTarget?.name })" size="70%">
-      <el-table :data="instances" v-loading="instancesLoading" stripe>
+      <el-table v-loading="instancesLoading" :data="instances" stripe>
         <el-table-column prop="id" label="ID" width="60" />
         <el-table-column :label="t('common.status')" width="120">
           <template #default="{ row }">
-            <el-tag :type="instanceStatusType(row.status)" size="small">{{ row.status }}</el-tag>
+            <el-tag :type="instanceStatusType(row.status)" size="small">{{ instanceStatusLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="currentNodeId" :label="t('workflow.currentNode')" width="120" />
@@ -205,9 +205,10 @@ import {
   type WorkflowDefinitionVO, type WorkflowTemplateVO, type WorkflowDTO, type WorkflowInstanceVO,
   type WorkflowStreamEvent, type AgentRole
 } from '@/api/modules/workflow'
+import { errorMessage } from '@/utils/error'
 
 const router = useRouter()
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const list = ref<WorkflowDefinitionVO[]>([])
 const loading = ref(false)
@@ -236,9 +237,7 @@ const loadList = async () => {
       pageNum: 1,
       pageSize: 50
     })
-    // 后端返回 R<PageResult<...>>，数据在 data.list
-    const page = res.data as any
-    list.value = (page && Array.isArray(page.list)) ? page.list : (Array.isArray(page) ? page : [])
+    list.value = res.data.list || []
   } catch {
     list.value = []
   } finally {
@@ -290,8 +289,8 @@ const handleSave = async () => {
     }
     dialogVisible.value = false
     loadList()
-  } catch (e: any) {
-    ElMessage.error(e.message || t('common.failed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('common.failed'))
   } finally {
     saving.value = false
   }
@@ -311,8 +310,8 @@ const handlePublish = async (id: number) => {
     await publishWorkflow(id)
     ElMessage.success(t('workflow.published'))
     loadList()
-  } catch (e: any) {
-    ElMessage.error(e.message || t('workflow.publishFailed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('workflow.publishFailed'))
   }
 }
 
@@ -396,8 +395,8 @@ const confirmFromTemplate = async () => {
     fromTemplateDialogVisible.value = false
     templateDialogVisible.value = false
     loadList()
-  } catch (e: any) {
-    ElMessage.error(e.message || t('workflow.createFailed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('workflow.createFailed'))
   } finally {
     fromTemplateLoading.value = false
   }
@@ -553,9 +552,7 @@ const showInstances = async (row: WorkflowDefinitionVO) => {
   instancesLoading.value = true
   try {
     const res = await listInstances({ definitionId: row.id, pageNum: 1, pageSize: 50 })
-    // 后端返回 R<PageResult<...>>，数据在 data.list
-    const page = res.data as any
-    instances.value = (page && Array.isArray(page.list)) ? page.list : (Array.isArray(page) ? page : [])
+    instances.value = res.data.list || []
   } catch {
     instances.value = []
   } finally {
@@ -582,6 +579,12 @@ const instanceStatusType = (status: string) => {
   return map[status] || ''
 }
 
+/** 实例 / 节点状态文案：认识的走语言包（workflow.instanceStatus.*），节点日志里的其它状态（如 PLAN）原样显示 */
+const instanceStatusLabel = (status: string) => {
+  const key = `workflow.instanceStatus.${status}`
+  return te(key) ? t(key) : status
+}
+
 loadList()
 </script>
 
@@ -589,19 +592,52 @@ loadList()
 .workflow-page { padding: 0; }
 .search-card { margin-bottom: 12px; }
 .list-card { margin-bottom: 12px; }
+
 .template-card {
   margin-bottom: 10px;
   transition: border-color 0.2s;
   &:hover { border-color: var(--el-color-primary); }
-  .template-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  .template-name { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
-  .template-desc { font-size: 13px; color: var(--el-text-color-secondary); }
-  .template-actions { display: flex; gap: 8px; flex-shrink: 0; }
-  .template-agents { margin-top: 8px; display: flex; gap: 4px; flex-wrap: wrap; }
+
+  .template-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .template-name {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+
+  .template-desc {
+    font-size: 13px;
+    color: var(--el-text-color-secondary);
+  }
+
+  .template-actions {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .template-agents {
+    margin-top: 8px;
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
 }
-.role-desc { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+
+.role-desc {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
 .yaml-editor :deep(.el-textarea__inner) {
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: Consolas, Monaco, monospace;
   font-size: 13px;
 }
 
@@ -614,6 +650,7 @@ loadList()
   border-radius: 8px;
   padding: 16px;
 }
+
 .conversation-header {
   display: flex;
   align-items: center;
@@ -621,10 +658,12 @@ loadList()
   margin-bottom: 12px;
   font-size: 13px;
 }
+
 .conv-step-count {
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }
+
 .conv-bubble {
   display: flex;
   gap: 10px;
@@ -634,21 +673,27 @@ loadList()
   border: 1px solid var(--el-border-color-lighter);
   transition: border-color 0.2s;
 }
+
 .conv-bubble.conv-agent {
   border-left: 3px solid var(--el-color-primary);
 }
+
 .conv-bubble.conv-condition {
   border-left: 3px solid var(--el-color-warning);
 }
+
 .conv-bubble.conv-parallel {
   border-left: 3px solid var(--el-color-success);
 }
+
 .conv-bubble.conv-user {
   border-left: 3px solid var(--el-color-info);
 }
+
 .conv-bubble.conv-error {
   border-left: 3px solid var(--el-color-danger);
 }
+
 .bubble-avatar {
   width: 32px;
   height: 32px;
@@ -660,10 +705,12 @@ loadList()
   flex-shrink: 0;
   background: var(--el-fill-color-light);
 }
+
 .bubble-body {
   flex: 1;
   min-width: 0;
 }
+
 .bubble-header {
   display: flex;
   align-items: center;
@@ -671,10 +718,12 @@ loadList()
   margin-bottom: 4px;
   flex-wrap: wrap;
 }
+
 .bubble-name {
   font-weight: 600;
   font-size: 14px;
 }
+
 .bubble-status {
   font-size: 12px;
   margin-left: auto;
@@ -682,8 +731,8 @@ loadList()
 .bubble-status.completed { color: var(--el-color-success); }
 .bubble-status.running { color: var(--el-color-warning); }
 .bubble-status.failed { color: var(--el-color-danger); }
+
 .bubble-result {
-  font-size: 13px;
   line-height: 1.6;
   color: var(--el-text-color-regular);
   white-space: pre-wrap;
@@ -693,14 +742,16 @@ loadList()
   border-radius: 4px;
   max-height: 120px;
   overflow-y: auto;
-  font-family: 'Consolas', 'Monaco', monospace;
+  font-family: Consolas, Monaco, monospace;
   font-size: 12px;
 }
+
 .bubble-error {
   color: var(--el-color-danger);
   font-size: 12px;
   margin-top: 4px;
 }
+
 .conv-arrow {
   text-align: center;
   color: var(--el-text-color-placeholder);
@@ -713,10 +764,12 @@ loadList()
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

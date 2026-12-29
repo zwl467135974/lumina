@@ -1,5 +1,5 @@
 <template>
-  <div class="agent-share-panel" v-loading="loading">
+  <div v-loading="loading" class="agent-share-panel">
     <div class="share-toolbar">
       <span class="share-tip">{{ t('agent.share.description') }}</span>
       <el-button v-if="canManage" type="primary" size="small" @click="openCreate">
@@ -234,7 +234,7 @@ const onCommand = async (command: string, row: AgentShareVO) => {
   }
   if (command === 'rotate') {
     try {
-      await ElMessageBox.confirm(t('agent.share.rotateConfirm'), t('common.tips'), { type: 'warning' })
+      await ElMessageBox.confirm(t('agent.share.rotateConfirm'), t('common.tip'), { type: 'warning' })
     } catch {
       return
     }
@@ -245,7 +245,7 @@ const onCommand = async (command: string, row: AgentShareVO) => {
   }
   if (command === 'delete') {
     try {
-      await ElMessageBox.confirm(t('agent.share.deleteConfirm'), t('common.tips'), { type: 'warning' })
+      await ElMessageBox.confirm(t('agent.share.deleteConfirm'), t('common.tip'), { type: 'warning' })
     } catch {
       return
     }

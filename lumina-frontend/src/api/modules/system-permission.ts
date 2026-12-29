@@ -3,25 +3,13 @@
  */
 import request from '../request'
 import type { R } from '@/types/api'
-import type {
-  PermissionVO,
-  CreatePermissionDTO,
-  UpdatePermissionDTO,
-  QueryPermissionDTO
-} from '@/types/api'
+import type { PermissionVO, CreatePermissionDTO, UpdatePermissionDTO } from '@/types/api'
 
 /**
- * 查询权限树
+ * 查询权限树（后端不收查询参数）
  */
-export function getPermissionTree(params?: QueryPermissionDTO) {
-  return request.get<R<PermissionVO[]>>('/api/v1/base/permissions/tree', { params })
-}
-
-/**
- * 查询所有权限（不分页）
- */
-export function getAllPermissions(params?: QueryPermissionDTO) {
-  return request.get<R<PermissionVO[]>>('/api/v1/base/permissions', { params })
+export function getPermissionTree() {
+  return request.get<R<PermissionVO[]>>('/api/v1/base/permissions/tree')
 }
 
 /**
@@ -32,17 +20,17 @@ export function getPermissionById(id: number) {
 }
 
 /**
- * 创建权限
+ * 创建权限，返回新权限的 ID
  */
 export function createPermission(data: CreatePermissionDTO) {
-  return request.post<R<PermissionVO>>('/api/v1/base/permissions', data)
+  return request.post<R<number>>('/api/v1/base/permissions', data)
 }
 
 /**
- * 更新权限
+ * 更新权限（不能改编码与上级）
  */
 export function updatePermission(id: number, data: UpdatePermissionDTO) {
-  return request.put<R<PermissionVO>>(`/api/v1/base/permissions/${id}`, data)
+  return request.put<R<boolean>>(`/api/v1/base/permissions/${id}`, data)
 }
 
 /**

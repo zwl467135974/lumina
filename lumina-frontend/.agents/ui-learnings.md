@@ -205,3 +205,24 @@
 - Observation: 环境还原时对 Redis 做的"前后快照 diff 为空"是空转的 PASS——两份快照都是 `redis-cli` 的一行报错（`KEYS` 被吃成 `KES`）
 - Action: 快照先看内容再 diff；改为按键清单核对（前缀 / TTL / 类型，黑名单键解码出签发时间），确认没有本次新增的键
 - Confidence: high
+
+## 2026-12-29 — 英文模式补齐、标签页标题、lint 工具链；真实进程目检修掉的存量缺陷
+- Observation: 来自权限表的侧边栏菜单名（技能管理 / 分享中心 / 推理追踪）、详情页对话区、标签页标题在英文模式下仍是中文；MCP 管理页是硬编码英文（中文下也显示英文）；确认框标题直接显示键名 `common.tips`。把这些补上后单测没变——没有一道测试能发现"页面上显示了原始 key"或"英文里夹着中文"
+- Action: 新增路由 = 路由 + 权限 + `titleKeyMap`（标题 → 语言键）+ 两份语言包 + `permissions.test.ts` 清单 + `keep-alive.test.ts`；`keys.test.ts` 扫全部字面量键、每条消息可编译、英文里无中文；`title.test.ts` 守护每个路由标题中英文都有。标签页标题在 `router/guards.ts` 按 `meta.title` 取语言包并 `watch(locale)`
+- Observation: 把 `t` 整体 mock 成 `t => key` 的测试会把文案问题全部藏起来（它只校验键名）；而 `vi.mock('vue-i18n')` 整体替换会让 `utils/i18n.ts` 模块加载时报 `No "createI18n" export`
+- Action: mock 要 partial（`importOriginal` 展开 + 只替换 `useI18n`）；需要看文案的用例直接用真实 `createI18n`
+- Observation: vue-i18n 11 把 `{` `}` `@` `|` 当语法——JSON 示例占位符、`{变量名}`、`@BotFather`、正则示例 `[A-Z]{2}\d{4}` 在页面上要么整条消息编译失败、要么占位符被吃掉显示成空；英文里没给参数的 `{variable}` 渲染成空
+- Action: 字面量写成 `{'{'}`…`{'}'}` / `{'@'}`（用模板字符串写，单引号里再套单引号会让 Vite "Transform failed"）；`keys.test.ts` 校验每条消息可编译
+- Observation: keep-alive 从未对推理追踪 / 技能管理 / 分享中心生效——路由 `name` 与组件名（文件名 / `defineOptions`）不一致时 `<keep-alive :include>` 静默不缓存，没有任何报错
+- Action: 路由 `name` 与页面组件 `defineOptions({ name })` 对齐；`keep-alive.test.ts` 读路由组件源码校验
+- Observation: 业务代码里的 `any` 掩盖了一批契约漂移——权限 / 菜单页按不存在的字段创建（必失败）、blob 下载接口类型、`listWorkflows` 回包形态、评测 tooltip 把用户起的名字拼进 HTML（存储型 XSS）；`catch (e: any)` 遍地
+- Action: ESLint 10 扁平配置 + typescript-eslint + eslint-plugin-vue 进 CI（`--max-warnings 0`），`no-explicit-any` 只在测试里放开；`catch (e)` + `utils/error.ts` 的 `errorMessage` / `serverMessage`；API 类型必须照后端 DTO / VO 字段声明
+- Observation: 接口回的 `LocalDateTime` 是 ISO（`2026-12-23T18:10:02`）——后端 `JacksonConfig` 配的 `yyyy-MM-dd HH:mm:ss` 并没有生效（Spring 已把 `JavaTimeModule` 当知名模块注册，再注册同类型模块被 Jackson 跳过）。20 张列表的时间列直接显示带 T，四个页面各自 `replace('T', ' ')`
+- Action: axios 响应拦截器统一归一化（`normalizeDateTimes`，只认无时区的 ISO 本地时间）；列表列用 `formatDate(x, 'YYYY-MM-DD HH:mm')` + 146px
+- Observation: 仪表盘"近期任务"的状态映射是小写键、接口回大写——标签一直显示原始 `COMPLETED`、颜色恒为 info；"今日任务"其实是任务总数；Agent 列只显示数字 ID。单测没有覆盖仪表盘
+- Action: 映射键与接口常量一致（大写），标签改名"任务总数"，Agent 名称由列表接口补齐（找不到回退 ID）
+- Observation: 英文下按中文标签定的列宽会让表头折成三行（`PERMISSION TYPE` 在 84px 列里）、时间列被固定的操作列盖住；表单 `label-width="100px"` 让 Permission Type / Parent Permission 折成两行；登录页英文占位符被截断
+- Action: 列宽按英文表头算（DESIGN.md「Tables」），表单一律 `label-width="auto"`；中 / 英 × 亮 / 暗都要目检，单测看不出折行
+- Observation: 内嵌浏览器（IAB）在路由切换后第一次截图常是旧的合成帧——内容区空白但 DOM 已完整；全页 `goto` 后正常
+- Action: 切换后等 3 秒以上、对 `main.page-content` 做一次 `display` 切换强制重绘再截图；不要把空白截图当成页面坏了，先用 `innerText` 核对 DOM
+- Confidence: high

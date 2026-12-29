@@ -12,7 +12,9 @@ import { decideToolApproval } from '@/api/modules/agent'
 import type { ToolApprovalRequiredEvent, ToolApprovalResultEvent, ToolApprovalOutcome } from '@/api/modules/stream-events'
 import type { R } from '@/types/api'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
+  useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
 vi.mock('@/api/modules/agent', () => ({ decideToolApproval: vi.fn() }))
 

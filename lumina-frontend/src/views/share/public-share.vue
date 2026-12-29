@@ -61,6 +61,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'PublicShare' })
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'

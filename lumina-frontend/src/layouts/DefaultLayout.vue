@@ -10,10 +10,10 @@
 
       <!-- Page Content -->
       <main class="page-content">
-        <router-view v-slot="{ Component, route }">
+        <router-view v-slot="{ Component, route: viewRoute }">
           <transition name="lumina-fade" mode="out-in">
             <keep-alive :include="cachedViews">
-              <component :is="Component" :key="route.fullPath" />
+              <component :is="Component" :key="viewRoute.fullPath" />
             </keep-alive>
           </transition>
         </router-view>
@@ -74,8 +74,7 @@ const breadcrumbs = computed(() => {
 .page-content {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: auto;
+  overflow: auto;
   padding: var(--lumina-spacing-lg);
   background: var(--lumina-bg-page);
   scrollbar-width: thin;

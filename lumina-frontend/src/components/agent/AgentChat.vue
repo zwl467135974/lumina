@@ -4,11 +4,11 @@
       <!-- 左：会话列表 -->
       <div class="conversation-sidebar">
         <div class="sidebar-header">
-          <span class="sidebar-title">会话</span>
-          <el-button size="small" type="primary" plain @click="newConversation" :loading="creating">新建</el-button>
+          <span class="sidebar-title">{{ t('chat.conversations') }}</span>
+          <el-button size="small" type="primary" plain :loading="creating" @click="newConversation">{{ t('common.create') }}</el-button>
         </div>
         <div class="conversation-list">
-          <div v-if="loadingConvs" class="loading-tip">加载中…</div>
+          <div v-if="loadingConvs" class="loading-tip">{{ t('common.loading') }}</div>
           <div
             v-for="c in conversations"
             :key="c.conversationUuid"
@@ -298,6 +298,7 @@ import {
   type ConversationVO,
   type MessageVO
 } from '@/api/modules/conversation'
+import { errorMessage, errorName, serverMessage } from '@/utils/error'
 
 const { t } = useI18n()
 
@@ -513,8 +514,8 @@ const toggleRecording = async () => {
     }
     mediaRecorder.start()
     recording.value = true
-  } catch (e: any) {
-    ElMessage.error(e?.name === 'NotAllowedError' ? t('chat.micDenied') : t('chat.transcribeFailed'))
+  } catch (e) {
+    ElMessage.error(errorName(e) === 'NotAllowedError' ? t('chat.micDenied') : t('chat.transcribeFailed'))
   }
 }
 
@@ -536,8 +537,8 @@ const handleTranscribe = async (raw: Blob) => {
     } else {
       ElMessage.warning(t('chat.transcribeEmpty'))
     }
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('chat.transcribeFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('chat.transcribeFailed'))
   } finally {
     transcribing.value = false
   }
@@ -550,8 +551,8 @@ const toggleSpeak = async (msg: MessageVO) => {
   }
   stopSpeak()
   try {
-    const res: any = await synthesizeSpeech(msg.content)
-    const url = URL.createObjectURL(res.data as Blob)
+    const res = await synthesizeSpeech(msg.content)
+    const url = URL.createObjectURL(res.data)
     currentAudio = new Audio(url)
     currentAudio.onended = () => {
       URL.revokeObjectURL(url)
@@ -560,9 +561,9 @@ const toggleSpeak = async (msg: MessageVO) => {
     }
     speakingId.value = msg.messageId
     await currentAudio.play()
-  } catch (e: any) {
+  } catch (e) {
     speakingId.value = null
-    ElMessage.error(e?.response?.data?.message ?? t('chat.ttsFailed'))
+    ElMessage.error(serverMessage(e) ?? t('chat.ttsFailed'))
   }
 }
 
@@ -588,7 +589,7 @@ const loadConversations = async () => {
   try {
     const res = await listConversations(props.agentId)
     conversations.value = res.data?.list || []
-  } catch (e) {
+  } catch {
     // 静默失败（首次可能无会话）
   } finally {
     loadingConvs.value = false
@@ -605,9 +606,9 @@ const newConversation = async () => {
     toolApprovals.value = []
     resetStream()
     await loadConversations()
-    ElMessage.success('已创建新会话')
-  } catch (e: any) {
-    ElMessage.error(e.message || '创建会话失败')
+    ElMessage.success(t('chat.conversationCreated'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('chat.createConversationFailed'))
   } finally {
     creating.value = false
   }
@@ -705,7 +706,7 @@ const handleChunk = (chunk: StreamChunk) => {
       break
     }
     case 'ERROR':
-      errorMsg.value = content || '执行失败'
+      errorMsg.value = content || t('chat.executionFailed')
       break
     case 'RAG_SOURCES':
       try {
@@ -767,8 +768,9 @@ const clearFiles = () => {
 }
 
 const send = async () => {
-  const t = task.value.trim()
-  if (!t || isBusy.value) return
+  // 变量名用 text：t 是语言包的翻译函数（与 useI18n() 的约定一致），不要在这里遮蔽它
+  const text = task.value.trim()
+  if (!text || isBusy.value) return
 
   // 无会话时自动创建
   if (!currentConvId.value) {
@@ -777,8 +779,8 @@ const send = async () => {
       const res = await createConversation(props.agentId)
       currentConvId.value = res.data?.conversationUuid || null
       await loadConversations()
-    } catch (e: any) {
-      ElMessage.error(e.message || '创建会话失败')
+    } catch (e) {
+      ElMessage.error(errorMessage(e) || t('chat.createConversationFailed'))
       creating.value = false
       return
     }
@@ -800,7 +802,7 @@ const send = async () => {
   historyMessages.value.push({
     messageId: Date.now(),
     role: 'user',
-    content: t,
+    content: text,
     images: imageUrls,
     documents: docNames,
     tokenCount: 0,
@@ -813,26 +815,26 @@ const send = async () => {
   resetStream()
 
   if (hasFiles) {
-    await sendMultimodal(t, fileUuids)
+    await sendMultimodal(text, fileUuids)
   } else {
-    sendStream(t)
+    sendStream(text)
   }
 }
 
-const sendStream = (t: string) => {
+const sendStream = (text: string) => {
   streaming.value = true
   streamStartTime = Date.now()
 
   controller = streamExecuteAgent(
     props.agentId,
-    t,
+    text,
     {
       onChunk: handleChunk,
       onError: (err) => {
         streaming.value = false
-        errorMsg.value = err.message || '流式执行失败'
-        // 失败是唯一能重试的状态：保留本次发送动作，由用户决定是否重试
-        failedSend.value = { task: t, fileUuids: [], multimodal: false }
+        errorMsg.value = err.message || t('chat.streamFailed')
+        // 失败是唯一可重试的状态：保留本次发送动作，由用户决定是否重试
+        failedSend.value = { task: text, fileUuids: [], multimodal: false }
         ElMessage.error(errorMsg.value)
       },
       onClose: () => {
@@ -850,20 +852,20 @@ const sendStream = (t: string) => {
   )
 }
 
-const sendMultimodal = (t: string, fileUuids: string[]) => {
+const sendMultimodal = (text: string, fileUuids: string[]) => {
   streaming.value = true
   streamStartTime = Date.now()
 
   controller = streamExecuteMultimodalAgent(
     props.agentId,
-    t,
+    text,
     fileUuids,
     {
       onChunk: handleChunk,
       onError: (err) => {
         streaming.value = false
-        errorMsg.value = err.message || '流式多模态执行失败'
-        failedSend.value = { task: t, fileUuids, multimodal: true }
+        errorMsg.value = err.message || t('chat.streamMultimodalFailed')
+        failedSend.value = { task: text, fileUuids, multimodal: true }
         ElMessage.error(errorMsg.value)
       },
       onClose: () => {
@@ -903,7 +905,7 @@ const retryLastSend = async () => {
 const abort = () => {
   controller?.abort()
   streaming.value = false
-  ElMessage.info('已中断')
+  ElMessage.info(t('chat.aborted'))
 }
 
 onMounted(() => {
@@ -949,6 +951,7 @@ defineExpose({ resetStream })
   justify-content: space-between;
   padding: 10px 12px;
   border-bottom: 1px solid var(--el-border-color-lighter);
+
   .sidebar-title {
     font-size: 14px;
     font-weight: 600;
@@ -959,6 +962,7 @@ defineExpose({ resetStream })
   flex: 1;
   overflow-y: auto;
   padding: 6px;
+
   .loading-tip {
     padding: 12px;
     text-align: center;
@@ -972,12 +976,15 @@ defineExpose({ resetStream })
   border-radius: 4px;
   cursor: pointer;
   transition: background 0.2s;
+
   &:hover {
     background: var(--el-fill-color);
   }
+
   &.active {
     background: var(--el-color-primary-light-9);
   }
+
   .conv-title {
     font-size: 13px;
     color: var(--el-text-color-primary);
@@ -985,6 +992,7 @@ defineExpose({ resetStream })
     overflow: hidden;
     text-overflow: ellipsis;
   }
+
   .conv-meta {
     font-size: 12px;
     color: var(--el-text-color-secondary);
@@ -1014,6 +1022,7 @@ defineExpose({ resetStream })
   display: flex;
   gap: 10px;
   margin-bottom: 16px;
+
   .msg-avatar {
     width: 32px;
     height: 32px;
@@ -1025,38 +1034,45 @@ defineExpose({ resetStream })
     font-weight: 600;
     flex-shrink: 0;
   }
+
   .msg-body {
     flex: 1;
     min-width: 0;
   }
+
   .msg-role {
     font-size: 12px;
     color: var(--el-text-color-secondary);
     margin-bottom: 4px;
   }
+
   .msg-content {
     font-size: 14px;
     line-height: 1.7;
     white-space: pre-wrap;
     word-break: break-word;
   }
+
   .msg-images {
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
     margin-top: 8px;
   }
+
   .msg-documents {
     display: flex;
     gap: 4px;
     flex-wrap: wrap;
     margin-top: 6px;
   }
+
   .doc-chip {
     display: inline-flex;
     align-items: center;
     gap: 4px;
   }
+
   .msg-image-thumb {
     width: 120px;
     height: 120px;
@@ -1065,11 +1081,13 @@ defineExpose({ resetStream })
     border: 1px solid var(--el-border-color-lighter);
     cursor: pointer;
   }
+
   .msg-meta {
     font-size: 12px;
     color: var(--el-text-color-placeholder);
     margin-top: 4px;
   }
+
   .msg-actions {
     margin-top: 4px;
 
@@ -1092,10 +1110,12 @@ defineExpose({ resetStream })
 /* 流式过程块 */
 .rag-sources-block {
   margin-bottom: 12px;
+
   :deep(.el-collapse-item__header) {
     font-size: 13px;
     color: var(--el-color-success);
   }
+
   .rag-source-item {
     margin-bottom: 8px;
     padding: 8px;
@@ -1103,6 +1123,7 @@ defineExpose({ resetStream })
     border-radius: 4px;
     border-left: 3px solid var(--el-color-success);
   }
+
   .rag-source-header {
     display: flex;
     align-items: center;
@@ -1110,15 +1131,18 @@ defineExpose({ resetStream })
     margin-bottom: 4px;
     font-size: 12px;
   }
+
   .rag-source-score {
     color: var(--el-color-success);
     font-weight: 500;
   }
+
   .rag-source-doc {
     color: var(--el-text-color-secondary);
     font-family: monospace;
     font-size: 11px;
   }
+
   .rag-source-content {
     font-size: 12px;
     color: var(--el-text-color-regular);
@@ -1131,10 +1155,12 @@ defineExpose({ resetStream })
 
 .reasoning-block {
   margin-bottom: 12px;
+
   :deep(.el-collapse-item__header) {
     font-size: 13px;
     color: var(--el-text-color-secondary);
   }
+
   .reasoning-text {
     font-size: 13px;
     color: var(--el-text-color-secondary);
@@ -1149,11 +1175,13 @@ defineExpose({ resetStream })
   background: var(--el-color-warning-light-9);
   border-left: 3px solid var(--el-color-warning);
   border-radius: 4px;
+
   .acting-title {
     font-size: 13px;
     color: var(--el-color-warning);
     margin-bottom: 4px;
   }
+
   .acting-text {
     font-size: 13px;
     white-space: pre-wrap;
@@ -1162,7 +1190,7 @@ defineExpose({ resetStream })
 }
 
 .current-response {
-  animation: fadeIn 0.2s;
+  animation: fade-in 0.2s;
 }
 
 .cursor {
@@ -1178,10 +1206,11 @@ defineExpose({ resetStream })
   }
 }
 
-@keyframes fadeIn {
+@keyframes fade-in {
   from {
     opacity: 0;
   }
+
   to {
     opacity: 1;
   }
@@ -1207,11 +1236,13 @@ defineExpose({ resetStream })
   display: flex;
   flex-direction: column;
   gap: 8px;
+
   .actions {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 8px;
+
     /* 会话模式靠左，发送 / 中断靠右 */
     .session-mode {
       margin-right: auto;
@@ -1404,12 +1435,14 @@ defineExpose({ resetStream })
   .chat-layout {
     flex-direction: column;
   }
+
   .conversation-sidebar {
     width: 100%;
     max-height: 120px;
     border-right: none;
     border-bottom: 1px solid var(--lumina-border);
   }
+
   .debug-sidebar {
     position: absolute;
     right: 0;

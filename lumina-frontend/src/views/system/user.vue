@@ -3,10 +3,10 @@
     <PageHeader :title="t('system.user.title')" />
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
+      v-model:pagination="pagination"
       :data="tableData"
       :loading="loading"
-      :pagination="pagination"
       :search-fields="searchFields"
       @search="search"
       @reset="handleReset"
@@ -14,7 +14,7 @@
       @size-change="handleSizeChange"
     >
       <template #toolbar-left>
-        <el-button type="primary" v-permission="'system:user:create'" @click="handleCreate">
+        <el-button v-permission="'system:user:create'" type="primary" @click="handleCreate">
           <el-icon><Plus /></el-icon>
           {{ t('common.create') }}
         </el-button>
@@ -28,7 +28,7 @@
         <el-table-column prop="status" :label="t('common.status')" width="100">
           <template #default="{ row }">
             <el-tag :type="row.status === 1 ? 'success' : 'info'">
-              {{ row.status === 1 ? t('common.enable') : t('common.disable') }}
+              {{ row.status === 1 ? t('common.enabled') : t('common.disabled') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -49,10 +49,10 @@
         <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
         <el-table-column :label="t('common.actions')" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" v-permission="'system:user:update'" @click="handleEdit(row)">
+            <el-button v-permission="'system:user:update'" link type="primary" @click="handleEdit(row)">
               {{ t('common.edit') }}
             </el-button>
-            <el-button link type="primary" v-permission="'system:user:assign'" @click="handleAssignRoles(row)">
+            <el-button v-permission="'system:user:assign'" link type="primary" @click="handleAssignRoles(row)">
               {{ t('system.user.assignRoles') }}
             </el-button>
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
@@ -78,7 +78,7 @@
       width="600px"
       @close="handleDialogClose"
     >
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="100px">
+      <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
         <el-form-item :label="t('system.user.username')" prop="username">
           <el-input
             v-model="formData.username"
@@ -86,7 +86,7 @@
             :disabled="isEdit"
           />
         </el-form-item>
-        <el-form-item :label="t('system.user.password')" prop="password" v-if="!isEdit">
+        <el-form-item v-if="!isEdit" :label="t('system.user.password')" prop="password">
           <el-input v-model="formData.password" type="password" :placeholder="t('system.user.passwordPlaceholder')" show-password />
         </el-form-item>
         <el-form-item :label="t('system.user.nickname')" prop="nickname">
@@ -98,7 +98,7 @@
         <el-form-item :label="t('system.user.phone')" prop="phone">
           <el-input v-model="formData.phone" :placeholder="t('system.user.phonePlaceholder')" />
         </el-form-item>
-        <el-form-item :label="t('system.user.roles')" prop="roleIds" v-if="!isEdit">
+        <el-form-item v-if="!isEdit" :label="t('system.user.roles')" prop="roleIds">
           <el-select v-model="formData.roleIds" multiple :placeholder="t('system.user.rolesPlaceholder')" style="width: 100%">
             <el-option
               v-for="role in allRoles"
@@ -117,7 +117,7 @@
 
     <!-- 分配角色对话框 -->
     <el-dialog v-model="roleDialogVisible" :title="t('system.user.assignRoles')" width="500px">
-      <el-form :model="roleForm" label-width="100px">
+      <el-form :model="roleForm" label-width="auto">
         <el-form-item :label="t('system.user.user')">
           <span>{{ currentUser?.username }}</span>
         </el-form-item>
@@ -140,7 +140,7 @@
 
     <!-- 重置密码对话框 -->
     <el-dialog v-model="passwordDialogVisible" :title="t('system.user.resetPassword')" width="500px">
-      <el-form :model="passwordForm" :rules="passwordRules" ref="passwordFormRef" label-width="100px">
+      <el-form ref="passwordFormRef" :model="passwordForm" :rules="passwordRules" label-width="auto">
         <el-form-item :label="t('system.user.user')">
           <span>{{ currentUser?.username }}</span>
         </el-form-item>
@@ -199,8 +199,8 @@ const searchFields = computed<SearchField[]>(() => [
     type: 'select',
     placeholder: t('common.pleaseSelect'),
     options: [
-      { label: t('common.enable'), value: 1 },
-      { label: t('common.disable'), value: 0 }
+      { label: t('common.enabled'), value: 1 },
+      { label: t('common.disabled'), value: 0 }
     ]
   }
 ])
@@ -259,7 +259,7 @@ const passwordForm = reactive({
   confirmPassword: ''
 })
 
-const validateConfirmPassword = (_rule: any, value: any, callback: any) => {
+const validateConfirmPassword = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
   if (value === '') {
     callback(new Error(t('system.user.confirmPasswordRequired')))
   } else if (value !== passwordForm.newPassword) {
@@ -477,10 +477,12 @@ onMounted(() => {
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

@@ -7,13 +7,13 @@
 // ----------------------------------------------------------
 //  0. Google Fonts (加载字体)
 // ----------------------------------------------------------
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400;1,500&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Outfit:wght@300;400;500;600;700;800&display=swap');
+@import 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400;1,500&family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Outfit:wght@300;400;500;600;700;800&display=swap';
 
 // ----------------------------------------------------------
 //  1. Design Tokens & Mixins
 // ----------------------------------------------------------
-@import './variables.scss';
-@import './mixins.scss';
+@import './variables';
+@import './mixins';
 
 // ----------------------------------------------------------
 //  2. CSS Reset & Base Styles
@@ -30,7 +30,7 @@ html {
   font-size: 16px; // 1rem = 16px
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
+  text-rendering: optimizelegibility;
   -webkit-tap-highlight-color: transparent;
   scroll-behavior: smooth;
 }
@@ -171,7 +171,9 @@ img {
 .lumina-divider {
   height: 1px;
   border: none;
+
   @include gradient-line;
+
   opacity: 0.3;
 }
 
@@ -187,6 +189,7 @@ img {
 // === Card ===
 .el-card {
   @include card-base;
+
   --el-card-bg-color: var(--lumina-bg-card);
   --el-card-border-color: var(--lumina-border);
 
@@ -268,6 +271,7 @@ img {
   font-family: var(--lumina-font-body);
   font-weight: var(--lumina-font-weight-medium);
   border-radius: var(--lumina-radius-sm);
+
   @include transition-interact(base);
 
   // === Primary Button（纯色企业级，去渐变/微光/glow） ===
@@ -356,7 +360,7 @@ img {
   // === Plain Button ===
   &.is-plain {
     background: transparent;
-    border: 1px solid currentColor;
+    border: 1px solid currentcolor;
     opacity: 0.8;
 
     // 纯色按钮的 is-plain 继承的是"品牌色底上的白字"，透明底 + 白字在亮色主题下不可见：
@@ -417,10 +421,13 @@ img {
 
     &.el-button--primary:hover,
     &.el-button--primary:active { color: var(--lumina-primary-dark); }
+
     &.el-button--success:hover,
     &.el-button--success:active { color: var(--lumina-success-dark); }
+
     &.el-button--warning:hover,
     &.el-button--warning:active { color: var(--lumina-warning-dark); }
+
     &.el-button--danger:hover,
     &.el-button--danger:active { color: var(--lumina-danger-dark); }
 
@@ -484,6 +491,7 @@ img {
     background-color: var(--lumina-bg-input);
     border-radius: var(--lumina-radius-sm);
     box-shadow: inset 0 1px 0 0 var(--lumina-border-light);
+
     @include transition-colors(base);
 
     &:hover {
@@ -530,6 +538,7 @@ img {
     font-family: var(--lumina-font-body);
     resize: vertical;
     min-height: 80px;
+
     @include transition-colors(base);
 
     &:hover {
@@ -604,6 +613,7 @@ img {
   .el-menu-item {
     border-radius: var(--lumina-radius-sm);
     margin: 2px var(--lumina-spacing-sm);
+
     @include transition-colors(base);
 
     &:hover {
@@ -648,6 +658,7 @@ img {
     .el-sub-menu__title {
       border-radius: var(--lumina-radius-sm);
       margin: 2px var(--lumina-spacing-sm);
+
       @include transition-colors(base);
 
       &:hover {
@@ -665,7 +676,7 @@ img {
     }
 
     .el-menu {
-      background-color: rgba(0, 0, 0, 0.15);
+      background-color: rgb(0 0 0 / 15%);
     }
   }
 }
@@ -681,11 +692,13 @@ img {
   box-shadow: var(--lumina-shadow-lg);
   padding: var(--lumina-spacing-sm);
   font-family: var(--lumina-font-body);
+
   @include scale-in(0.2s);
 
   .el-dropdown-menu__item {
     border-radius: var(--lumina-radius-sm);
     margin: 2px 0;
+
     @include transition-colors(fast);
 
     &:hover {
@@ -797,6 +810,7 @@ img {
   font-family: var(--lumina-font-body);
   font-weight: var(--lumina-font-weight-medium);
   border-width: 1px;
+
   @include transition-colors(fast);
 
   // Type variants
@@ -854,10 +868,10 @@ img {
 
   // Close button
   .el-tag__close {
-    color: currentColor;
+    color: currentcolor;
 
     &:hover {
-      background-color: rgba(255, 255, 255, 0.1);
+      background-color: rgb(255 255 255 / 10%);
     }
   }
 }
@@ -904,6 +918,7 @@ img {
     color: var(--lumina-text-regular);
     border-radius: var(--lumina-radius-sm);
     margin: 2px var(--lumina-spacing-sm);
+
     @include transition-colors(fast);
 
     &:hover {
@@ -967,6 +982,7 @@ img {
     border: 1px solid var(--lumina-border);
     border-radius: var(--lumina-radius-sm);
     color: var(--lumina-text-secondary);
+
     @include transition-colors(fast);
 
     &:hover {
@@ -1010,6 +1026,7 @@ img {
     border-color: var(--lumina-fill-light);
     background-color: var(--lumina-fill-light);
     border-radius: var(--lumina-radius-full);
+
     @include transition-colors(base);
   }
 
@@ -1133,6 +1150,7 @@ img {
     border-color: var(--lumina-border);
     color: var(--lumina-text-secondary);
     font-family: var(--lumina-font-body);
+
     @include transition-colors(fast);
 
     &:hover {
@@ -1160,6 +1178,7 @@ img {
     border-color: var(--lumina-border);
     color: var(--lumina-text-secondary);
     font-family: var(--lumina-font-body);
+
     @include transition-colors(fast);
 
     &:hover {
@@ -1309,6 +1328,7 @@ img {
   border-radius: var(--lumina-radius-lg);
   box-shadow: var(--lumina-shadow-xl);
   font-family: var(--lumina-font-body);
+
   @include scale-in(0.25s);
 
   .el-message-box__title {
@@ -1331,6 +1351,7 @@ img {
   border-radius: var(--lumina-radius-md);
   border: 1px solid var(--lumina-border);
   box-shadow: var(--lumina-shadow-lg);
+
   @include fade-in-up(0.3s);
 
   &.el-message--success,
@@ -1480,6 +1501,7 @@ img {
 // === Avatar ===
 .el-avatar {
   --el-avatar-bg-color: var(--lumina-fill-light);
+
   font-family: var(--lumina-font-display);
   font-weight: var(--lumina-font-weight-semibold);
 }
@@ -1488,6 +1510,7 @@ img {
 .el-badge {
   .el-badge__content {
     --el-badge-bg-color: var(--lumina-danger);
+
     font-family: var(--lumina-font-body);
     border: 2px solid var(--lumina-bg-base);
   }
@@ -1592,6 +1615,7 @@ img {
     font-family: var(--lumina-font-body);
     font-weight: var(--lumina-font-weight-medium);
     color: var(--lumina-text-secondary);
+
     @include transition-colors(fast);
 
     &:hover {
@@ -1643,6 +1667,7 @@ img {
     font-weight: var(--lumina-font-weight-medium);
     border-bottom-color: var(--lumina-border);
     padding: var(--lumina-spacing-md);
+
     @include transition-colors(fast);
 
     &:hover {
@@ -1696,6 +1721,7 @@ img {
 // 此前 warning 的文字写成了 --lumina-accent-light（品牌浅色，与另外三种不是一路）：警示条读成了靛蓝色
 .el-alert {
   --el-alert-bg-color: var(--lumina-bg-elevated);
+
   border-radius: var(--lumina-radius-md);
   padding: var(--lumina-spacing-sm) var(--lumina-spacing-md);
   font-family: var(--lumina-font-body);
@@ -1757,6 +1783,7 @@ img {
 
 .lumina-fade-leave-active {
   @include fade-in(0.2s);
+
   animation-direction: reverse;
 }
 
@@ -1767,6 +1794,7 @@ img {
 
 .page-leave-active {
   @include fade-in(0.2s);
+
   animation-direction: reverse;
 }
 
@@ -1786,12 +1814,14 @@ img {
 .el-header {
   --el-header-padding: 0 var(--lumina-spacing-lg);
   --el-header-height: 60px;
+
   background-color: var(--lumina-bg-elevated);
   border-bottom: 1px solid var(--lumina-border);
 }
 
 .el-aside {
   --el-aside-width: 240px;
+
   background-color: var(--lumina-bg-elevated);
   border-right: 1px solid var(--lumina-border);
 }
@@ -1803,6 +1833,7 @@ img {
 
 .el-footer {
   --el-footer-height: 60px;
+
   background-color: var(--lumina-bg-elevated);
   border-top: 1px solid var(--lumina-border);
 }
@@ -1818,6 +1849,7 @@ img {
 // Gradient Separator
 .lumina-section-divider {
   @include gradient-line;
+
   height: 1px;
   border: none;
   margin: var(--lumina-spacing-xl) 0;
@@ -1827,8 +1859,11 @@ img {
 // Accent Pulse Dot
 .lumina-pulse-dot {
   @include circle(8px);
+
   background: var(--lumina-accent);
+
   @include glow-pulse;
+
   display: inline-block;
   vertical-align: middle;
   margin-right: var(--lumina-spacing-xs);
@@ -1844,7 +1879,9 @@ img {
 
   &::before {
     content: '';
+
     @include circle(6px);
+
     background: var(--lumina-text-muted);
   }
 
@@ -1872,8 +1909,8 @@ img {
 // ----------------------------------------------------------
 @media print {
   body {
-    background: #ffffff;
-    color: #000000;
+    background: #fff;
+    color: #000;
   }
 
   .el-menu,

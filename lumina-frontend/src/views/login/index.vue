@@ -14,7 +14,7 @@
           {{ lang.label }}
         </button>
       </div>
-      <button class="login-theme-btn" @click="appStore.toggleTheme()" :title="appStore.theme === 'dark' ? t('header.lightMode') : t('header.darkMode')">
+      <button class="login-theme-btn" :title="appStore.theme === 'dark' ? t('header.lightMode') : t('header.darkMode')" @click="appStore.toggleTheme()">
         <el-icon :size="18"><Sunny v-if="appStore.theme === 'dark'" /><Moon v-else /></el-icon>
       </button>
     </div>
@@ -123,6 +123,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'LoginPage' })
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { User, Lock, Sunny, Moon, OfficeBuilding } from '@element-plus/icons-vue'
@@ -132,6 +134,7 @@ import request from '@/api/request'
 import type { LoginConfigVO, R } from '@/types/api'
 import { getLoginConfig } from '@/api/modules/system-tenant'
 import { useUserStore, useAppStore } from '@/stores'
+import { errorMessage } from '@/utils/error'
 
 const { t, locale, availableLocales } = useI18n()
 const router = useRouter()
@@ -200,8 +203,8 @@ async function handleLogin() {
     }
     ElMessage.success(t('login.success'))
     router.push('/')
-  } catch (err: any) {
-    ElMessage.error(err?.message || t('login.error'))
+  } catch (err) {
+    ElMessage.error(errorMessage(err) || t('login.error'))
   } finally {
     loading.value = false
   }
@@ -346,14 +349,15 @@ function loginWithProvider(provider: string) {
   border: 1px solid var(--lumina-border);
   border-radius: var(--lumina-radius-xl);
   box-shadow: var(--lumina-shadow-lg);
-  animation: loginFadeIn 0.5s var(--lumina-ease-out) both;
+  animation: login-fade-in 0.5s var(--lumina-ease-out) both;
 }
 
-@keyframes loginFadeIn {
+@keyframes login-fade-in {
   from {
     opacity: 0;
     transform: translateY(16px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);

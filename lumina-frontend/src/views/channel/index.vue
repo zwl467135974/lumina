@@ -187,7 +187,7 @@
 
     <!-- 账号绑定 -->
     <el-dialog v-model="identitiesVisible" :title="`${activeChannel?.name ?? ''} · ${t('channel.identities')}`" width="820px">
-      <el-table :data="identities" v-loading="identitiesLoading" max-height="420">
+      <el-table v-loading="identitiesLoading" :data="identities" max-height="420">
         <el-table-column prop="platformUserId" :label="t('channel.platformUser')" min-width="160" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ row.platformUserName || row.platformUserId }}</span>
@@ -222,7 +222,7 @@
 
     <!-- 会话记录 -->
     <el-dialog v-model="conversationsVisible" :title="`${activeChannel?.name ?? ''} · ${t('channel.conversations')}`" width="860px">
-      <el-table :data="conversations" v-loading="conversationsLoading" max-height="420">
+      <el-table v-loading="conversationsLoading" :data="conversations" max-height="420">
         <el-table-column prop="platformChatId" :label="t('channel.platformChat')" min-width="170" show-overflow-tooltip>
           <template #default="{ row }"><code class="mono-text">{{ row.platformChatId }}</code></template>
         </el-table-column>
@@ -594,13 +594,33 @@ onMounted(() => {
 
 <style scoped>
 .channel-page { padding: 0; }
-.mono-text { font-family: var(--lumina-font-mono); color: var(--lumina-text-secondary); }
-.secondary-text { color: var(--lumina-text-secondary); font-size: 12px; }
-.form-tip { font-size: 12px; color: var(--lumina-text-secondary); line-height: 1.5; margin-top: 4px; }
-.pagination-wrapper { margin-top: 16px; display: flex; justify-content: flex-end; }
+
+.mono-text {
+  font-family: var(--lumina-font-mono);
+  color: var(--lumina-text-secondary);
+}
+
+.secondary-text {
+  color: var(--lumina-text-secondary);
+  font-size: 12px;
+}
+
+.form-tip {
+  font-size: 12px;
+  color: var(--lumina-text-secondary);
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
+.pagination-wrapper {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
 .edit-alert { margin-bottom: 16px; }
 
 .credential-alert { margin-bottom: 16px; }
+
 .credential-row {
   display: flex;
   align-items: center;
@@ -610,7 +630,13 @@ onMounted(() => {
   background: var(--lumina-bg-elevated);
   border-radius: 6px;
 }
-.credential-label { flex-shrink: 0; color: var(--lumina-text-secondary); font-size: 12px; }
+
+.credential-label {
+  flex-shrink: 0;
+  color: var(--lumina-text-secondary);
+  font-size: 12px;
+}
+
 .credential-value {
   flex: 1;
   min-width: 0;
@@ -619,7 +645,13 @@ onMounted(() => {
   font-size: var(--lumina-font-size-sm);
   color: var(--lumina-text-primary);
 }
-.setup-title { margin-top: 16px; font-weight: 600; color: var(--lumina-text-primary); }
+
+.setup-title {
+  margin-top: 16px;
+  font-weight: 600;
+  color: var(--lumina-text-primary);
+}
+
 .setup-steps {
   margin: 8px 0 0;
   padding-left: 20px;
@@ -632,6 +664,7 @@ onMounted(() => {
   :deep(.el-table) {
     font-size: 12px;
   }
+
   .credential-row {
     flex-wrap: wrap;
   }

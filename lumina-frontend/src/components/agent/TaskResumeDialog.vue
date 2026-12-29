@@ -97,6 +97,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import SessionJournalPanel from '@/components/agent/SessionJournalPanel.vue'
 import { previewTaskResume, resumeAgentTask, type AgentTaskVO, type TaskResumePreviewVO } from '@/api/modules/agent'
+import { errorMessage } from '@/utils/error'
 
 const props = defineProps<{
   modelValue: boolean
@@ -147,8 +148,8 @@ const load = async () => {
   try {
     const res = await previewTaskResume(props.task.taskUuid)
     preview.value = res.data
-  } catch (e: any) {
-    error.value = e?.message || t('task.resume.loadFailed')
+  } catch (e) {
+    error.value = errorMessage(e) || t('task.resume.loadFailed')
   } finally {
     loading.value = false
   }

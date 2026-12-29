@@ -13,11 +13,11 @@
             </div>
           </template>
           <el-table
-            :data="typeList"
             v-loading="typeLoading"
+            :data="typeList"
             highlight-current-row
-            @current-change="handleTypeSelect"
             size="small"
+            @current-change="handleTypeSelect"
           >
             <el-table-column prop="dictName" :label="t('system.dict.dictLabel')" min-width="100" />
             <el-table-column prop="dictType" :label="t('system.dict.dictType')" min-width="120" show-overflow-tooltip />
@@ -42,7 +42,7 @@
               <el-button v-permission="'system:dict-item:create'" type="primary" size="small" :disabled="!selectedType" @click="handleCreateItem">{{ t('system.dict.addItem') }}</el-button>
             </div>
           </template>
-          <el-table :data="itemList" v-loading="itemLoading" stripe size="small">
+          <el-table v-loading="itemLoading" :data="itemList" stripe size="small">
             <el-table-column prop="dictLabel" :label="t('system.dict.dictLabel')" min-width="120" />
             <el-table-column prop="dictValue" :label="t('system.dict.dictValue')" min-width="120" />
             <el-table-column prop="sortOrder" :label="t('system.dict.sort')" width="60" />
@@ -70,7 +70,7 @@
 
     <!-- 字典类型 Dialog -->
     <el-dialog v-model="typeDialogVisible" :title="typeDialogTitle" width="500px">
-      <el-form :model="typeForm" label-width="100px">
+      <el-form :model="typeForm" label-width="auto">
         <el-form-item :label="t('system.dict.dictType')" required>
           <el-input v-model="typeForm.dictType" :placeholder="t('system.dict.typePlaceholder')" :disabled="isEditType" />
         </el-form-item>
@@ -86,13 +86,13 @@
       </el-form>
       <template #footer>
         <el-button @click="typeDialogVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="handleSaveType" :loading="typeSaving">{{ t('common.ok') }}</el-button>
+        <el-button type="primary" :loading="typeSaving" @click="handleSaveType">{{ t('common.ok') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 字典项 Dialog -->
     <el-dialog v-model="itemDialogVisible" :title="itemDialogTitle" width="500px">
-      <el-form :model="itemForm" label-width="100px">
+      <el-form :model="itemForm" label-width="auto">
         <el-form-item :label="t('system.dict.dictLabel')" required>
           <el-input v-model="itemForm.dictLabel" :placeholder="t('system.dict.labelPlaceholder')" />
         </el-form-item>
@@ -111,7 +111,7 @@
       </el-form>
       <template #footer>
         <el-button @click="itemDialogVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="handleSaveItem" :loading="itemSaving">{{ t('common.ok') }}</el-button>
+        <el-button type="primary" :loading="itemSaving" @click="handleSaveItem">{{ t('common.ok') }}</el-button>
       </template>
     </el-dialog>
   </div>

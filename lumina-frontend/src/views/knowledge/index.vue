@@ -1,7 +1,7 @@
 <template>
   <div class="knowledge-page">
     <PageHeader :title="t('knowledge.title')" :description="t('knowledge.description')">
-      <el-button @click="loadAll" :loading="loading">{{ t('common.refresh') }}</el-button>
+      <el-button :loading="loading" @click="loadAll">{{ t('common.refresh') }}</el-button>
     </PageHeader>
 
     <el-tabs v-model="activeTab" class="knowledge-tabs" @tab-change="onTabChange">
@@ -22,7 +22,7 @@
           </el-upload>
           <div v-if="uploading" class="upload-progress"><el-icon class="is-loading"><Loading /></el-icon> {{ t('knowledge.pending') }}...</div>
 
-          <el-table :data="documents" v-loading="loading" stripe size="small" style="margin-top: 16px">
+          <el-table v-loading="loading" :data="documents" stripe size="small" style="margin-top: 16px">
             <el-table-column prop="title" :label="t('knowledge.documentTitle')" min-width="200" show-overflow-tooltip />
             <el-table-column :label="t('knowledge.format')" width="80">
               <template #default="{ row }"><el-tag size="small">{{ row.format }}</el-tag></template>
@@ -44,7 +44,7 @@
             </el-table-column>
           </el-table>
 
-          <div class="pagination-wrap" v-if="total > 0">
+          <div v-if="total > 0" class="pagination-wrap">
             <el-pagination v-model:current-page="pageNum" v-model:page-size="pageSize" :total="total" :page-sizes="[10, 20, 50]" layout="total, sizes, prev, pager, next" @size-change="loadDocuments" @current-change="loadDocuments" />
           </div>
           <el-empty v-if="!loading && documents.length === 0" :description="t('common.noData')" :image-size="60">
@@ -113,7 +113,7 @@
         <el-card shadow="never">
           <div class="search-bar">
             <el-input v-model="searchQuery" :placeholder="t('knowledge.searchPlaceholder')" clearable @keyup.enter="handleSearch" />
-            <el-button type="primary" @click="handleSearch" :loading="searching">{{ t('knowledge.search') }}</el-button>
+            <el-button type="primary" :loading="searching" @click="handleSearch">{{ t('knowledge.search') }}</el-button>
           </div>
           <div v-if="searchResults.length > 0" class="search-results">
             <div v-for="(item, idx) in searchResults" :key="idx" class="search-item">
@@ -137,7 +137,7 @@
             </el-select>
             <el-button type="primary" @click="loadDeposits(1)">{{ t('common.search') }}</el-button>
           </div>
-          <el-table :data="deposits" v-loading="depositsLoading" stripe size="small">
+          <el-table v-loading="depositsLoading" :data="deposits" stripe size="small">
             <el-table-column prop="title" :label="t('knowledge.depositTitle')" min-width="180" show-overflow-tooltip />
             <el-table-column :label="t('knowledge.depositSource')" width="90">
               <template #default="{ row }">
@@ -220,11 +220,11 @@
 
 <script setup lang="ts">
 
-defineOptions({ name: 'Knowledge' })
+defineOptions({ name: 'KnowledgeBase' })
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { UploadInstance } from 'element-plus'
+import type { UploadInstance, UploadRequestOptions } from 'element-plus'
 import { UploadFilled, Loading } from '@element-plus/icons-vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { usePermissionStore } from '@/stores'
@@ -232,6 +232,7 @@ import { uploadDocument, listDocuments, deleteDocument, searchKnowledge, listKno
 import { listKnowledgeBases, createKnowledgeBase, deleteKnowledgeBase, getAgentKnowledgeBases, mountKnowledgeBase, unmountKnowledgeBase, type KnowledgeBaseVO } from '@/api/modules/knowledge-base'
 import { listAgents } from '@/api/modules/agent'
 import type { AgentVO } from '@/types/api'
+import { serverMessage } from '@/utils/error'
 
 const { t } = useI18n()
 const permissionStore = usePermissionStore()
@@ -273,7 +274,7 @@ const uploadRef = ref<UploadInstance>()
 
 const triggerUpload = () => {
   // 触发 el-upload 内部的 input 点击
-  const wrapper = (uploadRef.value as any)?.$el as HTMLElement | undefined
+  const wrapper = uploadRef.value?.$el as HTMLElement | undefined
   const input = wrapper?.querySelector('input[type="file"]') as HTMLInputElement | null
   input?.click()
 }
@@ -302,7 +303,7 @@ const loadKnowledgeBases = async () => {
   } catch { knowledgeBases.value = [] }
 }
 
-const handleUpload = async (options: any) => {
+const handleUpload = async (options: UploadRequestOptions) => {
   uploading.value = true
   try {
     await uploadDocument(options.file, undefined, selectedKbId.value)
@@ -413,8 +414,8 @@ const handleReviewDeposit = async (row: KnowledgeDepositVO, approved: boolean) =
     await reviewKnowledgeDeposit(row.id, approved, comment)
     ElMessage.success(approved ? t('knowledge.depositApprovedDone') : t('knowledge.depositRejectedDone'))
     await loadDeposits(depositPageNum.value)
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.message ?? t('common.saveFailed'))
+  } catch (e) {
+    ElMessage.error(serverMessage(e) ?? t('common.saveFailed'))
   }
 }
 
@@ -427,13 +428,47 @@ onMounted(() => {
 <style scoped lang="scss">
 .knowledge-page { padding: 0; }
 .knowledge-tabs { margin-top: 8px; }
-.kb-selector { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
-.kb-label { font-size: 14px; color: var(--lumina-text-secondary); white-space: nowrap; }
+
+.kb-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.kb-label {
+  font-size: 14px;
+  color: var(--lumina-text-secondary);
+  white-space: nowrap;
+}
 .upload-area { width: 100%; }
-.upload-progress { display: flex; align-items: center; gap: 8px; color: var(--lumina-text-secondary); margin-top: 8px; }
-.pagination-wrap { margin-top: 16px; display: flex; justify-content: flex-end; }
-.search-bar { display: flex; gap: 8px; margin-bottom: 16px; }
-.deposit-pagination { margin-top: 12px; display: flex; justify-content: flex-end; }
+
+.upload-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lumina-text-secondary);
+  margin-top: 8px;
+}
+
+.pagination-wrap {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.search-bar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.deposit-pagination {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+}
+
 .deposit-content {
   max-height: 260px;
   overflow-y: auto;
@@ -442,17 +477,58 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.6;
 }
-.search-results { display: flex; flex-direction: column; gap: 12px; }
-.search-item { border: 1px solid var(--lumina-border); border-radius: var(--lumina-radius-sm); padding: 12px; }
-.search-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.score { color: var(--lumina-primary-light); font-size: 13px; font-weight: 600; }
-.search-content { color: var(--lumina-text-regular); font-size: 13px; line-height: 1.6; }
-.card-header { display: flex; justify-content: flex-end; }
-.upload-tip { color: var(--lumina-text-muted); font-size: 12px; }
+
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.search-item {
+  border: 1px solid var(--lumina-border);
+  border-radius: var(--lumina-radius-sm);
+  padding: 12px;
+}
+
+.search-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.score {
+  color: var(--lumina-primary-light);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.search-content {
+  color: var(--lumina-text-regular);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.card-header {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.upload-tip {
+  color: var(--lumina-text-muted);
+  font-size: 12px;
+}
 
 @media (max-width: 768px) {
-  :deep(.el-col) { max-width: 100%; flex: 0 0 100%; }
-  :deep(.el-form--inline .el-form-item) { display: block; margin-right: 0; }
+  :deep(.el-col) {
+    max-width: 100%;
+    flex: 0 0 100%;
+  }
+
+  :deep(.el-form--inline .el-form-item) {
+    display: block;
+    margin-right: 0;
+  }
   :deep(.el-table) { font-size: 12px; }
 }
 </style>

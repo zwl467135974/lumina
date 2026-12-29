@@ -116,6 +116,7 @@ export interface UserInfo {
   nickname?: string
   email?: string
   avatar?: string
+  phone?: string
   roles?: string[]
   permissions?: string[]
 }
@@ -225,43 +226,64 @@ export interface QueryRoleDTO {
 
 /**
  * 权限相关类型
+ *
+ * 字段名以后端为准（PermissionVO / CreatePermissionDTO / UpdatePermissionDTO）：
+ * 类型是 permissionType（不是 type）、路由路径是 path（不是 resourcePath）、显示与否是 visible。
+ * 前端自己另起名字时页面看着正常、接口却收不到——菜单管理页曾因此整棵树是空的。
  */
 export interface PermissionVO {
   permissionId: number
-  permissionName: string
+  parentId?: number
   permissionCode: string
-  resourcePath: string
-  type?: number
+  permissionName: string
+  /** 1-菜单，2-按钮，3-接口 */
+  permissionType?: number
+  /** 路由路径（菜单类型专用） */
+  path?: string
+  /** 组件路径（菜单类型专用） */
+  component?: string
   icon?: string
   sortOrder?: number
+  /** 0-隐藏，1-可见 */
+  visible?: number
+  /** 0-禁用，1-启用 */
   status?: number
-  description?: string
-  parentId?: number
   children?: PermissionVO[]
   createTime: string
   updateTime: string
 }
 
 export interface CreatePermissionDTO {
-  permissionName: string
+  /** 父权限 ID（0 表示根节点），后端必填 */
+  parentId: number
   permissionCode: string
-  resourcePath: string
-  description?: string
-  parentId?: number
+  permissionName: string
+  /** 1-菜单，2-按钮，3-接口，后端必填 */
+  permissionType: number
+  path?: string
+  component?: string
+  icon?: string
+  sortOrder?: number
+  /** 0-隐藏，1-可见 */
+  visible?: number
 }
 
+/** 后端更新接口不改编码与上级，只能改这些 */
 export interface UpdatePermissionDTO {
   permissionName?: string
-  resourcePath?: string
-  description?: string
-  parentId?: number
+  path?: string
+  component?: string
+  icon?: string
+  sortOrder?: number
+  visible?: number
+  /** 0-禁用，1-启用 */
+  status?: number
 }
 
+/** 权限树接口不收查询参数：按名称 / 编码的筛选在前端做，这两个字段只给页面用 */
 export interface QueryPermissionDTO {
   permissionName?: string
   permissionCode?: string
-  resourcePath?: string
-  parentId?: number
 }
 
 /**

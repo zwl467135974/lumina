@@ -1,5 +1,5 @@
 <template>
-  <div class="agent-identity-panel" v-loading="loading">
+  <div v-loading="loading" class="agent-identity-panel">
     <template v-if="identity">
       <div class="identity-head">
         <div class="identity-tags">
@@ -10,7 +10,8 @@
           <span v-if="identity.lifecycleReason" class="reason-text">{{ identity.lifecycleReason }}</span>
         </div>
         <div v-if="canManage" class="lifecycle-actions">
-          <el-button v-for="action in lifecycleActions" :key="action.target" size="small"
+          <el-button
+v-for="action in lifecycleActions" :key="action.target" size="small"
                      :type="action.danger ? 'danger' : 'primary'" plain @click="changeLifecycle(action.target)">
             {{ action.label }}
           </el-button>
@@ -30,12 +31,14 @@
           {{ identity.registeredAt || '-' }}
         </el-descriptions-item>
         <el-descriptions-item :label="t('agent.identity.purpose')" :span="2">
-          <el-input v-if="canManage" v-model="form.purpose" size="small" maxlength="500"
+          <el-input
+v-if="canManage" v-model="form.purpose" size="small" maxlength="500"
                     :placeholder="t('agent.identity.purposePlaceholder')" />
           <span v-else>{{ identity.purpose || '-' }}</span>
         </el-descriptions-item>
         <el-descriptions-item :label="t('agent.identity.permissionScope')" :span="2">
-          <el-input v-if="canManage" v-model="form.permissionScope" size="small" maxlength="500"
+          <el-input
+v-if="canManage" v-model="form.permissionScope" size="small" maxlength="500"
                     :placeholder="t('agent.identity.permissionScopePlaceholder')" />
           <span v-else>{{ identity.permissionScope || '-' }}</span>
         </el-descriptions-item>
@@ -296,7 +299,7 @@ const submitIssue = async () => {
 
 const revoke = async (row: AgentCredentialVO) => {
   try {
-    await ElMessageBox.confirm(t('agent.identity.revokeConfirm'), t('common.tips'), { type: 'warning' })
+    await ElMessageBox.confirm(t('agent.identity.revokeConfirm'), t('common.tip'), { type: 'warning' })
   } catch {
     return
   }

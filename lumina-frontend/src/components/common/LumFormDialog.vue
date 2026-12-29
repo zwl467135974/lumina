@@ -39,7 +39,7 @@ const { t } = useI18n()
 interface Props {
   modelValue: boolean
   title: string
-  model?: Record<string, any>
+  model?: Record<string, unknown>
   rules?: FormRules
   loading?: boolean
   width?: string
@@ -50,9 +50,11 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   model: () => ({}),
+  rules: () => ({}),
   loading: false,
   width: '600px',
-  labelWidth: '100px',
+  // auto：按这张表单里最长的标签取宽（中英文标签长度差一倍，写死 100px 英文下 "Permission Type" 这类标签会折成两行）
+  labelWidth: 'auto',
   cancelText: '',
   confirmText: ''
 })

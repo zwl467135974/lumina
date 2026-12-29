@@ -4,7 +4,8 @@
 import request from '../request'
 import { fetchEventSource } from '@microsoft/fetch-event-source'
 import { getToken } from '@/utils'
-import type { R } from '@/types/api'
+import { t } from '@/utils/i18n'
+import type { R, PageResult } from '@/types/api'
 
 /** 工作流定义 */
 export interface WorkflowDefinitionVO {
@@ -84,7 +85,7 @@ export interface ExecuteWorkflowDTO {
 }
 
 export function listWorkflows(params?: { name?: string; status?: number; pageNum?: number; pageSize?: number }) {
-  return request.get<R<WorkflowDefinitionVO[]>>('/api/v1/workflows', { params })
+  return request.get<R<PageResult<WorkflowDefinitionVO>>>('/api/v1/workflows', { params })
 }
 
 export function getWorkflow(id: number) {
@@ -150,7 +151,7 @@ export function streamExecuteWorkflow(
     openWhenHidden: true,
     async onopen(response) {
       if (!response.ok) {
-        throw new Error(`SSE 连接失败: ${response.status} ${response.statusText}`)
+        throw new Error(t('error.sseFailed', { status: response.status, reason: response.statusText }))
       }
     },
     onmessage(ev) {
@@ -179,7 +180,7 @@ export function streamExecuteWorkflow(
 }
 
 export function listInstances(params?: { definitionId?: number; status?: string; pageNum?: number; pageSize?: number }) {
-  return request.get<R<WorkflowInstanceVO[]>>('/api/v1/workflows/instances', { params })
+  return request.get<R<PageResult<WorkflowInstanceVO>>>('/api/v1/workflows/instances', { params })
 }
 
 export function getInstanceLogs(instanceId: number) {

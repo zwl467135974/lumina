@@ -2,7 +2,7 @@
   <div class="binding-panel">
     <div class="binding-desc">{{ t('binding.description') }}</div>
 
-    <el-table :data="rows" v-loading="loading" stripe>
+    <el-table v-loading="loading" :data="rows" stripe>
       <el-table-column :label="t('binding.channel')" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">{{ row.name }}</template>
       </el-table-column>
@@ -156,15 +156,29 @@ onMounted(loadData)
 
 <style scoped>
 .binding-panel { max-width: 760px; }
+
 .binding-desc {
   margin-bottom: 16px;
   color: var(--lumina-text-secondary);
   line-height: var(--lumina-line-height-relaxed);
 }
-.mono-text { font-family: var(--lumina-font-mono); color: var(--lumina-text-secondary); }
-.identity-id { margin-left: 8px; font-size: 12px; }
+
+.mono-text {
+  font-family: var(--lumina-font-mono);
+  color: var(--lumina-text-secondary);
+}
+
+.identity-id {
+  margin-left: 8px;
+  font-size: 12px;
+}
 .code-alert { margin-bottom: 16px; }
-.send-to { margin-bottom: 8px; color: var(--lumina-text-regular); }
+
+.send-to {
+  margin-bottom: 8px;
+  color: var(--lumina-text-regular);
+}
+
 .credential-row {
   display: flex;
   align-items: center;
@@ -173,6 +187,7 @@ onMounted(loadData)
   background: var(--lumina-bg-elevated);
   border-radius: 6px;
 }
+
 .credential-value {
   flex: 1;
   min-width: 0;
@@ -186,6 +201,7 @@ onMounted(loadData)
   :deep(.el-table) {
     font-size: 12px;
   }
+
   .credential-row {
     flex-wrap: wrap;
   }

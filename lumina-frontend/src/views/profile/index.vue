@@ -6,7 +6,7 @@
       <!-- 个人资料 -->
       <el-tab-pane :label="t('profile.info')" name="info">
         <el-card shadow="never">
-          <el-form :model="profileForm" label-width="100px" style="max-width: 500px">
+          <el-form :model="profileForm" label-width="auto" style="max-width: 500px">
             <el-form-item :label="t('system.user.username')">
               <el-input :model-value="userStore.userInfo?.username" disabled />
             </el-form-item>
@@ -20,7 +20,7 @@
               <el-input v-model="profileForm.phone" :placeholder="t('system.user.phonePlaceholder')" />
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="handleSaveProfile" :loading="savingProfile">
+              <el-button type="primary" :loading="savingProfile" @click="handleSaveProfile">
                 {{ t('common.save') }}
               </el-button>
             </el-form-item>
@@ -32,10 +32,10 @@
       <el-tab-pane :label="t('profile.password')" name="password">
         <el-card shadow="never">
           <el-form
+            ref="passwordFormRef"
             :model="passwordForm"
             :rules="passwordRules"
-            ref="passwordFormRef"
-            label-width="100px"
+            label-width="auto"
             style="max-width: 500px"
           >
             <el-form-item :label="t('profile.oldPassword')" prop="oldPassword">
@@ -48,7 +48,7 @@
               <el-input v-model="passwordForm.confirmPassword" type="password" show-password />
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="handleChangePassword" :loading="changingPassword">
+              <el-button type="primary" :loading="changingPassword" @click="handleChangePassword">
                 {{ t('profile.changePassword') }}
               </el-button>
             </el-form-item>
@@ -87,6 +87,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'UserProfile' })
 import { reactive, ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -132,7 +134,7 @@ const passwordRules: FormRules = {
   confirmPassword: [
     { required: true, message: t('profile.confirmPasswordRequired'), trigger: 'blur' },
     {
-      validator: (_rule: any, value: string, callback: any) => {
+      validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
         if (value !== passwordForm.newPassword) {
           callback(new Error(t('profile.passwordMismatch')))
         } else {
@@ -145,7 +147,7 @@ const passwordRules: FormRules = {
 }
 
 const loadProfile = () => {
-  const info = userStore.userInfo as any
+  const info = userStore.userInfo
   if (info) {
     profileForm.nickname = info.nickname || ''
     profileForm.email = info.email || ''
@@ -154,7 +156,7 @@ const loadProfile = () => {
 }
 
 const handleSaveProfile = async () => {
-  const info = userStore.userInfo as any
+  const info = userStore.userInfo
   if (!info?.userId) return
   savingProfile.value = true
   try {
@@ -162,7 +164,7 @@ const handleSaveProfile = async () => {
       nickname: profileForm.nickname,
       email: profileForm.email,
       phone: profileForm.phone
-    } as any)
+    })
     ElMessage.success(t('common.updateSuccess'))
     info.nickname = profileForm.nickname
     info.email = profileForm.email

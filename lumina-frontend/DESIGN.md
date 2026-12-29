@@ -145,6 +145,13 @@ Easing: `cubic-bezier(0.4, 0, 0.2, 1)` for all transitions.
 - 纯 ID 列 ≥ 64px（56px 时 4 位数折行）；裸 `el-table` 的容器是 1064px。审计页（11 列）的分配：ID 64 / 时间 146（秒放 tooltip）/ 操作人 88 / Agent 76 / 模块 112 / 操作 88（动作 + 请求方法两行，相同时不重复）/ 状态 64 / 描述 min 180 / 耗时 84 / IP 92 / 关联 64
 - 评测历史表（评测页，1064px）：ID 64 / 评测集 min-width 240（两行：名称 + 副行 `Agent #id · 模型 (协议) · 提示词 vN`）/ 打分方式 150 / 状态 100 / 通过率 86 / 平均分 80 / 时间 146 / 操作 160（查看、对比 + 「更多」下拉：标记基线 / 删除）
 - **副行里有长标识符时按内容给列宽**：`overflow-wrap: anywhere / break-word` 在 Chromium 下仍会把没有空格的标识符（模型名 `deepseek-v4.1-flash-1214`）从中间断开去填满一行——评测集列给到 240px 以上，折行才落在空格上；时间列低于 146px 会把日期和时间拆成两行
+- **时间列**：接口回的 `LocalDateTime` 已在 axios 拦截器里归一化成 `YYYY-MM-DD HH:mm:ss`（`utils/format.ts` 的 `normalizeDateTimes`），列表列用 `formatDate(value, 'YYYY-MM-DD HH:mm')` + 146px；直接显示 19 字符（带秒）要 ≥ 160px，160 以下会拆成两行。不要再在页面里 `replace('T', ' ')`
+- **列宽按英文算**：表头是大写 11px + 0.06em 字距，`PERMISSION TYPE` 约 100px、`LAST TRIGGERED` 约 125px——按中文标签定的 84 / 110px 列在英文下表头折成三行、时间列被固定的操作列盖住。新增或改列时在 EN 下看一眼 1440 视口
+- **树形表格的 ID 列**：首列要同时放展开箭头（20px）+ 层级缩进（16px/层）+ 数字，给到 80px（64px 时数字被挤到第二行）
+
+### 表单对话框
+- `el-form` 一律 `label-width="auto"`（`LumFormDialog` 的默认值也是 auto）：中英文标签长度差一倍，写死 100px 时英文的 Permission Type / Parent Permission 折成两行
+- 状态标签用状态词（Enabled / Disabled，`common.enabled` / `common.disabled`），按钮与确认文案才用动词（`common.enable` / `common.disable`）
 
 ### 一次性凭据对话框（API Token / Webhook 密钥）
 - `el-alert(type="warning" show-icon)` 说明"只显示一次" + 若干"标签 + 等宽代码 + 复制按钮"行（背景 `--lumina-bg-elevated`）+ 可选的 `pre` 示例块

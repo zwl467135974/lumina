@@ -46,7 +46,7 @@
 
     <!-- 创建对话框 -->
     <el-dialog v-model="createDialogVisible" :title="t('apiToken.create')" width="520px" @close="handleCreateDialogClose">
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="100px">
+      <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
         <el-form-item :label="t('apiToken.name')" prop="name">
           <el-input v-model="formData.name" :placeholder="t('apiToken.namePlaceholder')" maxlength="64" />
         </el-form-item>
@@ -189,6 +189,7 @@ onMounted(() => loadData())
 .api-tokens-page { padding: var(--lumina-spacing-lg); }
 .scope-tag { margin-right: 4px; }
 .token-alert { margin-bottom: 16px; }
+
 .token-display {
   display: flex;
   align-items: center;
@@ -197,6 +198,7 @@ onMounted(() => loadData())
   background: var(--lumina-bg-elevated);
   border-radius: 6px;
 }
+
 .token-text {
   flex: 1;
   word-break: break-all;

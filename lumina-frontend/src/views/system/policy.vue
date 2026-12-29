@@ -42,7 +42,7 @@
                 <code class="policy-pattern">{{ row.pattern }}</code>
               </template>
             </el-table-column>
-            <el-table-column :label="t('policy.replacement')" width="110" show-overflow-tooltip>
+            <el-table-column :label="t('policy.replacement')" width="130" show-overflow-tooltip>
               <template #default="{ row }">{{ row.replacement || '******' }}</template>
             </el-table-column>
             <el-table-column :label="t('policy.agentScope')" width="110">
@@ -120,7 +120,7 @@
 
     <!-- 规则表单 -->
     <el-dialog v-model="ruleFormVisible" :title="ruleForm.id ? t('policy.editRule') : t('policy.createRule')" width="620px" :close-on-click-modal="false">
-      <el-form :model="ruleForm" label-width="100px">
+      <el-form :model="ruleForm" label-width="auto">
         <el-form-item :label="t('policy.name')" required>
           <el-input v-model="ruleForm.name" maxlength="100" show-word-limit />
         </el-form-item>
@@ -515,6 +515,7 @@ onMounted(() => {
 .policy-filter {
   margin-bottom: var(--lumina-spacing-sm);
 }
+
 .policy-pattern {
   margin-left: var(--lumina-spacing-xs);
   font-family: var(--lumina-font-mono);
@@ -522,25 +523,31 @@ onMounted(() => {
   color: var(--lumina-text-regular);
   word-break: break-all;
 }
+
 .policy-pager {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--lumina-spacing-md);
 }
+
 .policy-hint {
   margin: 0 0 var(--lumina-spacing-sm);
   font-size: var(--lumina-font-size-sm);
   color: var(--lumina-text-secondary);
 }
+
 .policy-compile-actions {
   margin: var(--lumina-spacing-sm) 0;
 }
+
 .policy-compile-warning {
   margin-bottom: var(--lumina-spacing-xs);
 }
+
 .policy-withheld-content {
   margin-top: var(--lumina-spacing-md);
 }
+
 .policy-withheld-pre {
   margin: 0;
   padding: var(--lumina-spacing-sm) var(--lumina-spacing-md);
@@ -554,6 +561,7 @@ onMounted(() => {
   border-radius: var(--lumina-radius-sm);
   background: var(--lumina-bg-elevated);
 }
+
 .policy-decide-form {
   margin-top: var(--lumina-spacing-md);
 }

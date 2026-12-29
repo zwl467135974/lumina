@@ -15,14 +15,14 @@
   --lumina-primary-light-rgb: 129, 140, 248;
   --lumina-primary-dark: #3730a3;
   --lumina-primary-dark-rgb: 55, 48, 163;
-  --lumina-primary-glow: rgba(79, 70, 229, 0.12);
+  --lumina-primary-glow: rgb(79 70 229 / 12%);
 
   // accent 不再是独立色系，改为 indigo 同系浅色（去掉 v1 的琥珀色）
   --lumina-accent: #6366f1;
   --lumina-accent-rgb: 99, 102, 241;
   --lumina-accent-light: #818cf8;
   --lumina-accent-light-rgb: 129, 140, 248;
-  --lumina-accent-glow: rgba(99, 102, 241, 0.12);
+  --lumina-accent-glow: rgb(99 102 241 / 12%);
 }
 
 // ----------------------------------------------------------
@@ -33,17 +33,14 @@
   --lumina-success-rgb: 16, 185, 129;
   --lumina-success-light: #34d399;
   --lumina-success-dark: #059669;
-
   --lumina-warning: #f59e0b;
   --lumina-warning-rgb: 245, 158, 11;
   --lumina-warning-light: #fbbf24;
   --lumina-warning-dark: #d97706;
-
   --lumina-danger: #ef4444;
   --lumina-danger-rgb: 239, 68, 68;
   --lumina-danger-light: #f87171;
   --lumina-danger-dark: #dc2626;
-
   --lumina-info: #3b82f6;
   --lumina-info-rgb: 59, 130, 246;
   --lumina-info-light: #60a5fa;
@@ -54,17 +51,17 @@
 //  3. Surface Colors — 亮色主题（默认）
 // ----------------------------------------------------------
 :root {
-  --lumina-bg-base: #ffffff;
+  --lumina-bg-base: #fff;
   --lumina-bg-elevated: #f8fafc;
-  --lumina-bg-overlay: #ffffff;
-  --lumina-bg-card: #ffffff;
-  --lumina-bg-input: #ffffff;
-  --lumina-bg-hover: rgba(0, 0, 0, 0.03);
-  --lumina-bg-active: rgba(79, 70, 229, 0.06);
-  --lumina-bg-selected: rgba(79, 70, 229, 0.04);
+  --lumina-bg-overlay: #fff;
+  --lumina-bg-card: #fff;
+  --lumina-bg-input: #fff;
+  --lumina-bg-hover: rgb(0 0 0 / 3%);
+  --lumina-bg-active: rgb(79 70 229 / 6%);
+  --lumina-bg-selected: rgb(79 70 229 / 4%);
   --lumina-bg-tooltip: #1e293b;
-  --lumina-bg-popover: #ffffff;
-  --lumina-bg-mask: rgba(15, 23, 42, 0.45);
+  --lumina-bg-popover: #fff;
+  --lumina-bg-mask: rgb(15 23 42 / 45%);
   --lumina-bg-page: #f1f5f9;
 }
 
@@ -90,8 +87,8 @@
   --lumina-text-muted: #94a3b8;
   --lumina-text-placeholder: #94a3b8;
   --lumina-text-disabled: #cbd5e1;
-  --lumina-text-inverse: #ffffff;
-  --lumina-text-on-brand: #ffffff;
+  --lumina-text-inverse: #fff;
+  --lumina-text-on-brand: #fff;
 }
 
 // ----------------------------------------------------------
@@ -100,22 +97,23 @@
 :root {
   --lumina-fill: #f1f5f9;
   --lumina-fill-light: #f8fafc;
-  --lumina-fill-lighter: #ffffff;
+  --lumina-fill-lighter: #fff;
   --lumina-fill-dark: #e2e8f0;
-  --lumina-fill-blank: #ffffff;
+  --lumina-fill-blank: #fff;
 }
 
 // ----------------------------------------------------------
 //  7. Shadows — 企业级 elevation（去 glow）
 // ----------------------------------------------------------
 :root {
-  --lumina-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --lumina-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --lumina-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.12);
-  --lumina-shadow-xl: 0 16px 40px rgba(0, 0, 0, 0.16);
+  --lumina-shadow-sm: 0 1px 2px rgb(0 0 0 / 5%);
+  --lumina-shadow-md: 0 4px 12px rgb(0 0 0 / 8%);
+  --lumina-shadow-lg: 0 8px 24px rgb(0 0 0 / 12%);
+  --lumina-shadow-xl: 0 16px 40px rgb(0 0 0 / 16%);
+
   // glow 改为 focus ring（3px ring 而非 20px glow）
-  --lumina-shadow-glow: 0 0 0 3px rgba(79, 70, 229, 0.12);
-  --lumina-shadow-glow-accent: 0 0 0 3px rgba(99, 102, 241, 0.12);
+  --lumina-shadow-glow: 0 0 0 3px rgb(79 70 229 / 12%);
+  --lumina-shadow-glow-accent: 0 0 0 3px rgb(99 102 241 / 12%);
 }
 
 // ----------------------------------------------------------
@@ -162,7 +160,6 @@
   --lumina-font-display: 'Outfit', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --lumina-font-body: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --lumina-font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
-
   --lumina-font-size-xs: 12px;
   --lumina-font-size-sm: 13px;
   --lumina-font-size-base: 14px;
@@ -172,13 +169,11 @@
   --lumina-font-size-2xl: 24px;
   --lumina-font-size-3xl: 30px;
   --lumina-font-size-4xl: 36px;
-
   --lumina-font-weight-light: 300;
   --lumina-font-weight-normal: 400;
   --lumina-font-weight-medium: 500;
   --lumina-font-weight-semibold: 600;
   --lumina-font-weight-bold: 700;
-
   --lumina-line-height-tight: 1.25;
   --lumina-line-height-base: 1.5;
   --lumina-line-height-relaxed: 1.75;
@@ -206,7 +201,6 @@
   --lumina-disabled-bg: #f1f5f9;
   --lumina-disabled-text: #94a3b8;
   --lumina-disabled-border: #e2e8f0;
-
   --lumina-scrollbar-width: 6px;
   --lumina-scrollbar-track: #f1f5f9;
   --lumina-scrollbar-thumb: #cbd5e1;
@@ -226,12 +220,12 @@
   --lumina-bg-overlay: #1e293b;
   --lumina-bg-card: #1e293b;
   --lumina-bg-input: #0f172a;
-  --lumina-bg-hover: rgba(255, 255, 255, 0.04);
-  --lumina-bg-active: rgba(99, 102, 241, 0.12);
-  --lumina-bg-selected: rgba(99, 102, 241, 0.08);
+  --lumina-bg-hover: rgb(255 255 255 / 4%);
+  --lumina-bg-active: rgb(99 102 241 / 12%);
+  --lumina-bg-selected: rgb(99 102 241 / 8%);
   --lumina-bg-tooltip: #1e293b;
   --lumina-bg-popover: #1e293b;
-  --lumina-bg-mask: rgba(0, 0, 0, 0.6);
+  --lumina-bg-mask: rgb(0 0 0 / 60%);
   --lumina-bg-page: #0f172a;
 
   // Border
@@ -248,7 +242,7 @@
   --lumina-text-placeholder: #475569;
   --lumina-text-disabled: #334155;
   --lumina-text-inverse: #0f172a;
-  --lumina-text-on-brand: #ffffff;
+  --lumina-text-on-brand: #fff;
 
   // Fill
   --lumina-fill: #334155;
@@ -258,11 +252,11 @@
   --lumina-fill-blank: #0f172a;
 
   // Shadow（暗色下阴影更深）
-  --lumina-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --lumina-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-  --lumina-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --lumina-shadow-xl: 0 12px 36px rgba(0, 0, 0, 0.6);
-  --lumina-shadow-glow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+  --lumina-shadow-sm: 0 1px 2px rgb(0 0 0 / 30%);
+  --lumina-shadow-md: 0 4px 12px rgb(0 0 0 / 40%);
+  --lumina-shadow-lg: 0 8px 24px rgb(0 0 0 / 50%);
+  --lumina-shadow-xl: 0 12px 36px rgb(0 0 0 / 60%);
+  --lumina-shadow-glow: 0 0 0 3px rgb(99 102 241 / 20%);
 
   // Disabled
   --lumina-disabled-bg: #1e293b;
@@ -284,39 +278,36 @@
   // --- EP Primary Color ---
   --el-color-primary: var(--lumina-primary);
   --el-color-primary-light-3: var(--lumina-primary-light);
-  --el-color-primary-light-5: rgba(79, 70, 229, 0.5);
-  --el-color-primary-light-7: rgba(79, 70, 229, 0.3);
-  --el-color-primary-light-8: rgba(79, 70, 229, 0.2);
-  --el-color-primary-light-9: rgba(79, 70, 229, 0.1);
+  --el-color-primary-light-5: rgb(79 70 229 / 50%);
+  --el-color-primary-light-7: rgb(79 70 229 / 30%);
+  --el-color-primary-light-8: rgb(79 70 229 / 20%);
+  --el-color-primary-light-9: rgb(79 70 229 / 10%);
   --el-color-primary-dark-2: var(--lumina-primary-dark);
 
   // --- EP Semantic Colors ---
   --el-color-success: var(--lumina-success);
   --el-color-success-light-3: var(--lumina-success-light);
-  --el-color-success-light-5: rgba(16, 185, 129, 0.5);
-  --el-color-success-light-7: rgba(16, 185, 129, 0.3);
-  --el-color-success-light-9: rgba(16, 185, 129, 0.1);
+  --el-color-success-light-5: rgb(16 185 129 / 50%);
+  --el-color-success-light-7: rgb(16 185 129 / 30%);
+  --el-color-success-light-9: rgb(16 185 129 / 10%);
   --el-color-success-dark-2: var(--lumina-success-dark);
-
   --el-color-warning: var(--lumina-warning);
   --el-color-warning-light-3: var(--lumina-warning-light);
-  --el-color-warning-light-5: rgba(245, 158, 11, 0.5);
-  --el-color-warning-light-7: rgba(245, 158, 11, 0.3);
-  --el-color-warning-light-9: rgba(245, 158, 11, 0.1);
+  --el-color-warning-light-5: rgb(245 158 11 / 50%);
+  --el-color-warning-light-7: rgb(245 158 11 / 30%);
+  --el-color-warning-light-9: rgb(245 158 11 / 10%);
   --el-color-warning-dark-2: var(--lumina-warning-dark);
-
   --el-color-danger: var(--lumina-danger);
   --el-color-danger-light-3: var(--lumina-danger-light);
-  --el-color-danger-light-5: rgba(239, 68, 68, 0.5);
-  --el-color-danger-light-7: rgba(239, 68, 68, 0.3);
-  --el-color-danger-light-9: rgba(239, 68, 68, 0.1);
+  --el-color-danger-light-5: rgb(239 68 68 / 50%);
+  --el-color-danger-light-7: rgb(239 68 68 / 30%);
+  --el-color-danger-light-9: rgb(239 68 68 / 10%);
   --el-color-danger-dark-2: var(--lumina-danger-dark);
-
   --el-color-info: var(--lumina-info);
   --el-color-info-light-3: var(--lumina-info-light);
-  --el-color-info-light-5: rgba(59, 130, 246, 0.5);
-  --el-color-info-light-7: rgba(59, 130, 246, 0.3);
-  --el-color-info-light-9: rgba(59, 130, 246, 0.1);
+  --el-color-info-light-5: rgb(59 130 246 / 50%);
+  --el-color-info-light-7: rgb(59 130 246 / 30%);
+  --el-color-info-light-9: rgb(59 130 246 / 10%);
   --el-color-info-dark-2: var(--lumina-info-dark);
 
   // --- EP Background Colors ---
@@ -335,7 +326,7 @@
   --el-border-color: var(--lumina-border);
   --el-border-color-light: var(--lumina-border-light);
   --el-border-color-lighter: var(--lumina-border-lighter);
-  --el-border-color-extra-light: rgba(226, 232, 240, 0.5);
+  --el-border-color-extra-light: rgb(226 232 240 / 50%);
   --el-border-color-dark: var(--lumina-border-dark);
   --el-border-color-hover: var(--lumina-border-hover);
 
@@ -350,7 +341,7 @@
   --el-box-shadow-light: var(--lumina-shadow-sm);
   --el-box-shadow: var(--lumina-shadow-md);
   --el-box-shadow-dark: var(--lumina-shadow-lg);
-  --el-box-shadow-lighter: 0 1px 4px rgba(0, 0, 0, 0.04);
+  --el-box-shadow-lighter: 0 1px 4px rgb(0 0 0 / 4%);
 
   // --- EP Border Radius ---
   --el-border-radius-base: var(--lumina-radius-sm);
@@ -375,12 +366,11 @@
   --el-transition-duration-slow: 0.35s;
 
   // --- EP Misc ---
-  --el-color-white: #ffffff;
-  --el-color-black: #000000;
+  --el-color-white: #fff;
+  --el-color-black: #000;
   --el-overlay-color: var(--lumina-bg-mask);
-  --el-overlay-color-light: rgba(15, 23, 42, 0.5);
-  --el-overlay-color-lighter: rgba(15, 23, 42, 0.3);
-
+  --el-overlay-color-light: rgb(15 23 42 / 50%);
+  --el-overlay-color-lighter: rgb(15 23 42 / 30%);
   --el-mask-color: var(--lumina-bg-mask);
-  --el-mask-color-extra-light: rgba(15, 23, 42, 0.2);
+  --el-mask-color-extra-light: rgb(15 23 42 / 20%);
 }

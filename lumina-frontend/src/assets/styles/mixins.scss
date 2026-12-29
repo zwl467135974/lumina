@@ -4,6 +4,8 @@
 //  Lumina additions (card-base, glass-effect, text-gradient)
 // ============================================================
 
+@use 'sass:map';
+
 // ----------------------------------------------------------
 //  Flexbox Layout Mixins
 // ----------------------------------------------------------
@@ -117,6 +119,7 @@
     var(--lumina-primary-rgb, 79, 70, 229),
     0.03
   ); // fallback rgba — will be overridden
+
   background: rgba($bg-color, $bg-opacity);
   backdrop-filter: blur($blur) saturate($saturate);
   -webkit-backdrop-filter: blur($blur) saturate($saturate);
@@ -183,8 +186,8 @@ $breakpoints: (
 );
 
 @mixin respond-above($breakpoint) {
-  @if map-has-key($breakpoints, $breakpoint) {
-    @media (min-width: map-get($breakpoints, $breakpoint)) {
+  @if map.has-key($breakpoints, $breakpoint) {
+    @media (min-width: map.get($breakpoints, $breakpoint)) {
       @content;
     }
   } @else {
@@ -195,8 +198,8 @@ $breakpoints: (
 }
 
 @mixin respond-below($breakpoint) {
-  @if map-has-key($breakpoints, $breakpoint) {
-    @media (max-width: map-get($breakpoints, $breakpoint) - 0.02px) {
+  @if map.has-key($breakpoints, $breakpoint) {
+    @media (max-width: map.get($breakpoints, $breakpoint) - 0.02px) {
       @content;
     }
   } @else {
@@ -207,8 +210,8 @@ $breakpoints: (
 }
 
 @mixin respond-between($lower, $upper) {
-  $min: if(map-has-key($breakpoints, $lower), map-get($breakpoints, $lower), $lower);
-  $max: if(map-has-key($breakpoints, $upper), map-get($breakpoints, $upper), $upper);
+  $min: if(map.has-key($breakpoints, $lower), map.get($breakpoints, $lower), $lower);
+  $max: if(map.has-key($breakpoints, $upper), map.get($breakpoints, $upper), $upper);
 
   @media (min-width: $min) and (max-width: $max - 0.02px) {
     @content;
@@ -256,6 +259,7 @@ $breakpoints: (
 /// 颜色过渡 — color + bg + border + shadow
 @mixin transition-colors($duration: 'base') {
   $d: var(--lumina-transition-#{$duration});
+
   transition:
     color #{$d},
     background-color #{$d},
@@ -266,6 +270,7 @@ $breakpoints: (
 /// 交互过渡 — 颜色 + transform（用于 button 等有位移动效的元素）
 @mixin transition-interact($duration: 'base') {
   $d: var(--lumina-transition-#{$duration});
+
   transition:
     color #{$d},
     background-color #{$d},
@@ -289,6 +294,7 @@ $breakpoints: (
     opacity: 0;
     transform: translateY(12px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -315,6 +321,7 @@ $breakpoints: (
     opacity: 0;
     transform: scale(0.95);
   }
+
   to {
     opacity: 1;
     transform: scale(1);
@@ -331,6 +338,7 @@ $breakpoints: (
   100% {
     box-shadow: 0 0 8px var(--lumina-primary-glow);
   }
+
   50% {
     box-shadow: 0 0 24px var(--lumina-primary-glow);
   }

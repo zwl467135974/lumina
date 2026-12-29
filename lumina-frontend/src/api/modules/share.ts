@@ -2,6 +2,7 @@
  * 分享中心 API（角色包 = Agent 模板 + 技能集合；技能 URL/Git 拉取）
  */
 import request from '../request'
+import type { AxiosResponse } from 'axios'
 import type { R } from '@/types/api'
 import type { SkillImportResult } from './skill'
 
@@ -43,7 +44,7 @@ export function deleteTemplate(id: number) {
 
 /** 导出角色包（blob zip） */
 export function exportBundle(agentId: number, includeSkills = true) {
-  return request.get<Blob>(`/api/v1/agents/${agentId}/export-bundle`, {
+  return request.get<AxiosResponse<Blob>>(`/api/v1/agents/${agentId}/export-bundle`, {
     responseType: 'blob',
     params: { includeSkills }
   })

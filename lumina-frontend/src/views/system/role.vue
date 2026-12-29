@@ -3,10 +3,10 @@
     <PageHeader :title="t('system.role.title')" />
 
     <LumTablePanel
-      :search-model="queryForm"
+      v-model:search-model="queryForm"
+      v-model:pagination="pagination"
       :data="tableData"
       :loading="loading"
-      :pagination="pagination"
       :search-fields="searchFields"
       @search="search"
       @reset="handleReset"
@@ -14,7 +14,7 @@
       @size-change="handleSizeChange"
     >
       <template #toolbar-left>
-        <el-button type="primary" v-permission="'system:role:create'" @click="handleCreate">
+        <el-button v-permission="'system:role:create'" type="primary" @click="handleCreate">
           <el-icon><Plus /></el-icon>
           {{ t('common.create') }}
         </el-button>
@@ -27,17 +27,17 @@
         <el-table-column prop="status" :label="t('common.status')" width="100">
           <template #default="{ row }">
             <el-tag :type="row.status === 1 ? 'success' : 'info'">
-              {{ row.status === 1 ? t('common.enable') : t('common.disable') }}
+              {{ row.status === 1 ? t('common.enabled') : t('common.disabled') }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="createTime" :label="t('common.createTime')" width="180" />
         <el-table-column :label="t('common.actions')" width="200" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" v-permission="'system:role:update'" @click="handleEdit(row)">
+            <el-button v-permission="'system:role:update'" link type="primary" @click="handleEdit(row)">
               {{ t('common.edit') }}
             </el-button>
-            <el-button link type="primary" v-permission="'system:role:assign'" @click="handleAssignPermissions(row)">
+            <el-button v-permission="'system:role:assign'" link type="primary" @click="handleAssignPermissions(row)">
               {{ t('system.role.assignPermissions') }}
             </el-button>
             <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
@@ -62,7 +62,7 @@
       width="600px"
       @close="handleDialogClose"
     >
-      <el-form :model="formData" :rules="formRules" ref="formRef" label-width="100px">
+      <el-form ref="formRef" :model="formData" :rules="formRules" label-width="auto">
         <el-form-item :label="t('system.role.roleName')" prop="roleName">
           <el-input v-model="formData.roleName" :placeholder="t('system.role.roleNamePlaceholder')" />
         </el-form-item>
@@ -90,7 +90,7 @@
 
     <!-- 分配权限对话框 -->
     <el-dialog v-model="permissionDialogVisible" :title="t('system.role.assignPermissions')" width="600px">
-      <el-form label-width="100px">
+      <el-form label-width="auto">
         <el-form-item :label="t('system.role.role')">
           <span>{{ currentRole?.roleName }}</span>
         </el-form-item>
@@ -151,8 +151,8 @@ const searchFields = computed<SearchField[]>(() => [
     type: 'select',
     placeholder: t('common.pleaseSelect'),
     options: [
-      { label: t('common.enable'), value: 1 },
-      { label: t('common.disable'), value: 0 }
+      { label: t('common.enabled'), value: 1 },
+      { label: t('common.disabled'), value: 0 }
     ]
   }
 ])
@@ -375,10 +375,12 @@ onMounted(() => {
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

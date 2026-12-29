@@ -85,5 +85,9 @@ onMounted(() => loadData())
 
 <style scoped>
 .memory-page { padding: var(--lumina-spacing-lg); }
-.text-muted { color: var(--lumina-text-muted); font-size: var(--lumina-font-size-sm); }
+
+.text-muted {
+  color: var(--lumina-text-muted);
+  font-size: var(--lumina-font-size-sm);
+}
 </style>

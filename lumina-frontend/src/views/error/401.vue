@@ -9,6 +9,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'UnauthorizedPage' })
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 const router = useRouter()

@@ -125,8 +125,70 @@ export function getEvaluationTrend(datasetId: number) {
   return request.get<R<EvaluationRunRecord[]>>(`/api/v1/evaluations/datasets/${datasetId}/trend`)
 }
 
+/**
+ * 两次评估记录的对比
+ *
+ * 后端回的是 Map<String, Object>（EvaluationServiceImpl.compareRuns），字段以那里为准
+ */
+export interface RunCompareResult {
+  runA: { runId: number; passRate: number; avgScore: number }
+  runB: { runId: number; passRate: number; avgScore: number }
+  passRateDiff: number
+  avgScoreDiff: number
+  improved: number
+  regressed: number
+  unchanged: number
+  cases: Array<{
+    caseId: string
+    category: string | null
+    input: string | null
+    scoreA: number
+    scoreB: number
+    scoreDiff: number
+    passedA: boolean
+    passedB: boolean
+    trend: 'IMPROVED' | 'REGRESSED' | 'UNCHANGED'
+  }>
+}
+
+/** 批量回归里一个数据集的结果：跑完的带通过率，跑失败的不带 */
+export type BatchRegressionDatasetResult =
+  | {
+      datasetId: number
+      runId: number | null
+      passRate: number | null
+      totalCases: number
+      passedCases: number
+      baselineRunId?: number | null
+      regressed: number
+      status: 'COMPLETED'
+    }
+  | {
+      datasetId: number
+      status: 'FAILED'
+      error?: string | null
+    }
+
+/**
+ * 批量回归报告
+ *
+ * 后端回的是 Map<String, Object>（EvaluationServiceImpl.runBatchRegression）：单个数据集失败不中断，
+ * 在 datasetResults 里记成一条 status = FAILED
+ */
+export interface BatchRegressionResult {
+  totalDatasets: number
+  completedDatasets: number
+  totalPassedCases: number
+  totalRegressedCases: number
+  baselineRunId?: number | null
+  promptName?: string | null
+  promptVersion?: number | null
+  pass: boolean
+  datasetResults: BatchRegressionDatasetResult[]
+}
+
 export function compareEvaluationRuns(runA: number, runB: number) {
-  return request.get<R<Record<string, any>>>('/api/v1/evaluations/runs/compare', { params: { runA, runB } })
+  return request.get<R<RunCompareResult>>('/api/v1/evaluations/runs/compare', { params: { runA, runB } })
 }
 
 export function importEvaluationDataset(file: File, name?: string, agentType?: string, description?: string) {
@@ -172,7 +234,7 @@ export interface PromptDiffResult {
  * 批量回归测试
  */
 export function runBatchRegression(data: BatchRegressionDTO) {
-  return request.post<R<Record<string, any>>>('/api/v1/evaluations/regression/batch', data, { timeout: 300000 })
+  return request.post<R<BatchRegressionResult>>('/api/v1/evaluations/regression/batch', data, { timeout: 300000 })
 }
 
 /**

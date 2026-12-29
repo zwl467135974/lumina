@@ -74,7 +74,7 @@
       </el-col>
     </el-row>
 
-    <el-card shadow="never" class="panel-card" v-if="currentReport">
+    <el-card v-if="currentReport" shadow="never" class="panel-card">
       <template #header>
         <div class="card-header">
           <span>{{ t('evaluation.report') }} #{{ currentReport.runId }}</span>
@@ -202,12 +202,14 @@
       <div v-if="compareData" class="compare-content">
         <el-row :gutter="16" class="metric-row">
           <el-col :span="6">
-            <el-statistic :title="t('evaluation.passRateChange')"
+            <el-statistic
+:title="t('evaluation.passRateChange')"
               :value="(compareData.passRateDiff * 100).toFixed(1) + '%'"
               :value-style="{ color: compareData.passRateDiff >= 0 ? 'var(--lumina-success)' : 'var(--lumina-danger)' }" />
           </el-col>
           <el-col :span="6">
-            <el-statistic :title="t('evaluation.scoreChange')"
+            <el-statistic
+:title="t('evaluation.scoreChange')"
               :value="compareData.avgScoreDiff.toFixed(4)"
               :value-style="{ color: compareData.avgScoreDiff >= 0 ? 'var(--lumina-success)' : 'var(--lumina-danger)' }" />
           </el-col>
@@ -325,13 +327,17 @@
           </el-descriptions-item>
         </el-descriptions>
         <el-table v-if="regressionResult.datasetResults" :data="regressionResult.datasetResults" size="small" style="margin-top: 12px">
-          <el-table-column prop="datasetId" :label="t('evaluation.datasetName')" width="80" />
-          <el-table-column :label="t('evaluation.passRate')" width="80">
-            <template #default="{ row }">{{ percent(row.passRate) }}</template>
+          <el-table-column prop="datasetId" :label="t('evaluation.datasetName')" width="90" />
+          <el-table-column :label="t('evaluation.passRate')" width="90">
+            <!-- 单个数据集跑失败时没有通过率：不要显示成 0.0% -->
+            <template #default="{ row }">{{ row.status === 'COMPLETED' ? percent(row.passRate) : '-' }}</template>
           </el-table-column>
-          <el-table-column prop="passedCases" :label="t('evaluation.passed')" width="60" />
-          <el-table-column prop="regressed" :label="t('evaluation.regress')" width="60" />
-          <el-table-column prop="status" :label="t('common.status')" />
+          <el-table-column prop="passedCases" :label="t('evaluation.passed')" width="70" />
+          <el-table-column prop="regressed" :label="t('evaluation.regress')" width="70" />
+          <el-table-column prop="status" :label="t('common.status')" width="110" />
+          <el-table-column :label="t('common.description')" min-width="160" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.error || '-' }}</template>
+          </el-table-column>
         </el-table>
       </div>
     </el-dialog>
@@ -340,7 +346,7 @@
 
 <script setup lang="ts">
 
-defineOptions({ name: 'Evaluation' })
+defineOptions({ name: 'EvaluationCenter' })
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { use } from 'echarts/core'
@@ -368,13 +374,17 @@ import {
   comparePromptVersions,
   type EvaluationDataset,
   type EvaluationRunRecord,
+  type BatchRegressionResult,
+  type PromptDiffResult,
+  type RunCompareResult,
   type RunReport,
   type ScoringMethod
 } from '@/api/modules/evaluation'
 import { listAgents } from '@/api/modules/agent'
 import type { AgentVO } from '@/types/api'
-import { formatDate } from '@/utils/format'
+import { escapeHtml, formatDate } from '@/utils/format'
 import { usePermissionStore } from '@/stores'
+import { errorMessage } from '@/utils/error'
 
 use([CanvasRenderer, BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent])
 
@@ -446,15 +456,22 @@ const currentRunMeta = computed(() => {
 const canManageRuns = computed(() =>
   permissionStore.hasPermission('evaluation:run') || permissionStore.hasPermission('evaluation:delete'))
 
+/** ECharts 回调给的数据点：只列这里用到的字段（value 是通过率，0–1） */
+interface ChartPointParams {
+  name: string
+  value: number
+}
+
 const categoryChartOption = computed(() => {
   if (!currentReport.value?.categoryStats) return null
   const entries = Object.entries(currentReport.value.categoryStats)
   if (entries.length === 0) return null
   return {
-    tooltip: { trigger: 'axis', formatter: (params: any) => {
+    tooltip: { trigger: 'axis', formatter: (params: ChartPointParams[]) => {
       const data = params[0]
       const stats = entries.find(e => e[0] === data.name)?.[1]
-      return t('evaluation.chartTooltip', { name: data.name, rate: (data.value * 100).toFixed(1), passed: stats?.passedCases, total: stats?.totalCases })
+      // tooltip 是按 HTML 插进去的：分类名来自评测集（用户填的），要先转义
+      return t('evaluation.chartTooltip', { name: escapeHtml(data.name), rate: (data.value * 100).toFixed(1), passed: stats?.passedCases, total: stats?.totalCases })
     }},
     grid: { left: '3%', right: '4%', bottom: '10%', containLabel: true },
     xAxis: {
@@ -471,10 +488,10 @@ const categoryChartOption = computed(() => {
       type: 'bar',
       data: entries.map(e => Number((e[1].passRate * 100).toFixed(1)) / 100),
       itemStyle: {
-        color: (params: any) => params.value >= (currentReport.value?.threshold || 0.7) ? 'var(--lumina-success)' : 'var(--lumina-warning)'
+        color: (params: ChartPointParams) => params.value >= (currentReport.value?.threshold || 0.7) ? 'var(--lumina-success)' : 'var(--lumina-warning)'
       },
       barMaxWidth: 40,
-      label: { show: true, position: 'top', formatter: (p: any) => `${(p.value * 100).toFixed(0)}%` }
+      label: { show: true, position: 'top', formatter: (p: ChartPointParams) => `${(p.value * 100).toFixed(0)}%` }
     }]
   }
 })
@@ -501,7 +518,7 @@ const trendChartOption = computed(() => {
         smooth: true,
         itemStyle: { color: 'var(--lumina-primary)' },
         lineStyle: { width: 2 },
-        label: { show: true, formatter: (p: any) => `${(p.value * 100).toFixed(0)}%` }
+        label: { show: true, formatter: (p: ChartPointParams) => `${(p.value * 100).toFixed(0)}%` }
       },
       {
         name: t('evaluation.chartAvgScore'),
@@ -674,7 +691,7 @@ const handleFileImport = async (file: File) => {
 
 // A/B compare
 const compareDialogVisible = ref(false)
-const compareData = ref<Record<string, any> | null>(null)
+const compareData = ref<RunCompareResult | null>(null)
 const compareFirstRun = ref<number | null>(null)
 
 const startCompare = async (runId: number) => {
@@ -716,7 +733,7 @@ onUnmounted(() => {
 const regressionDialogVisible = ref(false)
 const regressionLoading = ref(false)
 const regressionResultVisible = ref(false)
-const regressionResult = ref<Record<string, any> | null>(null)
+const regressionResult = ref<BatchRegressionResult | null>(null)
 const regressionForm = reactive({
   datasetIdsStr: '',
   agentId: 1,
@@ -744,8 +761,8 @@ const doBatchRegression = async () => {
     regressionResultVisible.value = true
     regressionDialogVisible.value = false
     ElMessage.success(t('evaluation.regressionDone'))
-  } catch (e: any) {
-    ElMessage.error(e.message || t('evaluation.regressionFailed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('evaluation.regressionFailed'))
   } finally {
     regressionLoading.value = false
   }
@@ -764,15 +781,15 @@ const handleMarkBaseline = async (runId: number) => {
 // Prompt 版本对比
 const promptCompare = reactive({ name: 'react', vA: 1, vB: 2 })
 const promptCompareLoading = ref(false)
-const promptDiff = ref<{ totalChanges: number; diffLines: Array<Record<string, any>> } | null>(null)
+const promptDiff = ref<PromptDiffResult | null>(null)
 
 const doPromptCompare = async () => {
   promptCompareLoading.value = true
   try {
     const res = await comparePromptVersions(promptCompare.name, promptCompare.vA, promptCompare.vB)
     promptDiff.value = res.data
-  } catch (e: any) {
-    ElMessage.error(e.message || t('evaluation.compareFailed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('evaluation.compareFailed'))
     promptDiff.value = null
   } finally {
     promptCompareLoading.value = false
@@ -782,37 +799,56 @@ const doPromptCompare = async () => {
 
 <style scoped>
 .evaluation-page { padding: 0; }
+
 .eval-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--lumina-spacing-xs);
   white-space: nowrap;
 }
+
 .eval-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
+
 /* 「删除」是破坏性操作：下拉里用 danger 色区分（暗色换 -light）。下拉菜单挂在 body 下、拿不到本组件的 scoped 属性，选择器要用 :global */
 :global(.el-dropdown-menu__item.eval-actions__danger) {
   --el-dropdown-menuItem-hover-color: var(--lumina-danger);
+
   color: var(--lumina-danger);
 }
+
 :global(.dark .el-dropdown-menu__item.eval-actions__danger) {
   --el-dropdown-menuItem-hover-color: var(--lumina-danger-light);
+
   color: var(--lumina-danger-light);
 }
 .panel-card { margin-bottom: 16px; }
-.card-header { display: flex; align-items: center; justify-content: space-between; }
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .report-meta {
   margin: -4px 0 12px;
   font-size: 12px;
   color: var(--lumina-text-secondary);
 }
-.run-name__title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.run-name__title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .run-name__meta {
   margin-top: 2px;
   font-size: 12px;
   line-height: 1.5;
   color: var(--lumina-text-secondary);
+
   /* 先在空格处折行，模型名这类长词单独一行都放不下时才从中间断（anywhere 在 Chromium 里会优先填满一行、把模型名从中间断开） */
   word-break: normal;
   overflow-wrap: break-word;
@@ -821,19 +857,44 @@ const doPromptCompare = async () => {
 .dataset-summary { margin-bottom: 16px; }
 .run-form { margin-top: 16px; }
 .metric-row { margin-bottom: 16px; }
-.chart-title { font-size: 14px; font-weight: 600; color: var(--lumina-text-secondary); margin-bottom: 8px; }
+
+.chart-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--lumina-text-secondary);
+  margin-bottom: 8px;
+}
 .result-table { margin-top: 16px; }
 .async-tag { margin-left: 12px; }
 .yaml-input :deep(textarea) { font-family: Consolas, Monaco, monospace; }
 .prompt-compare-form { margin-bottom: 12px; }
 .prompt-diff-result { margin-top: 12px; }
-.diff-line { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 13px; }
-.diff-line-num { color: var(--el-text-color-secondary); min-width: 40px; }
+
+.diff-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.diff-line-num {
+  color: var(--el-text-color-secondary);
+  min-width: 40px;
+}
 .diff-content { flex: 1; }
-.diff-old { color: var(--el-color-danger); text-decoration: line-through; }
+
+.diff-old {
+  color: var(--el-color-danger);
+  text-decoration: line-through;
+}
 .diff-new { color: var(--el-color-success); }
+
 @media (max-width: 900px) {
-  .evaluation-page :deep(.el-col) { max-width: 100%; flex: 0 0 100%; }
+  .evaluation-page :deep(.el-col) {
+    max-width: 100%;
+    flex: 0 0 100%;
+  }
 }
 
 @media (max-width: 768px) {
@@ -841,10 +902,12 @@ const doPromptCompare = async () => {
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

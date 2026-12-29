@@ -11,7 +11,7 @@
         <el-descriptions-item :label="t('agent.type')">{{ agentType }}</el-descriptions-item>
         <el-descriptions-item :label="t('common.status')">
           <el-tag :type="status === 1 ? 'success' : 'info'">
-            {{ status === 1 ? t('common.enable') : t('common.disable') }}
+            {{ status === 1 ? t('common.enabled') : t('common.disabled') }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item :label="t('common.description')" :span="2">{{ description }}</el-descriptions-item>
@@ -20,7 +20,7 @@
       </el-descriptions>
     </el-card>
 
-    <el-card class="prompt-card" shadow="never" v-loading="promptLoading">
+    <el-card v-loading="promptLoading" class="prompt-card" shadow="never">
       <template #header>
         <span>{{ t('agent.runtimePrompt') }}</span>
       </template>
@@ -101,7 +101,7 @@
       </el-descriptions>
     </el-card>
 
-    <el-card class="usage-card" shadow="never" v-loading="usageLoading">
+    <el-card v-loading="usageLoading" class="usage-card" shadow="never">
       <template #header>
         <div class="usage-header">
           <span>{{ t('agent.toolUsage.title') }}</span>
@@ -146,7 +146,7 @@
           <template #default="{ row }">{{ Math.round(row.avgResultChars) }}</template>
         </el-table-column>
         <el-table-column :label="t('agent.toolUsage.lastUsed')" width="170">
-          <template #default="{ row }">{{ row.lastUsedAt ? new Date(row.lastUsedAt).toLocaleString() : '-' }}</template>
+          <template #default="{ row }">{{ row.lastUsedAt ? formatDate(row.lastUsedAt) : '-' }}</template>
         </el-table-column>
         <template #empty>{{ t('agent.toolUsage.empty') }}</template>
       </el-table>
@@ -155,6 +155,8 @@
 </template>
 
 <script setup lang="ts">
+
+defineOptions({ name: 'AgentDetail' })
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -162,6 +164,7 @@ import { ElMessage } from 'element-plus'
 import { getAgent, submitAgentTask, streamAgentTask, getAgentToolUsage, type AgentTaskVO, type TaskProgressEvent, type AgentToolUsageVO } from '@/api/modules/agent'
 import { getActivePrompt, type PromptVO } from '@/api/modules/prompt'
 import PageHeader from '@/components/common/PageHeader.vue'
+import { formatDate } from '@/utils/format'
 import AgentChat from '@/components/agent/AgentChat.vue'
 import AgentSharePanel from '@/components/agent/AgentSharePanel.vue'
 import AgentIdentityPanel from '@/components/agent/AgentIdentityPanel.vue'
@@ -369,10 +372,12 @@ onUnmounted(() => {
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

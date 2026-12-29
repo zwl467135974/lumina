@@ -8,7 +8,7 @@
     </PageHeader>
 
     <!-- 预算使用概览 -->
-    <el-card shadow="never" class="usage-card" v-loading="usageLoading">
+    <el-card v-loading="usageLoading" shadow="never" class="usage-card">
       <template #header>{{ t('budget.usageStatus') }}</template>
       <div v-if="usageList.length === 0 && !usageLoading" class="empty-tip">
         {{ t('budget.noRule') }}
@@ -36,7 +36,7 @@
     <!-- 规则列表 -->
     <el-card shadow="never" class="rules-card">
       <template #header>{{ t('budget.ruleList') }}</template>
-      <el-table :data="rules" stripe v-loading="rulesLoading">
+      <el-table v-loading="rulesLoading" :data="rules" stripe>
         <el-table-column prop="ruleName" :label="t('budget.ruleName')" min-width="150" />
         <el-table-column prop="scopeType" :label="t('budget.scope')" width="100">
           <template #default="{ row }">
@@ -65,7 +65,7 @@
 
     <!-- 新建对话框 -->
     <el-dialog v-model="dialogVisible" :title="t('budget.createRule')" width="500px" :close-on-click-modal="false">
-      <el-form :model="formData" label-width="100px">
+      <el-form :model="formData" label-width="auto">
         <el-form-item :label="t('budget.ruleName')" required>
           <el-input v-model="formData.ruleName" :placeholder="t('budget.ruleNamePlaceholder')" />
         </el-form-item>
@@ -96,7 +96,7 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" @click="handleSave" :loading="saving">{{ t('common.save') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSave">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -104,7 +104,7 @@
 
 <script setup lang="ts">
 
-defineOptions({ name: 'Budget' })
+defineOptions({ name: 'BudgetManagement' })
 import { ref, reactive, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -113,6 +113,7 @@ import {
   listBudgetRules, createBudgetRule, deleteBudgetRule, getBudgetUsage,
   type BudgetRuleVO, type BudgetUsageVO, type BudgetRuleDTO
 } from '@/api/modules/budget'
+import { errorMessage } from '@/utils/error'
 
 const { t } = useI18n()
 
@@ -181,8 +182,8 @@ const handleSave = async () => {
     ElMessage.success(t('common.createSuccess'))
     dialogVisible.value = false
     await Promise.all([loadRules(), loadUsage()])
-  } catch (e: any) {
-    ElMessage.error(e.message || t('common.failed'))
+  } catch (e) {
+    ElMessage.error(errorMessage(e) || t('common.failed'))
   } finally {
     saving.value = false
   }
@@ -212,26 +213,38 @@ onMounted(() => {
 .budget-page { padding: 0; }
 .usage-card { margin-bottom: 16px; }
 .usage-item { margin-bottom: 16px; }
+
 .usage-header {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 6px;
 }
-.usage-name { font-weight: 600; font-size: 14px; }
+
+.usage-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+
 .usage-detail {
   margin-top: 4px;
   font-size: 13px;
   color: var(--el-text-color-secondary);
 }
 .usage-percent { font-weight: 500; }
-.usage-alert { color: var(--el-color-warning); margin-left: 8px; }
+
+.usage-alert {
+  color: var(--el-color-warning);
+  margin-left: 8px;
+}
 .rules-card { margin-bottom: 16px; }
+
 .empty-tip {
   text-align: center;
   padding: 40px;
   color: var(--el-text-color-placeholder);
 }
+
 .form-hint {
   font-size: 12px;
   color: var(--el-text-color-secondary);
@@ -243,10 +256,12 @@ onMounted(() => {
     max-width: 100%;
     flex: 0 0 100%;
   }
+
   :deep(.el-form--inline .el-form-item) {
     display: block;
     margin-right: 0;
   }
+
   :deep(.el-table) {
     font-size: 12px;
   }

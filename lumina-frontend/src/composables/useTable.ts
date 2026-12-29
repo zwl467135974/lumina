@@ -5,7 +5,7 @@ import { ref, reactive } from 'vue'
 import type { PageResult } from '@/types/api'
 
 export function useTable<T>(
-  fetchFn: (params: any) => Promise<{ data: PageResult<T> }>
+  fetchFn: (params: { pageNum: number; pageSize: number }) => Promise<{ data: PageResult<T> }>
 ) {
   const loading = ref(false)
   const tableData = ref<T[]>([])
@@ -28,7 +28,7 @@ export function useTable<T>(
       // 兼容两种分页响应：
       // - Lumina PageResult: { list, total, pageNum, pageSize }
       // - MyBatis-Plus Page: { records, total, size, current }
-      const data = res.data as any
+      const data = res.data as PageResult<T> & { records?: T[] }
       tableData.value = data.list || data.records || []
       pagination.total = data.total || 0
     } catch {

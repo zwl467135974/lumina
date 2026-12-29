@@ -2,6 +2,7 @@
  * 技能管理 API（渐进披露：目录进上下文，全文按需加载；SKILL.md 开放标准导入/导出）
  */
 import request from '../request'
+import type { AxiosResponse } from 'axios'
 import type { R } from '@/types/api'
 
 export interface SkillVO {
@@ -69,10 +70,10 @@ export function rescanSkill(id: number) {
 
 /** 导出单个技能为 SKILL.md（blob） */
 export function exportSkill(id: number) {
-  return request.get<Blob>(`/api/v1/skills/${id}/export`, { responseType: 'blob' })
+  return request.get<AxiosResponse<Blob>>(`/api/v1/skills/${id}/export`, { responseType: 'blob' })
 }
 
 /** 导出全部技能为 zip（blob） */
 export function exportAllSkills() {
-  return request.get<Blob>('/api/v1/skills/export-all', { responseType: 'blob' })
+  return request.get<AxiosResponse<Blob>>('/api/v1/skills/export-all', { responseType: 'blob' })
 }

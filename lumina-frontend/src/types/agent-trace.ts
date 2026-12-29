@@ -26,6 +26,12 @@ export interface AgentTraceVO {
   createTime: string | null
 }
 
+/**
+ * 详情接口的回包形态：steps 是 JSON 字符串（列表接口里为 null）
+ * 页面经 fetchTrace 解析成 AgentTraceVO 再用
+ */
+export type AgentTraceDetailVO = Omit<AgentTraceVO, 'steps'> & { steps: string | null }
+
 /** 推理链步骤 */
 export interface TraceStep {
   seq: number
@@ -63,25 +69,25 @@ export interface AgentTraceQuery {
   pageSize: number
 }
 
-/** 步骤类型标签映射 */
-export const STEP_TYPE_TAG: Record<string, { label: string; color: string }> = {
-  REASONING: { label: '推理', color: 'primary' },
-  TOOL_CALL: { label: '工具', color: 'warning' },
-  RETRIEVAL: { label: '检索', color: 'success' },
-  MEMORY_INJECTION: { label: '记忆', color: 'info' },
-  SUMMARIZE: { label: '汇总', color: 'info' }
+/** 步骤类型的标签色；文案在语言包 `trace.stepType.*`（键 = 类型名），不在这里写死 */
+export const STEP_TYPE_COLOR: Record<string, string> = {
+  REASONING: 'primary',
+  TOOL_CALL: 'warning',
+  RETRIEVAL: 'success',
+  MEMORY_INJECTION: 'info',
+  SUMMARIZE: 'info'
 }
 
 /**
- * 状态标签映射
+ * 状态的标签色；文案在语言包 `trace.status.*`（键 = 状态名）
  *
  * RUNNING：开始执行即落库，随执行刷新；INTERRUPTED：没有走到正常结束（连接断开 / 被取消 / 服务重启），结果未知
  */
-export const TRACE_STATUS_TAG: Record<string, { label: string; color: string }> = {
-  SUCCESS: { label: '成功', color: 'success' },
-  RUNNING: { label: '执行中', color: 'warning' },
-  FAILED: { label: '失败', color: 'danger' },
-  INTERRUPTED: { label: '已中断', color: 'warning' }
+export const TRACE_STATUS_COLOR: Record<string, string> = {
+  SUCCESS: 'success',
+  RUNNING: 'warning',
+  FAILED: 'danger',
+  INTERRUPTED: 'warning'
 }
 
 // ==================== 会话事件日志（C2） ====================

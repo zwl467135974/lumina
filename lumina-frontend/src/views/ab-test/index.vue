@@ -34,9 +34,9 @@
         <el-table-column :label="t('common.actions')" width="280" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="viewReport(row)">{{ t('abTest.report') }}</el-button>
-            <el-button v-permission="'ab-test:run'" v-if="row.status === 'DRAFT' || row.status === 'PAUSED'" link type="success" @click="handleStart(row)">{{ t('abTest.start') }}</el-button>
-            <el-button v-permission="'ab-test:run'" v-if="row.status === 'RUNNING'" link type="warning" @click="handlePause(row)">{{ t('abTest.pause') }}</el-button>
-            <el-button v-permission="'ab-test:run'" v-if="row.status === 'RUNNING' || row.status === 'PAUSED'" link type="info" @click="handleComplete(row)">{{ t('abTest.complete') }}</el-button>
+            <el-button v-if="row.status === 'DRAFT' || row.status === 'PAUSED'" v-permission="'ab-test:run'" link type="success" @click="handleStart(row)">{{ t('abTest.start') }}</el-button>
+            <el-button v-if="row.status === 'RUNNING'" v-permission="'ab-test:run'" link type="warning" @click="handlePause(row)">{{ t('abTest.pause') }}</el-button>
+            <el-button v-if="row.status === 'RUNNING' || row.status === 'PAUSED'" v-permission="'ab-test:run'" link type="info" @click="handleComplete(row)">{{ t('abTest.complete') }}</el-button>
             <el-button v-permission="'ab-test:create'" link type="danger" @click="handleDelete(row)">{{ t('common.delete') }}</el-button>
           </template>
         </el-table-column>
@@ -62,7 +62,7 @@
           <el-input v-model="v.name" placeholder="A/B/C" style="width: 80px; margin-right: 8px" />
           <el-input-number v-model="v.weight" :min="1" :max="100" :placeholder="t('abTest.weightPlaceholder')" style="width: 120px; margin-right: 8px" />
           <el-input v-model="v.llmConfig" type="textarea" :rows="2" placeholder='LLM配置 JSON, 如 {"modelType":"glm","modelName":"glm-4"}' style="flex: 1" />
-          <el-button link type="danger" @click="createForm.variants.splice(i, 1)" style="margin-left: 8px">
+          <el-button link type="danger" style="margin-left: 8px" @click="createForm.variants.splice(i, 1)">
             <el-icon><Delete /></el-icon>
           </el-button>
         </el-form-item>

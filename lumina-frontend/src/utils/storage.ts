@@ -2,17 +2,17 @@
  * 存储工具
  */
 export const storage = {
-  get<T = any>(key: string): T | null {
+  get<T = unknown>(key: string): T | null {
     const value = localStorage.getItem(key)
     if (!value) return null
     try {
       return JSON.parse(value)
     } catch {
-      return value as any
+      return value as T
     }
   },
 
-  set(key: string, value: any): void {
+  set(key: string, value: unknown): void {
     const strValue = typeof value === 'string' ? value : JSON.stringify(value)
     localStorage.setItem(key, strValue)
   },
@@ -27,17 +27,17 @@ export const storage = {
 }
 
 export const session = {
-  get<T = any>(key: string): T | null {
+  get<T = unknown>(key: string): T | null {
     const value = sessionStorage.getItem(key)
     if (!value) return null
     try {
       return JSON.parse(value)
     } catch {
-      return value as any
+      return value as T
     }
   },
 
-  set(key: string, value: any): void {
+  set(key: string, value: unknown): void {
     const strValue = typeof value === 'string' ? value : JSON.stringify(value)
     sessionStorage.setItem(key, strValue)
   },

@@ -620,46 +620,57 @@ onMounted(() => {
 .eval-gate-page {
   padding: 0;
 }
+
 .gate-toolbar {
   display: flex;
   justify-content: flex-end;
   gap: var(--lumina-spacing-sm);
   margin-bottom: var(--lumina-spacing-sm);
 }
+
 .gate-filter {
   margin-bottom: var(--lumina-spacing-sm);
 }
+
 .gate-pager {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--lumina-spacing-md);
 }
+
 .gate-empty-hint {
   margin: var(--lumina-spacing-md) 0;
   text-align: center;
   font-size: var(--lumina-font-size-sm);
   color: var(--lumina-text-secondary);
 }
+
 .gate-reason-line {
   line-height: 1.5;
 }
+
 .gate-reason-line + .gate-reason-line {
   margin-top: 2px;
 }
+
 .gate-reason-alert {
   margin-top: var(--lumina-spacing-sm);
 }
+
 .gate-form-hint {
   margin-left: var(--lumina-spacing-sm);
   font-size: var(--lumina-font-size-sm);
   color: var(--lumina-text-secondary);
 }
+
 .gate-to-dataset-form {
   margin-top: var(--lumina-spacing-md);
 }
+
 .gate-sample-alert {
   margin-bottom: var(--lumina-spacing-sm);
 }
+
 @media (max-width: 768px) {
   .gate-filter :deep(.el-form-item) {
     display: block;

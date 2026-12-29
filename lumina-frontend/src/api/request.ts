@@ -4,6 +4,8 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse, type AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import { appUrl, getToken, removeToken } from '@/utils'
+import { t } from '@/utils/i18n'
+import { normalizeDateTimes } from '@/utils/format'
 import type { R } from '@/types/api'
 
 // 创建 Axios 实例
@@ -32,7 +34,7 @@ service.interceptors.request.use(
 
 // 响应拦截器
 service.interceptors.response.use(
-  async (response: AxiosResponse<R<any>>) => {
+  async (response: AxiosResponse<R<unknown>>) => {
     let res = response.data
     if (response.config.responseType === 'blob') {
       // 下载接口成功时回文件，没有统一 R 结构：放行给调用方。
@@ -42,8 +44,10 @@ service.interceptors.response.use(
       if (!errorBody) {
         return response
       }
-      res = errorBody as R<any>
+      res = errorBody as R<unknown>
     }
+    // 接口回的 LocalDateTime 是 ISO 格式（带 T）：进页面前统一成 YYYY-MM-DD HH:mm:ss
+    normalizeDateTimes(res)
 
     // 统一响应格式处理
     if (res.code === 200) {
@@ -51,7 +55,7 @@ service.interceptors.response.use(
       return res as unknown as AxiosResponse
     } else {
       // 业务错误处理
-      ElMessage.error(res.msg || '请求失败')
+      ElMessage.error(res.msg || t('common.requestFailed'))
 
       // 401 未授权，跳转登录
       if (res.code === 401) {
@@ -59,7 +63,7 @@ service.interceptors.response.use(
         window.location.href = appUrl('/login')
       }
 
-      return Promise.reject(new Error(res.msg || '请求失败'))
+      return Promise.reject(new Error(res.msg || t('common.requestFailed')))
     }
   },
   async (error: AxiosError) => {
@@ -74,7 +78,7 @@ service.interceptors.response.use(
         window.location.href = appUrl('/login')
       }
     } else {
-      ElMessage.error('网络连接失败')
+      ElMessage.error(t('common.networkError'))
     }
     return Promise.reject(error)
   }
@@ -113,14 +117,15 @@ export interface HttpErrorOutcome {
   logout: boolean
 }
 
-const DEFAULT_MESSAGES: Record<number, string> = {
-  400: '请求参数错误',
-  401: '未授权，请重新登录',
-  403: '拒绝访问',
-  404: '请求的资源不存在',
-  409: '请求冲突，请刷新后重试',
-  429: '请求过于频繁，请稍后重试',
-  500: '服务器内部错误'
+/** 按状态码给笼统提示时用的语言键；文案在语言包 error.http.* */
+const HTTP_MESSAGE_KEYS: Record<number, string> = {
+  400: 'error.http.400',
+  401: 'error.http.401',
+  403: 'error.http.403',
+  404: 'error.http.404',
+  409: 'error.http.409',
+  429: 'error.http.429',
+  500: 'error.http.500'
 }
 
 /**
@@ -133,36 +138,37 @@ const DEFAULT_MESSAGES: Record<number, string> = {
  */
 export function resolveHttpError(status: number | undefined, body: ErrorBody | null | undefined): HttpErrorOutcome {
   if (status === undefined) {
-    return { message: '网络连接失败', logout: false }
+    return { message: t('common.networkError'), logout: false }
   }
   const serverMessage = typeof body?.msg === 'string' && body.msg.trim() ? body.msg.trim() : ''
   if (status === 502 || status === 503 || status === 504) {
-    return { message: serverMessage || '服务暂不可用，请稍后重试', logout: false }
+    return { message: serverMessage || t('error.serviceUnavailable'), logout: false }
   }
   if (status === 401) {
-    return { message: serverMessage || DEFAULT_MESSAGES[401], logout: true }
+    return { message: serverMessage || t(HTTP_MESSAGE_KEYS[401]), logout: true }
   }
-  return { message: serverMessage || DEFAULT_MESSAGES[status] || '请求失败，请稍后重试', logout: false }
+  const key = HTTP_MESSAGE_KEYS[status]
+  return { message: serverMessage || (key ? t(key) : t('error.requestFailedRetry')), logout: false }
 }
 
 /**
  * HTTP 请求封装
  *
  * 响应拦截器已剥离 AxiosResponse 外壳，直接返回后端统一响应体 R<T>。
- * 这里通过泛型 T 对齐类型：调用方约定 T 为 R<X>（如 request.get<R<AgentVO>>），
- * 避免 axios 默认 AxiosResponse 包装导致的类型错位。
+ * 调用方用泛型 T 约定回包形态（如 request.get<R<AgentVO>>(…));不写泛型时回包是 unknown，
+ * 取字段前要先断言——不要为了省事默认成 any。
  */
 const http = {
-  get<T = any>(url: string, config?: AxiosRequestConfig): Promise<T> {
+  get<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T> {
     return service.get(url, config) as unknown as Promise<T>
   },
-  post<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> {
+  post<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return service.post(url, data, config) as unknown as Promise<T>
   },
-  put<T = any>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> {
+  put<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return service.put(url, data, config) as unknown as Promise<T>
   },
-  delete<T = any>(url: string, config?: AxiosRequestConfig): Promise<T> {
+  delete<T = unknown>(url: string, config?: AxiosRequestConfig): Promise<T> {
     return service.delete(url, config) as unknown as Promise<T>
   }
 }

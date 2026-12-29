@@ -1,4 +1,5 @@
 import request from '../request'
+import type { AxiosResponse } from 'axios'
 import type { R, PageResult } from '@/types/api'
 import { filenameFromDisposition } from '@/utils/download'
 
@@ -74,10 +75,10 @@ export interface AuditExportInfo {
  * 截断信息在响应头里（同源访问可读）
  */
 export async function exportAuditLogs(params: AuditLogQuery): Promise<{ blob: Blob; filename: string; info: AuditExportInfo }> {
-  const res: any = await request.get('/api/v1/audit-logs/export', { params, responseType: 'blob' })
+  const res = await request.get<AxiosResponse<Blob>>('/api/v1/audit-logs/export', { params, responseType: 'blob' })
   const headers = res.headers || {}
   return {
-    blob: res.data as Blob,
+    blob: res.data,
     filename: filenameFromDisposition(headers['content-disposition'], 'audit_logs.csv'),
     info: {
       total: Number(headers['x-export-total'] ?? 0),

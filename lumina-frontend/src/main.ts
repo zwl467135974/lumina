@@ -11,6 +11,7 @@ import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import i18n from '@/locales'
+import { t } from '@/utils/i18n'
 import '@/assets/styles/index.scss'
 import setupDirectives from '@/directives'
 
@@ -19,7 +20,7 @@ const app = createApp(App)
 // 全局错误边界：捕获未处理的组件异常，避免整页白屏
 app.config.errorHandler = (err, _instance, info) => {
   console.error('[Lumina Error]', info, err)
-  ElMessage.error('页面发生异常，请刷新重试')
+  ElMessage.error(t('error.pageError'))
 }
 
 // 注册 Element Plus 图标

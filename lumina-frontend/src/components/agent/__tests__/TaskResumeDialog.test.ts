@@ -12,7 +12,8 @@ import { previewTaskResume, resumeAgentTask } from '@/api/modules/agent'
 import type { R } from '@/types/api'
 import type { AgentTaskVO, TaskResumePreviewVO } from '@/api/modules/agent'
 
-vi.mock('vue-i18n', () => ({
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
   useI18n: () => ({
     t: (key: string, named?: Record<string, unknown>) => (named ? `${key}:${JSON.stringify(named)}` : key),
     // 已知的键：ineligible 映射表里的全部 + journal.runStatus.*
