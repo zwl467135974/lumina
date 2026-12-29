@@ -163,6 +163,7 @@
 - [ ] **知识文档三处同删 + 内存向量库重启重建**: 一份文档 = 向量 + `lumina_knowledge_chunk` 原文 + `lumina_knowledge_document` 记录，删除要三处一起（删文档不清 chunk，混合检索照样搜到已删除的内容）；删除知识库连带删文档（`deleteDocumentsOfKnowledgeBase`）。默认的 `RAG_STORE_TYPE=memory` 重启即丢——文档仍显示"已完成"、Agent 悄悄不再带知识：`KnowledgeIndexStartup` 启动时按 chunk 原文重建，只补"用当前向量模型入库、文档与知识库都没删"的（换了向量模型要重新上传），重建后的向量 id 回写（`Document.id` 由内容与元数据派生，重建会变，不回写删除就找不到向量）。RAG 未启用时入库要当场报 `RAG_NOT_ENABLED`，不能记一条"已完成"。改 `KnowledgeServiceImpl` 的落库 / 删除 / 重建后跑 `KnowledgeServiceImplTest`、`KnowledgeServiceIntegrationTest`、`KnowledgeBaseServiceIntegrationTest`
 - [ ] **跨表比较字符串先看排序规则**: 库里的表混用四种排序规则，`lumina_knowledge_document`（utf8mb4_unicode_ci）与 `lumina_knowledge_chunk`（utf8mb4_0900_ai_ci）按 uuid JOIN 会报 "Illegal mix of collations"——单测的 mock 看不出来，真实进程一启动就报。跨这两张表取数改成两步（先取文档 uuid，再按页传给 chunk 表），键一律当参数传；新语句在集成测试里过一遍真实库
 - [ ] **两段式冒烟不要重跑 setup**: 验"重启后还在"的冒烟分 `setup` / `verify-restart` 两段，中间真的重启进程（内存向量库只有重启才丢）；`setup` 会覆盖自己的基线——重跑前先用原基线清一遍、再重启进程，否则第二次 `setup` 的"回基线"永远差第一批数据
+- [ ] **列名 / 实体字段名不能撞 JSqlParser 的保留字**（如 `output`）: `TenantLineInnerInterceptor` 对每条 SQL 先解析一遍再追加租户条件（忽略租户的表也要解析），撞上保留字的表在真实进程里 SELECT / INSERT / UPDATE 全部失败（"Failed to process, Error SQL"）——工作流实例 / 节点日志表就这样坏了很久：单测 mock 了 Mapper，一条真实 SQL 都不跑。`EntitySqlParsableTest` 把每个实体的列清单交给 JSqlParser 解析，新表 / 新列撞上在 CI 就失败；别指望只加 `@TableField` 绕过——MyBatis-Plus 生成的 `列 AS 字段` 别名同样要能解析，字段名要一起改。新表的读写路径要在真实进程里走一遍（只 mock 的单测证明不了"SQL 能跑"）
 
 ## 前端收尾检查清单
 
@@ -193,6 +194,11 @@
 - [ ] **开关控制显隐的表单段落**: 开关改变必填规则时 `el-form` 加 `:validate-on-rule-change="false"`，`watch` 开关后 `clearValidate`（否则一打开开关就满屏红字）；`shallowMount` 里 `el-form` 的桩没有 `validate` / `clearValidate`，要换成带这两个方法的桩；`el-switch` 上 role=switch 的元素是隐藏 input，浏览器自动化用 `getByTestId(...).evaluate(el => el.click())`
 - [ ] **删除类操作收进「更多」**: 一行里操作按钮 ≥4 个时收进下拉（设计系统规则），删除项单独 `v-permission` 并用 danger 色区分——下拉菜单挂在 body 下，传送过去的菜单项拿不到本组件的 scoped 属性，样式要写 `:global(...)`（写完用计算色 + 截图核对）；确认框取消不是失败（catch 里不报错），后端拒绝（409 + 原因）才提示
 - [ ] **前端依赖审计是 CI 门禁**: GitHub 的 `Security Scan`（`.github/workflows/security.yml`）跑 `pnpm audit --audit-level high`，高危 / 严重即失败——新增 / 升级前端依赖后本地先跑 `pnpm audit`。传递依赖的修复版本不在原大版本内时，升直接依赖或抬高 `pnpm.overrides`（跨大版本先核对项目用到的 API），不要用忽略清单绕过。gitee 同步到 GitHub 才触发，本机只能读结果：`gh run list -R zwl467135974/lumina --workflow "Security Scan"`——`CI` 工作流是绿的不代表它是绿的（曾连续失败几天没人发现）
+- [ ] **lint / stylelint 是 CI 门禁**: 提交前跑 `pnpm lint`（ESLint 10 扁平配置 + typescript-eslint + eslint-plugin-vue，`--max-warnings 0`）与 `pnpm stylelint`（含模板里的内联 style）；业务代码不写 `any`——`any` 曾掩盖权限 / 菜单页按不存在的字段创建、下载接口类型错误、评测 tooltip 的存储型 XSS 一整批契约漂移。`catch (e)` 后用 `utils/error.ts` 的 `errorMessage` / `serverMessage`；API 类型照后端 DTO / VO 的字段名声明，回包与请求体不对称的字段（Agent 的 `tools` 逗号文本、`llmConfig` JSON 文本）在 `views/agent/formModel.ts` 换算
+- [ ] **新增路由 = 五件事**: 路由（`router/modules`）+ 权限表菜单 + `titleKeyMap`（标题 → 语言键，英文模式下侧边栏按它翻译）+ 两份语言包 + 两个清单测试（`permissions.test.ts` 的受控路由清单、`keep-alive.test.ts`）。keepAlive 路由的页面组件必须 `defineOptions({ name })` 且等于路由 `name`——对不上时 `<keep-alive :include>` 静默不缓存（推理追踪 / 技能 / 分享中心曾因此从未缓存）；标签页标题由 `router/guards.ts` 按 `meta.title` 取语言包并随语言切换，不用手写
+- [ ] **vue-i18n 消息里的特殊字符**: `{` `}` `@` `|` 是语法——JSON 示例、`{变量名}`、`@BotFather`、正则 `{2}` 要写成 `{'{'}`…`{'}'}` / `{'@'}`（用模板字符串），没给参数的 `{variable}` 会渲染成空；`keys.test.ts` 守护"每条消息可编译、字面量键都存在、英文里没有中文"。组件测试里 mock `vue-i18n` 要 partial（`importOriginal` 展开 + 只替换 `useI18n`，`utils/i18n.ts` 模块加载时要真的 `createI18n`）；把 `t` mock 成 `t => key` 的测试看不出文案问题（页面上显示原始 key 时它照样绿）
+- [ ] **时间显示**: 接口回的 `LocalDateTime` 是 ISO（后端 `JacksonConfig` 配的格式没生效），axios 拦截器已统一归一化成 `YYYY-MM-DD HH:mm:ss`——列表列用 `formatDate(value, 'YYYY-MM-DD HH:mm')` + 146px，不要再在页面里 `replace('T', ' ')`。列宽按**英文**表头算（大写 11px + 字距：`PERMISSION TYPE` 约 100px），表单 `label-width="auto"`，状态标签用 Enabled / Disabled（`common.enabled`）——中 / 英 × 亮 / 暗都要目检，单测看不出折行与盖住
+- [ ] **状态映射的键要照接口常量**: 任务 / 工作流实例的状态是大写（`QUEUED` / `RUNNING` / `COMPLETED`…），映射表写小写键时标签显示原始值、颜色恒为 info（仪表盘曾如此）；认识的状态走语言包（`task.*` / `workflow.instanceStatus.*`），其它的原样显示
 
 ## Git 推送规则
 

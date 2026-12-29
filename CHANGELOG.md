@@ -6,6 +6,81 @@
 
 ## [Unreleased]
 
+### 修复：工作流实例 / 节点日志在真实进程里读写全部失败（`output` 是 JSqlParser 的保留字）
+
+- **现象**：真实进程里 `GET /api/v1/workflows/instances`、`GET /api/v1/workflows/instances/{id}/logs` 一律返回 500
+  （"执行实例列表操作失败"），工作流"实例"抽屉是空的；更进一步，工作流执行时实例行与节点日志根本写不进去——
+  也就是说线上跑工作流不会留下任何执行记录。单测全部 mock 了 Mapper，一条真实 SQL 都不跑，所以一直没暴露
+- **根因**：`TenantLineInnerInterceptor` 对每条 SQL 先用 JSqlParser 解析一遍再追加租户条件（忽略租户的表也要解析），
+  而 `OUTPUT` 是 JSqlParser 的保留字（SQL Server 的 `INSERT … OUTPUT` 子句）。`lumina_workflow_instance` 与
+  `lumina_workflow_execution_log` 都有名为 `output` 的列，这两张表的 SELECT / INSERT / UPDATE 在解析阶段就抛
+  `MybatisPlusException: Failed to process, Error SQL`（用 4.9 与 5.2 两个版本实测确认）
+- **修复**：
+  - V76 把两张表的 `output` 列改名为 `output_data`（`RENAME COLUMN`，只改元数据，数据原样保留；带"持久化变更说明书"头）
+  - 实体字段改名 `outputData`——不能只加 `@TableField("output_data")`：MyBatis-Plus 会生成 `output_data AS output`，
+    别名 `output` 同样解析不过（守护测试当场抓到）。对外接口字段仍叫 `output`（`WorkflowInstanceVO` / `WorkflowExecutionLogVO`），
+    前端与 MCP 工具无感
+  - 新增 `EntitySqlParsableTest`：扫描 `io.lumina` 下全部 `@TableName` 实体（50+ 个，覆盖 base / agent / notification / framework），
+    把 MyBatis-Plus 生成的 SELECT 列清单与 UPDATE 的 SET 子句原样交给 JSqlParser 解析，再有保留字列在 CI 就失败；
+    修复前运行它准确报出这两个实体
+- **验证**：重打包后真实进程——Flyway 记录 V76 成功、`SHOW COLUMNS` 两张表都只剩 `output_data`；实例列表 / 日志接口 200；
+  用单节点工作流 `e2e-wf-verify` 真实执行一次：实例行 `COMPLETED`、`output` 落库、节点日志落库（`durationMs` 2517），
+  前端"实例"抽屉中英文都能列出；测试数据按基线清回
+- **Affects**：`lumina_workflow_instance`、`lumina_workflow_execution_log`；`WorkflowInstanceDO` / `WorkflowExecutionLogDO` 的
+  `getOutput()/setOutput()` 改为 `getOutputData()/setOutputData()`（内部 API）。**有数据库迁移**（V76，纯改名）
+
+### 工程：前端 lint 工具链落地并进 CI 门禁（ESLint 扁平配置 + typescript-eslint + eslint-plugin-vue + Stylelint）
+
+- **ESLint 10**（`eslint.config.mjs`：`defineConfigWithVueTs` + `eslint-plugin-vue` `flat/recommended` + `vueTsConfigs.recommended`，
+  `@vue/eslint-config-prettier/skip-formatting` 只关掉与格式化冲突的规则、不引入格式化；`no-explicit-any` 只在 `__tests__` 里放开）
+  与 **Stylelint 16**（`stylelint-config-standard-scss` + `stylelint-config-recommended-vue/scss` + `postcss-html`，连模板里的
+  内联 `style=""` 一起查）；`pnpm lint` / `pnpm stylelint` 都是 `--max-warnings 0`，并提供 `:fix`
+- **修到全量通过**：业务代码里的 `any` 清零（`catch (e: any)` → `catch (e)` + `utils/error.ts` 的 `errorMessage` / `errorName` /
+  `serverMessage`；`request.ts` 泛型默认 `unknown`；`LumTablePanel` 改 `defineModel`；工作流设计器 `yaml-sync` 重写并补单测）；
+  样式按 stylelint 自动修复排版（46 个文件：`rgb(0 0 0 / 15%)` 记法、单行规则展开、keyframes 改 kebab-case、`sass:map` 模块函数），
+  并修掉两处本来就无效的 CSS（设计器里的 `rows: 16`、重复的 `font-size`）
+- **`any` 掩盖掉的真问题顺带修掉**：`system-permission.ts` / `workflow.ts` / `agent-trace.ts` / `evaluation.ts` / `dashboard.ts`
+  的类型与后端 DTO / VO 对齐（`getAllPermissions` 指向不存在的接口，删除；blob 下载接口的返回类型）；
+  **权限管理 / 菜单管理页按后端契约重写**（之前创建权限缺 `permissionType` 必失败、菜单树用错了字段恒为空）；
+  评测图表的 tooltip 把分类名拼进 HTML（存储型 XSS，补 `escapeHtml`）
+- **CI**（`.github/workflows/ci.yml`）：前端 job 改为 Lint → Stylelint → Build → Test，Node 22（ESLint 10 与 postcss-html 2 的下限）；
+  `engines.node` 提到 `>=22.12.0`，README / 快速开始 / 教程里的 Node 版本同步
+- **验证**：`pnpm lint` 0、`pnpm stylelint` 0、`vue-tsc` 0、`pnpm test` 61 个文件 / 571 个用例、`pnpm build` 通过、
+  `pnpm audit` 无漏洞、`pnpm install --frozen-lockfile` 通过（与 CI 同步骤）
+- **行为变化**：Node 下限 22.12；`LumTablePanel` 的 `searchModel` / `pagination` 改为 `v-model` 绑定（10 个列表页随之调整）；
+  `src/types/common.ts` 删除。无数据库迁移
+
+### 前端：英文模式翻译缺口补齐、标签页标题随路由与语言更新、三道守护测试
+
+- **补齐**：来自权限表的侧边栏菜单名在英文下按"标题 → 语言键"映射翻译（Trace / Policy Guardrails / Skill Management /
+  Share Center / Evaluation Gate / Profile / Notification List 等）；详情页对话区（Chat / Conversations / Plan / ReAct / Auto /
+  Attachment / Voice Input / Send / Debug）；MCP 管理页原本是硬编码英文、中文下也显示英文；确认框标题曾直接显示键名 `common.tips`
+- **标签页标题**：`router/guards.ts` 按路由 `meta.title` 取语言包并监听语言切换（`applyDocumentTitle` + `watch(locale)`），
+  不再固定为"登录"；路由 `name` 与页面组件 `defineOptions({ name })` 对齐（Login → LoginPage、Dashboard → DashboardOverview 等 11 个），
+  **keep-alive 真正生效**——推理追踪 / 技能管理 / 分享中心此前因为名字对不上从未被缓存
+- **语言包里会炸的消息**：vue-i18n 11 把 `{` `}` `@` `|` 当语法——JSON 示例占位符、`{变量名}`、`@BotFather`、正则 `{2}` 要写成
+  `{'{'}`…`{'}'}` / `{'@'}`；英文里没给参数的 `{variable}` 之前直接渲染成空。`keys.test.ts` 扫全部字面量键、校验每条消息可编译、
+  英文里没有中文；`title.test.ts` 守护每个路由标题中英文都有；`keep-alive.test.ts` 守护 keepAlive 路由的组件名规则
+- **真实进程目检（中 / 英 × 亮 / 暗，1440×900）顺带修掉的存量缺陷**：
+  - 接口回的 `LocalDateTime` 实际是 ISO 格式（`2026-12-23T18:10:02`），20 张列表的时间列直接显示、带着一个 T。后端
+    `JacksonConfig` 配的 `yyyy-MM-dd HH:mm:ss` 并没有生效（Spring 的 `Jackson2ObjectMapperBuilder` 已把 `JavaTimeModule` 当知名模块
+    注册过，再注册同类型模块会被 Jackson 跳过）。前端在 axios 响应拦截器里统一归一化（`normalizeDateTimes`：只认没有时区的
+    ISO 本地时间，带 `Z` / 偏移量的原样保留），各页面各自 `replace('T', ' ')` 的 workaround 不再必要；列表时间列按规范
+    `YYYY-MM-DD HH:mm` / 146px
+  - 仪表盘"近期任务"的状态映射写的是小写键（接口回大写），状态标签一直显示原始的 `COMPLETED` 且颜色恒为 info；
+    "今日任务"实际是任务总数（列表接口没有日期筛选），改名"任务总数"；Agent 列只显示数字 ID，改为显示名称
+  - 英文下表头折行 / 时间列被固定操作列盖住（Agent 列表 / 权限 / Prompt / Webhook / 推理追踪 / 工作流 / 策略护栏）——按
+    1440 视口 1064px 的总账重新分配列宽；表单对话框的 `label-width` 写死 100px，英文标签（Permission Type / Parent Permission）
+    折成两行，统一改 `auto`；状态标签 Enable / Disable（动词）改为 Enabled / Disabled；工作流实例 / 节点状态补中英文文案
+  - 登录页英文占位符 `Tenant code (blank for platform admin)` 不再被截断
+- **验证**：菜单管理 / 权限管理对真实接口走通新建与删除（英文界面）；登录页、仪表盘、Agent 列表 / 详情、MCP、Prompt（含
+  `{变量名}` 占位符）、Webhook、策略护栏（正则占位符 `[A-Z]{2}\d{4}`）、推理追踪、工作流列表与实例抽屉在中 / 英 × 亮 / 暗
+  下目检，控制台无报错（只有 Element Plus 常见的 ResizeObserver 提示）
+- **Affects**：`src/locales/*`、`src/router/*`、`src/api/request.ts`、`src/utils/format.ts`、`src/components/common/LumFormDialog.vue`、
+  `LumTablePanel.vue`、各列表页。**行为变化**：路由 / 组件 `name` 改名（`router.push` 用 path 的调用不受影响）；
+  `LumTablePanel` 用 `v-model:search-model` / `v-model:pagination`；权限 / 菜单页按后端契约；列表时间列为 `YYYY-MM-DD HH:mm`
+  （后端接口本身仍回 ISO，未改）。无数据库迁移
+
 ### 安全：GitHub Security Scan 的前端依赖审计修复（pnpm audit 69 → 0）
 
 - **现象**：gitee 同步到 GitHub 后 `Security Scan`（`.github/workflows/security.yml`）的 `pnpm audit --audit-level high` 失败——
